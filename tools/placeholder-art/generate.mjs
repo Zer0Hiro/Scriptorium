@@ -1,8 +1,10 @@
 // Regenerates the placeholder art: npm run art
-// 1. build.html (headless Chromium) builds the models in models.js and posts back
-//    public/models/*.glb and public/textures/lamp-glow.png.
-// 2. preview.html loads those files back and is screenshotted to preview.png.
-// Needs `chromium` on PATH, or CHROMIUM=/path/to/binary.
+// 1. build.html (headless Chromium) builds the models and posts back public/models/*.glb and
+//    public/textures/*.png.
+// 2. preview.html loads those files back and is screenshotted: preview.png (the desk at rest) and
+//    preview-active.png (every interactive object in its active state).
+// Options: --only=a,b rebuilds a subset; --no-build skips step 1; --shot=name:query:WxH adds or
+// replaces a screenshot (preview-name.png); --gpu uses the real GPU, e.g. --gpu --shot=bench:bench=200. Needs `chromium` on PATH, or CHROMIUM=/path/to/binary.
 import { spawn } from 'node:child_process';
 import { createReadStream, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -15,6 +17,15 @@ const root = resolve(here, '../..');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
   '.glb': 'model/gltf-binary', '.png': 'image/png', '.woff2': 'font/woff2', '.woff': 'font/woff' };
 const inRoot = (p) => { const f = resolve(root, normalize('./' + p)); return f.startsWith(root + '/') ? f : null; };
+
+const args = process.argv.slice(2);
+const opt = (name) => args.find((a) => a.startsWith(`--${name}=`))?.split('=').slice(1).join('=');
+const only = opt('only');
+// --gpu renders on the machine's real GPU (for ?bench timings); the default is software GL, which runs anywhere
+const gpuFlags = args.includes('--gpu') ? (process.env.GPU_FLAGS || '--use-angle=vulkan --enable-features=Vulkan --ignore-gpu-blocklist').split(' ') : ['--enable-unsafe-swiftshader'];
+let shots = [['', '', '1920x1080'], ['active', 'state=active', '1920x1080']];
+const custom = args.filter((a) => a.startsWith('--shot=')).map((a) => a.slice(7).split(':'));
+if (custom.length) shots = custom.map(([name, query = '', size = '1920x1080']) => [name, query, size]);
 
 let held; // preview.html's <img src="/hold">: keeps its load event, and so the screenshot, waiting
 let finished; // resolves when build.html reports back
@@ -43,22 +54,27 @@ const server = createServer((req, res) => {
   if (url.pathname === '/hold') return void (held = res);
   const file = inRoot(decodeURIComponent(url.pathname));
   if (!file || !existsSync(file)) return res.writeHead(404).end();
-  res.writeHead(200, { 'content-type': types[extname(file)] || 'application/octet-stream' });
+  res.writeHead(200, { 'content-type': types[extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
   createReadStream(file).pipe(res);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}/tools/placeholder-art`;
 
 const profile = mkdtempSync(join(tmpdir(), 'scriptorium-art-'));
-const chromium = (...args) => spawn(process.env.CHROMIUM || 'chromium',
-  ['--headless', `--user-data-dir=${profile}`, '--hide-scrollbars', '--enable-unsafe-swiftshader', ...args], { stdio: 'ignore' });
+const chromium = (...a) => spawn(process.env.CHROMIUM || 'chromium',
+  ['--headless', `--user-data-dir=${profile}`, '--hide-scrollbars', ...gpuFlags, ...a], { stdio: 'ignore' });
 try {
-  const builder = chromium(`${base}/build.html`);
-  await built.finally(() => builder.kill());
-  const preview = join(here, 'preview.png');
-  const shot = chromium(`--screenshot=${preview}`, '--window-size=1920,1080', `${base}/preview.html${process.argv[2] || ""}`); // optional arg: ?ltr
-  await new Promise((r) => shot.on('exit', r));
-  console.log(preview);
+  if (!args.includes('--no-build')) {
+    const builder = chromium(`${base}/build.html${only ? `?only=${only}` : ''}`);
+    await built.finally(() => builder.kill());
+  }
+  for (const [name, query, size] of shots) {
+    const [w, h] = size.split('x');
+    const file = join(here, name ? `preview-${name}.png` : 'preview.png');
+    const shot = chromium(`--screenshot=${file}`, `--window-size=${w},${h}`, `${base}/preview.html?w=${w}&h=${h}&${query}`);
+    await new Promise((r) => shot.on('exit', r));
+    console.log(file);
+  }
 } finally {
   server.close();
   rmSync(profile, { recursive: true, force: true });

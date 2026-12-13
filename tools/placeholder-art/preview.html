@@ -2,14 +2,20 @@
 <meta charset="utf-8">
 <title>Scriptorium placeholder art: preview</title>
 <!--
-  Not the app. Loads the exported files the way the app will (GLTFLoader, layout and light from
-  CLAUDE.md) so the art can be judged, with sample text laid on the parchment by CSS3DRenderer
-  and the quill posed at the caret. generate.mjs screenshots this page to preview.png.
-  Add ?ltr to put the caret after the English line instead of the Hebrew one.
+  Not the app. Loads the exported files the way the app will (GLTFLoader, layout from layout.js,
+  light and rules from CLAUDE.md) so the art can be judged, with sample text laid on the parchment
+  by CSS3DRenderer and the quill posed at the caret. generate.mjs screenshots this page.
+  Query: w, h (frame size) · state=active (candle lit, coffer open, seal pressed, brazier flaring,
+  seal hovered) · state=hover (seal hovered only) · bench=N (time N frames; run with --gpu)
+  · exp, li, fill, env (try other light numbers) · ltr (caret after the English line) · bare (no text, quill at rest)
+  · cam=x,y (parallax offset, each -1..1).
 -->
 <link rel="stylesheet" href="/node_modules/@fontsource/caveat/500.css">
 <link rel="stylesheet" href="/node_modules/@fontsource/gveret-levin/400.css">
 <style>
+  @font-face { font-family: 'Gveret Levin'; font-weight: 400; size-adjust: 85%;
+    src: url('/node_modules/@fontsource/gveret-levin/files/gveret-levin-hebrew-400-normal.woff2') format('woff2');
+    unicode-range: U+0307-0308, U+0590-05FF, U+200C-2010, U+20AA, U+25CC, U+FB1D-FB4F; }
   html, body { margin: 0; height: 100%; overflow: hidden; background: #050302; }
   canvas, #css { position: absolute; left: 0; top: 0; }
   #over { pointer-events: none; }
@@ -27,47 +33,87 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS3DRenderer, CSS3DObject } from 'three/addons/renderers/CSS3DRenderer.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { LAYOUT, LETTERS, INTERACTIVE } from './layout.js';
 
 addEventListener('unhandledrejection', (e) => fetch('/ready', { method: 'POST', body: 'preview failed: ' + (e.reason?.stack || e.reason) }));
+addEventListener('error', (e) => fetch('/ready', { method: 'POST', body: 'preview failed: ' + (e.error?.stack || e.message) }));
 
-const W = 1920, H = 1080, PX = 0.00025; // fixed frame: headless Chromium misreports innerHeight
-const EM = 80; // CSS px, so 0.02 m on the page // metres per CSS px of the text layer
+const q = new URLSearchParams(location.search);
+const W = +(q.get('w') || 1920), H = +(q.get('h') || 1080), PX = 0.00025; // fixed frame: headless Chromium misreports innerHeight
+const ACTIVE = q.get('state') === 'active', HOVER = ACTIVE || q.get('state') === 'hover', BARE = q.has('bare');
+const EM = 80; // CSS px, so 0.02 m on the page
+const deg = THREE.MathUtils.degToRad;
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
 renderer.setSize(W, H);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1;
+renderer.toneMappingExposure = +(q.get('exp') || 1.1);
 document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
 const background = new THREE.Color(0x050302);
-scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.1;
+const textures = new THREE.TextureLoader();
+const room = await textures.loadAsync('/public/textures/room-env.png');
+room.mapping = THREE.EquirectangularReflectionMapping;
+room.colorSpace = THREE.SRGBColorSpace;
+scene.environment = new THREE.PMREMGenerator(renderer).fromEquirectangular(room).texture;
+scene.environmentIntensity = +(q.get('env') || 1.8);
 
-const camera = new THREE.PerspectiveCamera(34, W / H, 0.05, 5);
-camera.position.set(0, 0.745, 0.43);
+const verticalFov = (aspect) => Math.max(34, THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(deg(28.5)) / aspect)));
+const camera = new THREE.PerspectiveCamera(verticalFov(W / H), W / H, 0.05, 5);
+const [cx, cy] = (q.get('cam') || '0,0').split(',').map(Number);
+camera.position.set(0 + cx * 0.025, 0.745 + cy * 0.015, 0.43);
 camera.lookAt(0, 0, 0);
 camera.updateMatrixWorld();
 
-const LAYOUT = { desk: [0, 0, 0], parchment: [0, 0, 0], lamp: [-0.33, 0, -0.06], inkwell: [0.26, 0, -0.04], quill: [0, 0, 0] };
 const loader = new GLTFLoader();
-const model = {};
-for (const [name, p] of Object.entries(LAYOUT)) {
-  model[name] = (await loader.loadAsync(`/public/models/${name}.glb`)).scene;
-  model[name].position.set(...p);
-  model[name].traverse((o) => { o.castShadow = o.receiveShadow = true; });
-  scene.add(model[name]);
+const model = {}, tris = {};
+const load = async (file) => (await loader.loadAsync(`/public/models/${file}.glb`)).scene;
+const shadows = (root) => root.traverse((o) => {
+  if (!o.isMesh) return;
+  const quiet = o.material.transparent || o.material.isMeshBasicMaterial; // glass and flames throw no shadow
+  o.castShadow = !quiet;
+  o.receiveShadow = !quiet;
+  if (o.material.isMeshBasicMaterial) o.material.toneMapped = false;
+});
+const count = (root) => { let n = 0; root.traverse((o) => { if (o.isMesh) n += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; }); return n; };
+for (const { name, pos, rotY = 0 } of LAYOUT) {
+  const root = model[name] = await load(name);
+  root.position.set(...pos);
+  root.rotation.y = deg(rotY);
+  shadows(root);
+  tris[name] = count(root);
+  scene.add(root);
 }
+const letterModel = await load('letter');
+const letters = model.letters = new THREE.Group();
+letters.name = 'letters';
+letters.position.set(...LETTERS.pos);
+LETTERS.pile.slice(0, 3).forEach(([dx, dz, rotY], k) => {
+  const one = letterModel.clone();
+  one.position.set(dx, k * LETTERS.rise, dz);
+  one.rotation.y = deg(rotY);
+  letters.add(one);
+});
+shadows(letters);
+tris.letters = count(letters);
+scene.add(letters);
 scene.updateMatrixWorld(true);
 
 // the lamp: one warm point light at the flame, with shadows, and a soft fill so shadows keep detail
-const flame = model.lamp.getObjectByName('flame');
-flame.castShadow = flame.receiveShadow = false;
-flame.material.toneMapped = false;
-const light = new THREE.PointLight(0xffc387, 1.7, 0, 1);
-model.lamp.getObjectByName('light').getWorldPosition(light.position);
+const glowMap = await textures.loadAsync('/public/textures/lamp-glow.png');
+glowMap.colorSpace = THREE.SRGBColorSpace;
+const glowAt = (point, size, opacity, color = 0xffffff) => {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowMap, color, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, opacity }));
+  s.position.copy(point);
+  s.scale.setScalar(size);
+  scene.add(s);
+  return s;
+};
+const world = (root, name) => root.getObjectByName(name).getWorldPosition(new THREE.Vector3());
+const light = new THREE.PointLight(0xffc387, +(q.get('li') || 1.9), 0, 1);
+light.position.copy(world(model.lamp, 'light'));
 light.castShadow = true;
 light.shadow.mapSize.set(1024, 1024);
 light.shadow.camera.near = 0.01;
@@ -77,16 +123,47 @@ light.shadow.normalBias = 0.0015;
 light.shadow.radius = 3;
 light.layers.enableAll();
 scene.add(light);
-const fill = new THREE.HemisphereLight(0xffc890, 0x2a1408, 0.22);
+const fill = new THREE.HemisphereLight(0xffc890, 0x2a1408, +(q.get('fill') || 0.3));
 fill.layers.enableAll();
 scene.add(fill);
-const glow = new THREE.Sprite(new THREE.SpriteMaterial({
-  map: await new THREE.TextureLoader().loadAsync('/public/textures/lamp-glow.png'),
-  blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, opacity: 0.6,
-}));
-glow.position.copy(light.position);
-glow.scale.setScalar(0.34);
-scene.add(glow);
+glowAt(light.position, 0.34, 0.6);
+
+// the brazier always glows a little; the candle's flame and light exist only while it burns
+const embers = model.brazier.getObjectByName('brazier_embers');
+const emberGlow = glowAt(world(model.brazier, 'embers'), 0.2, 0.3, 0xff6a2a);
+const candleTop = model.candle.getObjectByName('candle_top');
+const candleFlame = model.candle.getObjectByName('candle_flame');
+const candleLight = new THREE.PointLight(0xffb870, 0, 0.9, 1.4); // no shadows: one shadow light only
+candleLight.layers.enableAll();
+scene.add(candleLight);
+candleFlame.visible = false;
+model['seal-impression'].visible = false;
+model['seal-impression'].position.copy(world(model.parchment, 'seal_spot'));
+
+if (ACTIVE) {
+  const wax = model.candle.getObjectByName('candle_wax'), burnt = 0.6; // 40% of the candle is gone
+  wax.scale.y = burnt;
+  candleTop.position.y = wax.position.y + (wax.userData.height - 0.003) * burnt;
+  candleFlame.visible = true;
+  scene.updateMatrixWorld(true);
+  candleLight.position.copy(world(model.candle, 'light'));
+  candleLight.intensity = 0.3;
+  glowAt(candleLight.position, 0.2, 0.5);
+  model.coffer.getObjectByName('coffer_lid').rotation.x = -deg(35);
+  embers.material.emissiveIntensity = 2.5;
+  emberGlow.material.opacity = 0.6;
+  emberGlow.scale.setScalar(0.3);
+  model['seal-impression'].visible = true;
+}
+if (HOVER) {
+  // hover: the object lifts 4 mm and a small light of its own comes up over it
+  model.seal.position.y = 0.004;
+  const hoverLight = new THREE.PointLight(0xffd9a0, 0.35, 0.32, 1.5); // no shadows
+  hoverLight.position.set(model.seal.position.x - 0.03, 0.14, model.seal.position.z + 0.05);
+  hoverLight.layers.enableAll();
+  scene.add(hoverLight);
+  scene.updateMatrixWorld(true);
+}
 
 // the text layer, laid on the parchment's text_area plane
 const css = new CSS3DRenderer({ element: Object.assign(document.createElement('div'), { id: 'css' }) });
@@ -101,37 +178,49 @@ text.scale.setScalar(PX);
 scene.add(text);
 await document.fonts.ready;
 await Promise.all([document.fonts.load('500 80px Caveat', 'aд'), document.fonts.load('400 80px "Gveret Levin"', 'א')]);
+if (BARE) textEl.textContent = '';
 css.render(scene, camera);
 
-// caret -> point on the parchment: ray through the middle of the caret rect, hit the text plane,
-// then step down the page to the baseline
-const line = textEl.children[location.search.includes('ltr') ? 0 : 2].firstChild;
-const range = document.createRange();
-range.setStart(line, line.length);
-range.collapse(true);
-const rect = range.getClientRects()[0];
-const ndc = new THREE.Vector2(((rect.left + rect.width / 2) / W) * 2 - 1, -((rect.top + rect.height / 2) / H) * 2 + 1);
-const ray = new THREE.Raycaster();
-ray.setFromCamera(ndc, camera);
-const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(new THREE.Vector3(0, 1, 0), text.position);
-const nib = ray.ray.intersectPlane(plane, new THREE.Vector3());
-nib.z += EM * 1.4 * PX * 0.28; // caret middle -> baseline
-const rtl = /[֐-ࣿ]/.test(line.data.slice(-1));
-
-// quill pose: 45 degrees off vertical, leaning away from what was just written and a little
-// away from the viewer; spun about its shaft so the vane faces the camera
-const up = new THREE.Vector3(rtl ? -0.64 : 0.64, 0.71, -0.29).normalize();
+let nib, rtl = false, rect = { left: 0, top: 0, width: 0, height: 0 };
+if (BARE) {
+  // at rest: nib in the ink, leaning 20 degrees
+  nib = world(model.inkwell, 'dip');
+} else {
+  // caret -> point on the parchment: ray through the middle of the caret rect, hit the text plane,
+  // then step down the page to the baseline
+  const line = textEl.children[q.has('ltr') ? 0 : 2].firstChild;
+  const range = document.createRange();
+  range.setStart(line, line.length);
+  range.collapse(true);
+  rect = range.getClientRects()[0];
+  const ndc = new THREE.Vector2(((rect.left + rect.width / 2) / W) * 2 - 1, -((rect.top + rect.height / 2) / H) * 2 + 1);
+  const ray = new THREE.Raycaster();
+  ray.setFromCamera(ndc, camera);
+  const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(new THREE.Vector3(0, 1, 0), text.position);
+  nib = ray.ray.intersectPlane(plane, new THREE.Vector3());
+  nib.z += EM * 1.4 * PX * 0.28; // caret middle -> baseline
+  rtl = /[֐-ࣿ]/.test(line.data.slice(-1));
+}
+// quill pose: 45 degrees off vertical (20 at the inkwell), leaning away from what was just written
+// and a little away from the viewer; spun about its shaft so the vane faces the camera
+const tilt = deg(BARE ? 20 : 45), heading = Math.atan2(-0.29, rtl ? -0.64 : 0.64);
+const up = new THREE.Vector3(Math.cos(heading) * Math.sin(tilt), Math.cos(tilt), Math.sin(heading) * Math.sin(tilt));
 const toCam = camera.position.clone().sub(nib);
 const zAxis = toCam.addScaledVector(up, -toCam.dot(up)).normalize();
 const xAxis = new THREE.Vector3().crossVectors(up, zAxis);
 model.quill.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, up, zAxis));
 model.quill.position.copy(nib);
 model.quill.traverse((o) => o.layers.enable(1));
+const potMask = model.inkwell.clone(); // depth-only, so the pot hides the dipped nib in the quill pass
+const depthOnly = new THREE.MeshBasicMaterial({ colorWrite: false });
+potMask.traverse((o) => { o.layers.set(1); o.castShadow = o.receiveShadow = false; if (o.isMesh) o.material = depthOnly; });
+scene.add(potMask);
 
 // text sits above the WebGL canvas, the quill must sit above the text: render the quill alone,
 // copy it to a 2D canvas on top, then render the whole scene underneath
 scene.background = background;
 renderer.render(scene, camera); // fills the shadow map
+const withShadows = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
 renderer.shadowMap.autoUpdate = false;
 scene.background = null;
 renderer.setClearColor(0, 0);
@@ -145,9 +234,66 @@ camera.layers.set(0);
 scene.background = background;
 renderer.render(scene, camera);
 
-// tell generate.mjs the frame is done, so it lets the page finish loading and takes the screenshot
-const round = (v) => Math.round(v * 1e4) / 1e4;
-const info = { caretPx: [rect.left, rect.top, rect.width, rect.height].map(round), nibWorld: nib.toArray().map(round), rtl,
-  drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
+// ---- report: the numbers the budget and the layout are checked against
+const round = (v) => Math.round(v * 1e3) / 1e3;
+const seen = new Set();
+let texBytes = 0;
+scene.traverse((o) => {
+  for (const key of ['map', 'normalMap', 'roughnessMap', 'emissiveMap']) {
+    const t = o.material?.[key];
+    if (!t?.image || seen.has(t.source)) continue;
+    seen.add(t.source);
+    texBytes += t.image.width * t.image.height * 4 * 4 / 3; // RGBA8 with mipmaps
+  }
+});
+// how far each interactive object reaches toward the frame edge (1 = touching it), worst case over
+// the parallax range, at 16:9 and at 4:3
+const reach = {};
+const cams = [];
+for (const aspect of [16 / 9, 4 / 3]) for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+  const cam = new THREE.PerspectiveCamera(verticalFov(aspect), aspect, 0.05, 5);
+  cam.position.set(sx * 0.025, 0.745 + sy * 0.015, 0.43);
+  cam.lookAt(0, 0, 0);
+  cam.updateMatrixWorld();
+  cams.push(cam);
+}
+const v = new THREE.Vector3(), p = new THREE.Vector3();
+for (const name of INTERACTIVE) {
+  let worst = 0;
+  model[name].traverse((o) => {
+    if (!o.isMesh || !o.visible) return;
+    const pos = o.geometry.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
+      for (const cam of cams) { p.copy(v).project(cam); worst = Math.max(worst, Math.abs(p.x), Math.abs(p.y)); }
+    }
+  });
+  reach[name] = round(worst);
+}
+// the part of the desk plane the 16:9 frame shows: [x, z] at top-left, top-right, bottom-right, bottom-left
+const corner = (nx, ny) => { const r = new THREE.Raycaster(); r.setFromCamera(new THREE.Vector2(nx, ny), camera); const p = r.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3()); return [round(p.x), round(p.z)]; };
+const deskInFrame = [corner(-1, 1), corner(1, 1), corner(1, -1), corner(-1, -1)];
+const info = { deskInFrame, state: ACTIVE ? 'active' : 'rest', frame: `${W}x${H}`, nibWorld: nib.toArray().map(round), rtl,
+  mainPass: { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles }, withShadowPass: withShadows,
+  textureMB: round(texBytes / 2 ** 20), textures: seen.size, reach, trianglesPerModel: tris };
+// ?bench=N: time N whole frames as the app draws them (quill pass, copy, shadow pass, main pass)
+if (q.has('bench')) {
+  const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info'), ctx = over.getContext('2d'), times = [];
+  for (let i = 0; i < +q.get('bench'); i++) {
+    const t0 = performance.now();
+    light.position.y += Math.sin(i) * 1e-4; // the flicker moves the light, so the shadow map is redrawn
+    scene.background = null; renderer.setClearColor(0, 0); camera.layers.set(1); renderer.shadowMap.needsUpdate = false;
+    renderer.render(scene, camera);
+    ctx.clearRect(0, 0, W, H); ctx.drawImage(renderer.domElement, 0, 0, W, H);
+    scene.background = background; camera.layers.set(0); renderer.shadowMap.needsUpdate = true;
+    renderer.render(scene, camera);
+    gl.finish();
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); // forces the GPU to finish the frame
+    times.push(performance.now() - t0);
+  }
+  times.sort((a, b) => a - b);
+  info.bench = { gpu: ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : 'unknown', frames: times.length,
+    medianMs: round(times[times.length >> 1]), p95Ms: round(times[Math.floor(times.length * 0.95)]) };
+}
 requestAnimationFrame(() => fetch('/ready', { method: 'POST', body: JSON.stringify(info) }));
 </script>

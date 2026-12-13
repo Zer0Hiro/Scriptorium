@@ -4,18 +4,44 @@ import './style.css';
 import { loadStage } from './scene';
 import { mountEditor } from './editor';
 import { createQuill } from './quill';
+import { createDeskObjects } from './objects';
+import { createStatus, mountDesk } from './desk';
 
 async function boot(): Promise<void> {
   const el = document.getElementById('editor');
-  if (!el) throw new Error('index.html has no #editor');
+  const group = document.getElementById('desk');
+  const statusLine = document.getElementById('status');
+  if (!el || !group || !statusLine) throw new Error('index.html lacks #editor, #desk or #status');
 
   const stage = await loadStage();
   const quill = createQuill(stage.quill, stage.dip, stage.camera);
   const editor = mountEditor(el, stage.scene, stage.camera, stage.textArea, { stroke: quill.stroke });
 
+  const say = createStatus(statusLine);
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const objects = createDeskObjects({
+    stage,
+    pageHasText: () => (el.textContent ?? '').trim() !== '',
+    reducedMotion: () => reduced.matches,
+    say,
+  });
+  const desk = mountDesk(stage, objects, el, group, say);
+
   // Animations only read state. Nothing here is awaited by, or delays, the editor.
-  el.addEventListener('keydown', () => quill.key(performance.now()));
-  addEventListener('keydown', () => stage.parallax.key(performance.now()));
+  el.addEventListener('keydown', (e) => {
+    quill.key(performance.now());
+    desk.skipAll();
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      desk.activate('seal');
+    }
+  });
+  // editing breaks the seal
+  el.addEventListener('input', () => objects.seal.breakSeal(performance.now()));
+  addEventListener('keydown', (e) => {
+    stage.parallax.key(performance.now());
+    if (e.key === 'Escape') desk.skipAll();
+  });
   addEventListener('resize', () => {
     stage.resize();
     editor.refreshAfterRender();
@@ -32,6 +58,7 @@ async function boot(): Promise<void> {
     stage.flicker(dt, now);
     stage.parallax.update(dt, now);
     quill.update(dt, now, editor.caret);
+    desk.update(dt, now);
     stage.render();
     editor.afterRender(now);
     if (import.meta.env.DEV) {
@@ -55,7 +82,20 @@ async function boot(): Promise<void> {
   start();
 
   if (import.meta.env.DEV) {
-    Object.assign(window, { scriptorium: { stage, quill, editor, frameTimes } });
+    Object.assign(window, {
+      scriptorium: {
+        stage,
+        quill,
+        editor,
+        frameTimes,
+        desk: {
+          hot: desk.hot,
+          activate: desk.activate,
+          objects,
+          lightCandle: (seconds: number) => objects.candle.light(seconds * 1000),
+        },
+      },
+    });
   }
 }
 

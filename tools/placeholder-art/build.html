@@ -1,21 +1,36 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>Scriptorium placeholder art: build</title>
-<!-- Builds every model in models.js, exports each as GLB and posts it to generate.mjs. -->
+<!-- Builds every model, exports each as GLB and posts it to generate.mjs. ?only=a,b builds a subset. -->
 <script type="importmap">
 { "imports": { "three": "/node_modules/three/build/three.module.js", "three/addons/": "/node_modules/three/examples/jsm/" } }
 </script>
 <script type="module">
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import * as models from './models.js';
+import * as set from './models.js';
+import * as props from './props.js';
+import * as clutter from './clutter.js';
+
+const MODELS = {
+  desk: set.desk, parchment: set.parchment, paperweights: set.paperweights, lamp: set.lamp, 'lamp-chimney': set.lampChimney,
+  inkwell: set.inkwell, quill: set.quill,
+  seal: props.seal, 'seal-impression': props.sealImpression, coffer: props.coffer, brazier: props.brazier, candle: props.candle, letter: props.letter,
+  books: clutter.books, scroll: clutter.scroll, keys: clutter.keys, mat: clutter.mat, papers: clutter.papers, snuffer: clutter.snuffer, lens: clutter.lens,
+};
+const TEXTURES = { 'lamp-glow': set.glowCanvas, 'room-env': set.roomCanvas };
 
 const save = (path, body) => fetch(`/save?path=${path}`, { method: 'POST', body });
+const only = new URLSearchParams(location.search).get('only')?.split(',');
 try {
   const exporter = new GLTFExporter();
-  for (const name of ['desk', 'parchment', 'lamp', 'inkwell', 'quill']) {
-    await save(`public/models/${name}.glb`, await exporter.parseAsync(models[name](), { binary: true }));
+  for (const [name, build] of Object.entries(MODELS)) {
+    if (only && !only.includes(name)) continue;
+    await save(`public/models/${name}.glb`, await exporter.parseAsync(build(), { binary: true }));
   }
-  await save('public/textures/lamp-glow.png', await new Promise((r) => models.glowCanvas().toBlob(r, 'image/png')));
+  for (const [name, paint] of Object.entries(TEXTURES)) {
+    if (only && !only.includes(name)) continue;
+    await save(`public/textures/${name}.png`, await new Promise((r) => paint().toBlob(r, 'image/png')));
+  }
   await fetch('/done', { method: 'POST' });
 } catch (e) {
   await fetch('/done', { method: 'POST', body: String(e.stack || e) });

@@ -1,0 +1,406 @@
+import * as THREE from 'three';
+import { approach, easeInOut } from './ease';
+import { createFlame, need, type Stage } from './scene';
+
+export type DeskObjectId = 'seal' | 'letters' | 'candle' | 'coffer' | 'brazier';
+
+export interface DeskObject {
+  readonly id: DeskObjectId;
+  /** What the raycaster and the button's bounds use. */
+  readonly root: THREE.Object3D;
+  /** The visible label, which is also the button's accessible name. */
+  readonly label: () => string;
+  /** For a toggle button; undefined for a plain one. */
+  readonly pressed?: () => boolean;
+  /** Does the thing at once and returns the status sentence. A second activation ends the running animation. */
+  readonly activate: (now: number) => string;
+  readonly update: (dt: number, now: number) => void;
+  /** Jumps any running animation to its end state. */
+  readonly skip: () => void;
+}
+
+export interface Seal extends DeskObject {
+  /** The letter was edited: the seal breaks. */
+  readonly breakSeal: (now: number) => void;
+}
+
+export interface Candle extends DeskObject {
+  readonly light: (lengthMs: number) => void;
+}
+
+export interface DeskObjects {
+  readonly seal: Seal;
+  readonly letters: DeskObject;
+  readonly candle: Candle;
+  readonly coffer: DeskObject;
+  readonly brazier: DeskObject;
+}
+
+interface Env {
+  readonly stage: Stage;
+  readonly pageHasText: () => boolean;
+  /** Read at each activation, so a change of the setting applies at once. */
+  readonly reducedMotion: () => boolean;
+  /** For news that does not come from an activation. */
+  readonly say: (text: string) => void;
+}
+
+const deg = THREE.MathUtils.degToRad;
+
+/** A timed animation: at rest, or running since `startedAt` (performance.now()). */
+type Motion = { readonly kind: 'rest' } | { readonly kind: 'moving'; readonly startedAt: number };
+const REST: Motion = { kind: 'rest' };
+
+/** Up over `rise` ms, hold, down over `fall` ms: 0..1..0, eased. Null once it is over. */
+function swell(ms: number, rise: number, hold: number, fall: number): number | null {
+  if (ms < rise) return easeInOut(ms / rise);
+  if (ms < rise + hold) return 1;
+  if (ms < rise + hold + fall) return 1 - easeInOut((ms - rise - hold) / fall);
+  return null;
+}
+
+/** A child that moves out and back with `pose(amount)`, amount 0..1..0. */
+function createSwell(
+  env: Env,
+  timing: readonly [rise: number, hold: number, fall: number],
+  pose: (amount: number) => void,
+) {
+  let motion = REST;
+  const skip = () => {
+    motion = REST;
+    pose(0);
+  };
+  return {
+    skip,
+    /** Starts the swing, or ends a running one. */
+    start: (now: number) => {
+      if (motion.kind === 'moving' || env.reducedMotion()) skip();
+      else motion = { kind: 'moving', startedAt: now };
+    },
+    update: (now: number) => {
+      if (motion.kind === 'rest') return;
+      const amount = swell(now - motion.startedAt, ...timing);
+      if (amount === null) skip();
+      else pose(amount);
+    },
+  };
+}
+
+export function createDeskObjects(env: Env): DeskObjects {
+  return {
+    seal: createSeal(env),
+    letters: createLetters(env),
+    candle: createCandle(env),
+    coffer: createCoffer(env),
+    brazier: createBrazier(env),
+  };
+}
+
+const ARC_MS = 450;
+const PRESS_MS = 120;
+const ROCK_MS = 300;
+const BREAK_MS = 200;
+const ARC_RISE = 0.06;
+const PRESS_HOVER = 0.01; // the face stops this far above the page before pressing
+const IMPRESSION_TOP = 0.003;
+
+/**
+ * stamp: arc to the page, press, arc back. rock: refuses an empty page.
+ * The impression is pressed (growing from `at`) or breaking (shrinking from `at`).
+ */
+type StampMotion =
+  | { readonly kind: 'rest' }
+  | { readonly kind: 'stamp'; readonly startedAt: number }
+  | { readonly kind: 'rock'; readonly startedAt: number };
+type Impression =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'pressed'; readonly at: number }
+  | { readonly kind: 'breaking'; readonly at: number };
+
+function createSeal(env: Env): Seal {
+  const root = env.stage.model.seal;
+  const stamp = need(root, 'seal_stamp');
+  const impression = env.stage.model['seal-impression'];
+  const restPosition = stamp.position.clone();
+  const restQuaternion = stamp.quaternion.clone();
+  const spot = need(env.stage.model.parchment, 'seal_spot').getWorldPosition(new THREE.Vector3());
+  const above = new THREE.Vector3();
+  const rock = new THREE.Quaternion();
+  const zAxis = new THREE.Vector3(0, 0, 1);
+
+  let motion: StampMotion = { kind: 'rest' };
+  let mark: Impression = { kind: 'none' };
+
+  const press = (at: number) => {
+    if (mark.kind !== 'pressed') mark = { kind: 'pressed', at };
+  };
+
+  const skip = () => {
+    if (motion.kind === 'stamp' || mark.kind === 'pressed') mark = { kind: 'pressed', at: -Infinity };
+    else if (mark.kind === 'breaking') mark = { kind: 'none' };
+    motion = { kind: 'rest' };
+    stamp.position.copy(restPosition);
+    stamp.quaternion.copy(restQuaternion);
+    showMark(0);
+  };
+
+  /** Point on the arc from rest (0) to just above the seal spot (1), in the seal's own space. */
+  const arc = (t: number) => {
+    above.copy(spot);
+    above.y += IMPRESSION_TOP + PRESS_HOVER;
+    root.updateMatrixWorld();
+    root.worldToLocal(above);
+    const e = easeInOut(t);
+    stamp.position.lerpVectors(restPosition, above, e);
+    stamp.position.y += ARC_RISE * Math.sin(Math.PI * e);
+  };
+
+  const showMark = (now: number) => {
+    if (mark.kind === 'none') {
+      impression.visible = false;
+      return;
+    }
+    const t = (now - mark.at) / (mark.kind === 'pressed' ? PRESS_MS : BREAK_MS);
+    const scale = mark.kind === 'pressed' ? 0.7 + 0.3 * easeInOut(t) : 1 - easeInOut(t);
+    if (mark.kind === 'breaking' && t >= 1) {
+      mark = { kind: 'none' };
+      impression.visible = false;
+      return;
+    }
+    impression.visible = true;
+    impression.scale.setScalar(scale);
+  };
+
+  return {
+    id: 'seal',
+    root,
+    label: () => 'Seal: send the letter',
+    activate: (now) => {
+      const running = motion.kind !== 'rest';
+      skip();
+      if (!env.pageHasText()) {
+        if (!running && !env.reducedMotion()) motion = { kind: 'rock', startedAt: now };
+        return 'Nothing to seal. The page is empty.';
+      }
+      if (running || env.reducedMotion()) press(-Infinity);
+      else motion = { kind: 'stamp', startedAt: now };
+      showMark(now);
+      return 'Sealed. This build cannot send yet.';
+    },
+    breakSeal: (now) => {
+      if (motion.kind === 'stamp') skip();
+      if (mark.kind !== 'pressed') return;
+      mark = env.reducedMotion() ? { kind: 'none' } : { kind: 'breaking', at: now };
+      showMark(now);
+    },
+    update: (_dt, now) => {
+      if (motion.kind === 'stamp') {
+        const ms = now - motion.startedAt;
+        if (ms < ARC_MS) {
+          arc(ms / ARC_MS);
+        } else if (ms < ARC_MS + PRESS_MS) {
+          press(motion.startedAt + ARC_MS);
+          arc(1);
+          stamp.position.y -= PRESS_HOVER * Math.sin((Math.PI * (ms - ARC_MS)) / PRESS_MS);
+        } else if (ms < 2 * ARC_MS + PRESS_MS) {
+          arc(1 - (ms - ARC_MS - PRESS_MS) / ARC_MS);
+        } else {
+          skip();
+        }
+      } else if (motion.kind === 'rock') {
+        const t = (now - motion.startedAt) / ROCK_MS;
+        if (t >= 1) skip();
+        else stamp.quaternion.copy(restQuaternion).premultiply(rock.setFromAxisAngle(zAxis, deg(6) * Math.sin(4 * Math.PI * t)));
+      }
+      showMark(now);
+    },
+    skip,
+  };
+}
+
+function createLetters(env: Env): DeskObject {
+  const root = env.stage.letters;
+  const top = root.children.at(-1);
+  if (!top) throw new Error('The letter pile is empty');
+  const restY = top.position.y;
+  const swing = createSwell(env, [250, 500, 250], (amount) => {
+    top.position.y = restY + 0.02 * amount;
+    top.rotation.x = deg(17) * amount; // the far edge lifts: the letter tips toward the viewer
+  });
+  return {
+    id: 'letters',
+    root,
+    label: () => 'Letters: your inbox',
+    activate: (now) => {
+      swing.start(now);
+      return 'Three letters wait. This build cannot open them yet.';
+    },
+    update: (_dt, now) => swing.update(now),
+    skip: swing.skip,
+  };
+}
+
+function createCoffer(env: Env): DeskObject {
+  const root = env.stage.model.coffer;
+  const lid = need(root, 'coffer_lid');
+  const restX = lid.rotation.x;
+  const swing = createSwell(env, [300, 500, 300], (amount) => {
+    lid.rotation.x = restX - deg(35) * amount;
+  });
+  return {
+    id: 'coffer',
+    root,
+    label: () => 'Coffer: keep a letter',
+    activate: (now) => {
+      swing.start(now);
+      return 'Nothing to keep yet.';
+    },
+    update: (_dt, now) => swing.update(now),
+    skip: swing.skip,
+  };
+}
+
+const FLARE_UP_MS = 120;
+const FLARE_DOWN_MS = 800;
+
+function createBrazier(env: Env): DeskObject {
+  const root = env.stage.model.brazier;
+  const embers = (need(root, 'brazier_embers') as THREE.Mesh).material as THREE.MeshStandardMaterial;
+  const glow = env.stage.emberGlow;
+  let flare: Motion = REST;
+
+  /** 0 at rest, 1 at the height of a flare. */
+  const flareAmount = (now: number) => {
+    if (flare.kind === 'rest') return 0;
+    const ms = now - flare.startedAt;
+    if (ms < FLARE_UP_MS) return easeInOut(ms / FLARE_UP_MS);
+    if (ms < FLARE_UP_MS + FLARE_DOWN_MS) return 1 - easeInOut((ms - FLARE_UP_MS) / FLARE_DOWN_MS);
+    flare = REST;
+    return 0;
+  };
+
+  return {
+    id: 'brazier',
+    root,
+    label: () => 'Brazier: burn a letter',
+    // A flare is a glow, not a movement: it runs with reduced motion too.
+    activate: (now) => {
+      flare = flare.kind === 'moving' ? REST : { kind: 'moving', startedAt: now };
+      return 'Nothing to burn yet.';
+    },
+    update: (_dt, now) => {
+      // idle, the coals breathe within 8% of 1 over a few seconds
+      const s = now / 1000;
+      const breath = 1 + 0.08 * (0.6 * Math.sin(s * 2.03) + 0.4 * Math.sin(s * 1.31 + 1));
+      const f = flareAmount(now);
+      embers.emissiveIntensity = breath + 1.5 * f;
+      glow.scale.setScalar(0.2 + 0.1 * f);
+      glow.material.opacity = 0.3 + 0.3 * f;
+    },
+    skip: () => {
+      flare = REST;
+    },
+  };
+}
+
+const CANDLE_MS = 25 * 60_000;
+const CANDLE_INTENSITY = 0.3;
+const CANDLE_GLOW = 0.5;
+const CANDLE_FADE_PER_S = 1 / 0.25;
+const STUB = 0.15; // what is left of a candle that has burned down
+
+type Burn =
+  | { readonly kind: 'out' }
+  | { readonly kind: 'lit'; readonly startedAt: number; readonly endsAt: number; readonly timer: number };
+
+function createCandle(env: Env): Candle {
+  const { candleLight, candleGlow } = env.stage;
+  const root = env.stage.model.candle;
+  const wax = need(root, 'candle_wax');
+  const top = need(root, 'candle_top');
+  const flameMesh = need(root, 'candle_flame');
+  const anchor = need(top, 'light');
+  const height = wax.userData['height'];
+  if (typeof height !== 'number') throw new Error('candle_wax has no userData.height');
+
+  const flame = createFlame(0.001);
+  let burn: Burn = { kind: 'out' };
+  let shown = 0; // the light and glow, faded in and out
+  let burntSecond = -1;
+
+  /** Shortens the wax to `left` (0..1 of the candle) and brings the wick and flame down with it. */
+  const setWax = (left: number) => {
+    wax.scale.y = STUB + (1 - STUB) * left;
+    top.position.y = wax.position.y + (height - 0.003) * wax.scale.y;
+  };
+
+  const putOut = () => {
+    if (burn.kind === 'lit') clearTimeout(burn.timer);
+    burn = { kind: 'out' };
+    flameMesh.visible = false;
+  };
+
+  const light = (lengthMs: number) => {
+    putOut();
+    const startedAt = Date.now();
+    // the timer fires while the window is hidden and the render loop is stopped
+    const timer = window.setTimeout(() => {
+      putOut();
+      setWax(0);
+      env.say('The candle has burned down.');
+    }, lengthMs);
+    burn = { kind: 'lit', startedAt, endsAt: startedAt + lengthMs, timer };
+    burntSecond = -1;
+    setWax(1);
+    flameMesh.visible = true;
+  };
+
+  return {
+    id: 'candle',
+    root,
+    label: () => {
+      if (burn.kind === 'out') return 'Candle: quiet time';
+      const minutes = Math.ceil((burn.endsAt - Date.now()) / 60_000);
+      return `Candle: ${minutes} ${minutes === 1 ? 'minute' : 'minutes'} left`;
+    },
+    pressed: () => burn.kind === 'lit',
+    activate: () => {
+      if (burn.kind === 'lit') {
+        putOut();
+        return 'The candle is out.';
+      }
+      light(CANDLE_MS);
+      return 'The candle is lit. 25 minutes.';
+    },
+    light,
+    update: (dt, now) => {
+      if (burn.kind === 'lit') {
+        const ms = Date.now() - burn.startedAt;
+        const second = Math.floor(ms / 1000);
+        if (second !== burntSecond) {
+          burntSecond = second;
+          setWax(Math.max(0, 1 - ms / (burn.endsAt - burn.startedAt)));
+        }
+      }
+      shown = approach(shown, burn.kind === 'lit' ? 1 : 0, CANDLE_FADE_PER_S * dt);
+      if (shown === 0) {
+        candleLight.intensity = 0;
+        candleGlow.visible = false;
+        return;
+      }
+      flame.update(dt, now);
+      const level = flame.level();
+      root.updateMatrixWorld();
+      anchor.getWorldPosition(candleLight.position);
+      candleGlow.position.copy(candleLight.position);
+      candleLight.position.add(flame.offset);
+      candleLight.intensity = CANDLE_INTENSITY * level * shown;
+      candleGlow.visible = true;
+      candleGlow.material.opacity = CANDLE_GLOW * level * shown;
+      flameMesh.scale.y = 1 + 0.3 * (level - 0.9);
+    },
+    skip: () => {
+      shown = burn.kind === 'lit' ? 1 : 0;
+    },
+  };
+}
