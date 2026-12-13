@@ -1,0 +1,212 @@
+import * as THREE from 'three';
+import { CSS3DObject } from 'three/addons/renderers/CSS3DRenderer.js';
+
+/** Metres per CSS px of the text layer. */
+const PX = 0.00025;
+const WIDTH_PX = 1080;
+const HEIGHT_PX = 1440;
+const LINE_PX = 80 * 1.4;
+/** From the middle of a line down to its baseline. */
+const BASELINE_DROP_PX = 0.28 * LINE_PX;
+const FADE_STEP_MS = 30; // five steps, 150 ms
+const INK_STEPS = 5;
+
+const RTL_CHAR = /[֐-ࣿיִ-﷿ﹰ-ﻼ]/u;
+const STRONG_CHAR = /\p{L}/u;
+
+/** Where the nib should be. Owned and written by the editor; everyone else reads it. */
+export interface Caret {
+  /** World point on the page at the caret's baseline, or null when the caret is not in the editor. */
+  readonly point: THREE.Vector3 | null;
+  readonly rtl: boolean;
+  /** performance.now() of the last input or caret movement. */
+  readonly movedAt: number;
+}
+
+export interface Editor {
+  readonly caret: Caret;
+  /** Re-read the caret after the next render, once the text layer has its new transform. */
+  readonly refreshAfterRender: () => void;
+  /** Call after each render: advances the ink fade and runs a pending caret refresh. */
+  readonly afterRender: (now: number) => void;
+}
+
+interface Hooks {
+  /** Each input (keystroke, paste, delete). `chars` counts written characters. */
+  readonly stroke: (chars: number, now: number) => void;
+}
+
+interface Fade {
+  readonly range: Range;
+  readonly born: number;
+}
+
+export function mountEditor(
+  el: HTMLElement,
+  scene: THREE.Scene,
+  camera: THREE.Camera,
+  textArea: THREE.Object3D,
+  hooks: Hooks,
+): Editor {
+  const object = new CSS3DObject(el);
+  textArea.getWorldPosition(object.position);
+  textArea.getWorldQuaternion(object.quaternion);
+  object.scale.setScalar(PX);
+  scene.add(object);
+  // CSS3DObject makes its element unselectable and non-draggable; this one is a text editor.
+  el.style.userSelect = '';
+  el.removeAttribute('draggable');
+
+  object.updateMatrixWorld();
+
+  const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(
+    new THREE.Vector3(0, 0, 1).applyQuaternion(object.quaternion),
+    object.position,
+  );
+  const raycaster = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+
+  const caret = { point: null as THREE.Vector3 | null, rtl: false, movedAt: -Infinity };
+  let pending = false;
+
+  const focusRange = (): Range | null => {
+    const sel = getSelection();
+    if (!sel || !sel.focusNode || !el.contains(sel.focusNode)) return null;
+    const range = document.createRange();
+    range.setStart(sel.focusNode, sel.focusOffset);
+    range.collapse(true);
+    return range;
+  };
+
+  /**
+   * Ray through the middle of a screen rectangle onto the text plane, in the text layer's own CSS px
+   * (origin at its centre, +Y up). Only the middle is exact: under perspective the rectangle is the
+   * bounding box of a slanted one.
+   */
+  const toLayer = (rect: DOMRect): THREE.Vector3 | null => {
+    ndc.set(
+      ((rect.left + rect.width / 2) / innerWidth) * 2 - 1,
+      -((rect.top + rect.height / 2) / innerHeight) * 2 + 1,
+    );
+    raycaster.setFromCamera(ndc, camera);
+    const hit = raycaster.ray.intersectPlane(plane, new THREE.Vector3());
+    return hit && object.worldToLocal(hit);
+  };
+
+  /** A range over the character just before the caret, if that is a line break. */
+  const newlineBefore = (caretAt: Range): Range | null => {
+    let last: Text | null = null;
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const text = node as Text;
+      const end = text === caretAt.startContainer ? caretAt.startOffset : text.length;
+      if (end > 0 && caretAt.comparePoint(text, end) <= 0) last = text;
+      if (text === caretAt.startContainer) break;
+    }
+    if (!last) return null;
+    const end = last === caretAt.startContainer ? caretAt.startOffset : last.length;
+    if (last.data[end - 1] !== '\n') return null;
+    const range = document.createRange();
+    range.setStart(last, end - 1);
+    range.setEnd(last, end);
+    return range;
+  };
+
+  /**
+   * Middle of the caret's line, in layer px. A collapsed range on an empty line has no rectangle,
+   * and a plaintext-only editor has no <br> to measure: use the line break before the caret, one
+   * line up, or the first line when there is no text. Never the editor's own box.
+   */
+  const caretLine = (caretAt: Range): THREE.Vector3 | null => {
+    const rect = caretAt.getClientRects()[0];
+    if (rect) return toLayer(rect);
+    const newline = newlineBefore(caretAt);
+    const above = newline && toLayer(newline.getBoundingClientRect());
+    if (above) return above.set(-WIDTH_PX / 2, above.y - LINE_PX, 0);
+    if (el.textContent === '') return new THREE.Vector3(-WIDTH_PX / 2, HEIGHT_PX / 2 - LINE_PX / 2 + el.scrollTop, 0);
+    return null;
+  };
+
+  /** Direction of the last strong character before the caret; null when there is none. */
+  const rtlBefore = (range: Range): boolean | null => {
+    const before = document.createRange();
+    before.setStart(el, 0);
+    before.setEnd(range.startContainer, range.startOffset);
+    const text = before.toString();
+    for (let i = text.length - 1; i >= 0; i--) {
+      const c = text[i]!;
+      if (RTL_CHAR.test(c)) return true;
+      if (STRONG_CHAR.test(c)) return false;
+    }
+    return null;
+  };
+
+  const refresh = (now: number) => {
+    const range = focusRange();
+    const line = range && caretLine(range);
+    if (!range || !line) return;
+    line.y -= BASELINE_DROP_PX;
+    const point = object.localToWorld(line);
+    if (caret.point && caret.point.distanceToSquared(point) > 1e-8) caret.movedAt = now;
+    caret.point = point;
+    caret.rtl = rtlBefore(range) ?? caret.rtl;
+  };
+
+  // ink fade: each typed run moves through the five ink highlights, then drops out
+  const highlights = Array.from({ length: INK_STEPS }, (_, i) => {
+    const h = new Highlight();
+    CSS.highlights.set(`ink${i}`, h);
+    return h;
+  });
+  let fades: Fade[] = [];
+
+  el.addEventListener('input', (e) => {
+    const now = performance.now();
+    const ev = e as InputEvent;
+    const typed = ev.inputType === 'insertText' || ev.inputType === 'insertCompositionText';
+    const data = typed ? (ev.data ?? '') : '';
+    const sel = getSelection();
+    const node = sel?.focusNode;
+    if (sel && data && node instanceof Text && sel.focusOffset >= data.length) {
+      const range = document.createRange();
+      range.setStart(node, sel.focusOffset - data.length);
+      range.setEnd(node, sel.focusOffset);
+      fades.push({ range, born: now });
+      highlights[0]!.add(range); // transparent from its first frame, not after one
+    }
+    caret.movedAt = now;
+    refresh(now);
+    hooks.stroke(ev.inputType === 'insertText' ? data.length : 0, now);
+  });
+  el.addEventListener('compositionend', (e) => hooks.stroke(e.data.length, performance.now()));
+  document.addEventListener('selectionchange', () => refresh(performance.now()));
+  el.addEventListener('scroll', () => refresh(performance.now()));
+  document.fonts.addEventListener('loadingdone', () => refresh(performance.now()));
+  void document.fonts.ready.then(() => refresh(performance.now()));
+  // the Hebrew and Cyrillic faces load on first use; fetch them now so the first letter does not reflow
+  void Promise.all([
+    document.fonts.load('500 80px Caveat', 'aд'),
+    document.fonts.load('400 80px "Gveret Levin"', 'א'),
+  ]).then(() => refresh(performance.now()));
+
+  return {
+    caret,
+    refreshAfterRender: () => {
+      pending = true;
+    },
+    afterRender: (now) => {
+      if (pending) {
+        pending = false;
+        refresh(now);
+      }
+      if (fades.length === 0) return;
+      for (const h of highlights) h.clear();
+      fades = fades.filter((f) => {
+        const step = Math.max(0, Math.floor((now - f.born) / FADE_STEP_MS)); // rAF time can predate the input
+        if (step >= INK_STEPS) return false;
+        highlights[step]!.add(f.range);
+        return true;
+      });
+    },
+  };
+}

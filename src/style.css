@@ -1,0 +1,73 @@
+/* Gveret Levin renders larger and heavier than Caveat at the same size. Same family, weight and
+   range as Fontsource's Hebrew face, declared later, so it replaces that face with a smaller one. */
+@font-face {
+  font-family: 'Gveret Levin';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url('../node_modules/@fontsource/gveret-levin/files/gveret-levin-hebrew-400-normal.woff2') format('woff2');
+  unicode-range: U+0307-0308, U+0590-05FF, U+200C-2010, U+20AA, U+25CC, U+FB1D-FB4F;
+  size-adjust: 85%;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #050302;
+}
+
+/* back to front: WebGL scene, CSS3D text layer, quill copy */
+canvas,
+.text-layer {
+  position: fixed;
+  left: 0;
+  top: 0;
+}
+
+.quill-layer {
+  pointer-events: none;
+}
+
+#editor {
+  box-sizing: border-box;
+  width: 1080px;
+  height: 1440px;
+  margin: 0;
+  padding: 0;
+  font: 500 80px/1.4 'Caveat', 'Gveret Levin', cursive;
+  color: #3a2210;
+  caret-color: transparent;
+  outline: none;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overflow-wrap: break-word;
+  white-space: pre-wrap;
+  unicode-bidi: plaintext; /* each line takes its direction from its own first strong character */
+  text-align: start;
+  scrollbar-width: none;
+}
+
+#editor::-webkit-scrollbar {
+  display: none;
+}
+
+
+
+::highlight(ink0) { color: rgb(58 34 16 / 0.1); }
+::highlight(ink1) { color: rgb(58 34 16 / 0.3); }
+::highlight(ink2) { color: rgb(58 34 16 / 0.5); }
+::highlight(ink3) { color: rgb(58 34 16 / 0.7); }
+::highlight(ink4) { color: rgb(58 34 16 / 0.85); }
+
+.boot-error {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  height: fit-content;
+  max-width: 40em;
+  color: #ffc387;
+  font: 16px/1.5 sans-serif;
+  white-space: pre-wrap;
+}

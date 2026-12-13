@@ -1,0 +1,153 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Scriptorium placeholder art: preview</title>
+<!--
+  Not the app. Loads the exported files the way the app will (GLTFLoader, layout and light from
+  CLAUDE.md) so the art can be judged, with sample text laid on the parchment by CSS3DRenderer
+  and the quill posed at the caret. generate.mjs screenshots this page to preview.png.
+  Add ?ltr to put the caret after the English line instead of the Hebrew one.
+-->
+<link rel="stylesheet" href="/node_modules/@fontsource/caveat/500.css">
+<link rel="stylesheet" href="/node_modules/@fontsource/gveret-levin/400.css">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #050302; }
+  canvas, #css { position: absolute; left: 0; top: 0; }
+  #over { pointer-events: none; }
+  #text { width: 1080px; height: 1440px; font: 500 80px/1.4 "Caveat", "Gveret Levin", cursive; color: #3a2210;
+          caret-color: transparent; outline: none; }
+  #text div { unicode-bidi: plaintext; text-align: start; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "/node_modules/three/build/three.module.js", "three/addons/": "/node_modules/three/examples/jsm/" } }
+</script>
+<div id="text" contenteditable spellcheck="false"><div>Dear friend, the lamp burns low</div><div>Дорогой друг, лампа догорает</div><div>חבר יקר, המנורה הולכת וכבה</div></div>
+<canvas id="over"></canvas>
+<img src="/hold" hidden>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { CSS3DRenderer, CSS3DObject } from 'three/addons/renderers/CSS3DRenderer.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+addEventListener('unhandledrejection', (e) => fetch('/ready', { method: 'POST', body: 'preview failed: ' + (e.reason?.stack || e.reason) }));
+
+const W = 1920, H = 1080, PX = 0.00025; // fixed frame: headless Chromium misreports innerHeight
+const EM = 80; // CSS px, so 0.02 m on the page // metres per CSS px of the text layer
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setSize(W, H);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+const background = new THREE.Color(0x050302);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.1;
+
+const camera = new THREE.PerspectiveCamera(34, W / H, 0.05, 5);
+camera.position.set(0, 0.745, 0.43);
+camera.lookAt(0, 0, 0);
+camera.updateMatrixWorld();
+
+const LAYOUT = { desk: [0, 0, 0], parchment: [0, 0, 0], lamp: [-0.33, 0, -0.06], inkwell: [0.26, 0, -0.04], quill: [0, 0, 0] };
+const loader = new GLTFLoader();
+const model = {};
+for (const [name, p] of Object.entries(LAYOUT)) {
+  model[name] = (await loader.loadAsync(`/public/models/${name}.glb`)).scene;
+  model[name].position.set(...p);
+  model[name].traverse((o) => { o.castShadow = o.receiveShadow = true; });
+  scene.add(model[name]);
+}
+scene.updateMatrixWorld(true);
+
+// the lamp: one warm point light at the flame, with shadows, and a soft fill so shadows keep detail
+const flame = model.lamp.getObjectByName('flame');
+flame.castShadow = flame.receiveShadow = false;
+flame.material.toneMapped = false;
+const light = new THREE.PointLight(0xffc387, 1.7, 0, 1);
+model.lamp.getObjectByName('light').getWorldPosition(light.position);
+light.castShadow = true;
+light.shadow.mapSize.set(1024, 1024);
+light.shadow.camera.near = 0.01;
+light.shadow.camera.far = 3;
+light.shadow.bias = -0.0015;
+light.shadow.normalBias = 0.0015;
+light.shadow.radius = 3;
+light.layers.enableAll();
+scene.add(light);
+const fill = new THREE.HemisphereLight(0xffc890, 0x2a1408, 0.22);
+fill.layers.enableAll();
+scene.add(fill);
+const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+  map: await new THREE.TextureLoader().loadAsync('/public/textures/lamp-glow.png'),
+  blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, opacity: 0.6,
+}));
+glow.position.copy(light.position);
+glow.scale.setScalar(0.34);
+scene.add(glow);
+
+// the text layer, laid on the parchment's text_area plane
+const css = new CSS3DRenderer({ element: Object.assign(document.createElement('div'), { id: 'css' }) });
+css.setSize(W, H);
+renderer.domElement.after(css.domElement);
+const area = model.parchment.getObjectByName('text_area');
+const textEl = document.getElementById('text');
+const text = new CSS3DObject(textEl);
+area.getWorldPosition(text.position);
+area.getWorldQuaternion(text.quaternion);
+text.scale.setScalar(PX);
+scene.add(text);
+await document.fonts.ready;
+await Promise.all([document.fonts.load('500 80px Caveat', 'aд'), document.fonts.load('400 80px "Gveret Levin"', 'א')]);
+css.render(scene, camera);
+
+// caret -> point on the parchment: ray through the middle of the caret rect, hit the text plane,
+// then step down the page to the baseline
+const line = textEl.children[location.search.includes('ltr') ? 0 : 2].firstChild;
+const range = document.createRange();
+range.setStart(line, line.length);
+range.collapse(true);
+const rect = range.getClientRects()[0];
+const ndc = new THREE.Vector2(((rect.left + rect.width / 2) / W) * 2 - 1, -((rect.top + rect.height / 2) / H) * 2 + 1);
+const ray = new THREE.Raycaster();
+ray.setFromCamera(ndc, camera);
+const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(new THREE.Vector3(0, 1, 0), text.position);
+const nib = ray.ray.intersectPlane(plane, new THREE.Vector3());
+nib.z += EM * 1.4 * PX * 0.28; // caret middle -> baseline
+const rtl = /[֐-ࣿ]/.test(line.data.slice(-1));
+
+// quill pose: 45 degrees off vertical, leaning away from what was just written and a little
+// away from the viewer; spun about its shaft so the vane faces the camera
+const up = new THREE.Vector3(rtl ? -0.64 : 0.64, 0.71, -0.29).normalize();
+const toCam = camera.position.clone().sub(nib);
+const zAxis = toCam.addScaledVector(up, -toCam.dot(up)).normalize();
+const xAxis = new THREE.Vector3().crossVectors(up, zAxis);
+model.quill.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, up, zAxis));
+model.quill.position.copy(nib);
+model.quill.traverse((o) => o.layers.enable(1));
+
+// text sits above the WebGL canvas, the quill must sit above the text: render the quill alone,
+// copy it to a 2D canvas on top, then render the whole scene underneath
+scene.background = background;
+renderer.render(scene, camera); // fills the shadow map
+renderer.shadowMap.autoUpdate = false;
+scene.background = null;
+renderer.setClearColor(0, 0);
+camera.layers.set(1);
+renderer.render(scene, camera);
+const over = document.getElementById('over');
+over.width = W;
+over.height = H;
+over.getContext('2d').drawImage(renderer.domElement, 0, 0, W, H);
+camera.layers.set(0);
+scene.background = background;
+renderer.render(scene, camera);
+
+// tell generate.mjs the frame is done, so it lets the page finish loading and takes the screenshot
+const round = (v) => Math.round(v * 1e4) / 1e4;
+const info = { caretPx: [rect.left, rect.top, rect.width, rect.height].map(round), nibWorld: nib.toArray().map(round), rtl,
+  drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
+requestAnimationFrame(() => fetch('/ready', { method: 'POST', body: JSON.stringify(info) }));
+</script>

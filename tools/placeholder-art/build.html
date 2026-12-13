@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Scriptorium placeholder art: build</title>
+<!-- Builds every model in models.js, exports each as GLB and posts it to generate.mjs. -->
+<script type="importmap">
+{ "imports": { "three": "/node_modules/three/build/three.module.js", "three/addons/": "/node_modules/three/examples/jsm/" } }
+</script>
+<script type="module">
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import * as models from './models.js';
+
+const save = (path, body) => fetch(`/save?path=${path}`, { method: 'POST', body });
+try {
+  const exporter = new GLTFExporter();
+  for (const name of ['desk', 'parchment', 'lamp', 'inkwell', 'quill']) {
+    await save(`public/models/${name}.glb`, await exporter.parseAsync(models[name](), { binary: true }));
+  }
+  await save('public/textures/lamp-glow.png', await new Promise((r) => models.glowCanvas().toBlob(r, 'image/png')));
+  await fetch('/done', { method: 'POST' });
+} catch (e) {
+  await fetch('/done', { method: 'POST', body: String(e.stack || e) });
+}
+</script>
