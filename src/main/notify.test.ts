@@ -19,6 +19,11 @@ test('a name loses its markup and control characters', () => {
   assert.equal(plainName('x'.repeat(80)).length, 60);
 });
 
+test('a name loses its bidi controls', () => {
+  assert.equal(plainName('Eve\u202Egnp.exe'), 'Eve gnp.exe');
+  assert.equal(plainName('\u2066\u200E\u200FEve\u202A\u202B\u202C\u202D\u2067\u2068\u2069'), 'Eve');
+});
+
 test('one letter, then several: the newest sender and never the subject', () => {
   assert.equal(notificationBody([letter(5, '<b>Eve</b> & co')]), 'A letter from b Eve /b co.');
   const two = notificationBody([letter(5, 'Eve'), letter(6, 'Miriam')]);

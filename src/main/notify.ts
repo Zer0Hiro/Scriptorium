@@ -5,10 +5,11 @@ const NAME_MAX = 60;
 
 /**
  * A sender's name is text from a stranger, and Linux notification daemons read markup in the body:
- * no `<`, `>`, `&` or control character gets through, and the name is cut at 60 characters.
+ * no `<`, `>`, `&`, control character or bidi control gets through, and the name is cut at 60 characters.
+ * A bidi control could show the name, or the words after it, reversed on a lock screen.
  */
 export function plainName(name: string): string {
-  return name.replace(/[<>&\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, NAME_MAX).trim();
+  return name.replace(/[<>&\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, NAME_MAX).trim();
 }
 
 /** Names the newest sender and nothing more: a lock screen shows notifications. Null for no letters. */
