@@ -7,7 +7,7 @@
   by CSS3DRenderer and the quill posed at the caret. generate.mjs screenshots this page.
   Query: w, h (frame size) · state=active (candle lit, coffer open, seal pressed, brazier flaring,
   seal hovered) · state=hover (seal hovered only) · bench=N (time N frames; run with --gpu)
-  · exp, li, fill, env (try other light numbers) · door, arrive (step 5: the door light and letters on their way in) · ltr (caret after the English line) · bare (no text, quill at rest)
+  · exp, li, fill, env (try other light numbers) · door, arrive (step 5: the door light and letters on their way in) · pile, keep, burn (step 6: kinds in the pile, a letter in the coffer, a letter on the coals) · ltr (caret after the English line) · bare (no text, quill at rest)
   · cam=x,y (parallax offset, each -1..1).
 -->
 <link rel="stylesheet" href="/node_modules/@fontsource/caveat/500.css">
@@ -87,11 +87,14 @@ for (const { name, pos, rotY = 0 } of LAYOUT) {
   scene.add(root);
 }
 const letterModel = await load('letter');
+// step 6: pile=lrf builds the pile from these kinds, bottom to top (l letter, r ribboned letter, f leaflet)
+const KINDS = { l: letterModel, r: await load('letter-ribboned'), f: await load('leaflet') };
+const pileKinds = [...(q.get('pile') || 'lll')].slice(0, LETTERS.pile.length);
 const letters = model.letters = new THREE.Group();
 letters.name = 'letters';
 letters.position.set(...LETTERS.pos);
-LETTERS.pile.slice(0, 3).forEach(([dx, dz, rotY], k) => {
-  const one = letterModel.clone();
+LETTERS.pile.slice(0, pileKinds.length).forEach(([dx, dz, rotY], k) => {
+  const one = (KINDS[pileKinds[k]] || letterModel).clone();
   one.position.set(dx, k * LETTERS.rise, dz);
   one.rotation.y = deg(rotY);
   letters.add(one);
@@ -193,6 +196,30 @@ if (q.has('arrive')) {
   }
   scene.updateMatrixWorld(true);
 }
+
+// step 6, the coffer and the brazier (see "Step 6a spec"): keep shows a letter lying in the open coffer,
+// burn shows one on the coals with the embers raised, both as they are while the letter can still be taken back
+if (q.has('keep')) {
+  const lid = model.coffer.getObjectByName('coffer_lid');
+  lid.rotation.x = -deg(35);
+  const one = letterModel.clone();
+  one.position.set(0, 0.034, 0.004);
+  one.rotation.set(deg(-9), deg(6), 0);
+  shadows(one);
+  model.coffer.add(one);
+}
+if (q.has('burn')) {
+  const one = letterModel.clone();
+  // it leans on the near rim, one long edge on the desk: on the coals it would hide them and leave the frame
+  one.position.set(0.01, 0.026, 0.083);
+  one.rotation.set(deg(42), deg(-12), 0, 'YXZ');
+  shadows(one);
+  model.brazier.add(one);
+  embers.material.emissiveIntensity = 1.6;
+  emberGlow.material.opacity = 0.45;
+  emberGlow.scale.setScalar(0.26);
+}
+scene.updateMatrixWorld(true);
 
 // the text layer, laid on the parchment's text_area plane
 const css = new CSS3DRenderer({ element: Object.assign(document.createElement('div'), { id: 'css' }) });

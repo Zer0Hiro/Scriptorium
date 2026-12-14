@@ -1,5 +1,6 @@
 // The desk objects that replace menus: seal (send), seal impression, coffer (archive), brazier
-// (delete), candle (focus timer), letter (inbox). Each has named moving parts for the app.
+// (delete), candle (focus timer), letter (inbox), with the ribboned letter and the leaflet that share
+// the pile. Each has named moving parts for the app.
 import * as THREE from 'three';
 import {
   rand, R, pick, reseed, clamp, smooth, mix, noise, fbm, canvas, texture, pixels, dab, strokes, blob, surface, woodSurface, bandsORM,
@@ -218,8 +219,15 @@ export function candle() {
 // ---------------------------------------------------------------- letter (inbox)
 // One folded and sealed letter, 0.115 x 0.078. The app clones it for each letter in the pile.
 // Origin: centre of its underside.
-export function letter() {
-  reseed('letter');
+export const letter = () => packet('letter', false);
+
+// ---------------------------------------------------------------- letter-ribboned (a messenger's letter)
+// The same packet tied crosswise with a blue-green silk ribbon under its seal: the letter an important
+// sender's messenger brings. Same size and origin as the letter, so it takes a letter's place in the pile.
+export const letterRibboned = () => packet('letter_ribboned', true);
+
+function packet(name, ribbon) {
+  reseed(name);
   const TW = 512, TH = 348;
   const [c, g] = canvas(TW, TH);
   pixels(g, (x, y) => {
@@ -239,6 +247,15 @@ export function letter() {
   }
   for (const x of [TW * 0.07, TW * 0.935]) { g.fillStyle = 'rgba(110,76,36,0.2)'; g.fillRect(x, 0, 2, TH); g.fillStyle = 'rgba(255,250,232,0.35)'; g.fillRect(x + 2, 0, 2, TH); }
   dab(g, fx, fy, 60, '120,84,40', 0.12);
+  if (ribbon) {
+    // two bands that cross where the wax holds them: a shadow under each, the silk, a sheen along it
+    for (const [x, y, w, h] of [[fx - 15, 0, 30, TH], [0, fy - 15, TW, 30]]) {
+      g.fillStyle = 'rgba(60,40,18,0.35)'; g.fillRect(x + 3, y + 3, w, h);
+      g.fillStyle = 'rgb(24,98,112)'; g.fillRect(x, y, w, h);
+      g.fillStyle = 'rgba(150,226,232,0.4)'; if (w < h) g.fillRect(x + 6, y, 6, h); else g.fillRect(x, y + 6, w, 6);
+      g.fillStyle = 'rgba(6,34,42,0.45)'; if (w < h) g.fillRect(x + w - 6, y, 6, h); else g.fillRect(x, y + h - 6, w, 6);
+    }
+  }
   g.fillStyle = '#fff'; // blank patch the wax samples, so only its tint colours it
   g.fillRect(0, 0, 10, 10);
   const paper = box(0.115, 0.0036, 0.078, { nx: [0.1, 0.1, 0.2, 0.12], px: [0.1, 0.1, 0.2, 0.12], pz: [0.1, 0.1, 0.2, 0.12], nz: [0.1, 0.1, 0.2, 0.12], ny: [0.1, 0.2, 0.3, 0.4] });
@@ -248,5 +265,36 @@ export function letter() {
   for (let i = 0; i < p.count; i++) { const th = Math.atan2(p.getZ(i), p.getX(i)), k = 1 + 0.1 * Math.sin(th * 3 + 1) + 0.06 * Math.sin(th * 5); p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k); }
   flatUV(waxGeo, 0.01, 0.99);
   at(waxGeo, (fx / TW - 0.5) * 0.115, 0.0036, (fy / TH - 0.5) * 0.078);
-  return group('letter', merged('letter_paper', [paper, waxGeo], std('letter_paper', { map: texture(c), vertexColors: true, roughness: 0.7, metalness: 0 })));
+  return group(name, merged(`${name}_paper`, [paper, waxGeo], std(`${name}_paper`, { map: texture(c), vertexColors: true, roughness: 0.7, metalness: 0 })));
+}
+
+// ---------------------------------------------------------------- leaflet (a newsletter)
+// A printed handbill, 0.075 x 0.11, as it comes under the door: unsealed, one fold across the middle,
+// a heading, a small woodcut and columns of print nobody can read. Greyer and thinner than a letter.
+// Origin: centre of its underside. Top of the print toward -Z.
+export function leaflet() {
+  reseed('leaflet');
+  const TW = 300, TH = 440;
+  const [c, g] = canvas(TW, TH);
+  pixels(g, (x, y) => {
+    const t = 0.9 + 0.12 * fbm(x * 0.015, y * 0.015, 4, 211) + 0.04 * (fbm(x * 0.25, y * 0.25, 2, 212) - 0.5);
+    const e = Math.min(x, y, TW - x, TH - y), ed = smooth(16, 0, e) * 0.35;
+    const fold = 1 - 0.14 * smooth(7, 0, Math.abs(y - TH * 0.5)); // the crease it was carried by
+    return [clamp(188 * t * fold * (1 - ed), 0, 255), clamp(180 * t * fold * (1 - ed * 1.1), 0, 255), clamp(160 * t * fold * (1 - ed * 1.4), 0, 255)];
+  });
+  const ink = (a) => `rgba(34,24,16,${a})`;
+  // the heading: one line of heavy black letter, as upright strokes of uneven width
+  for (let x = 34; x < TW - 34;) { const w = R(5, 12); g.fillStyle = ink(R(0.7, 0.9)); g.fillRect(x, 30 + R(-2, 2), w, 34 + R(-3, 3)); x += w + R(2, 7); }
+  g.fillStyle = ink(0.6); g.fillRect(30, 76, TW - 60, 3);
+  // the woodcut: a dark block cut with a few pale lines
+  g.fillStyle = ink(0.8); g.fillRect(34, 94, 96, 96);
+  g.strokeStyle = 'rgba(206,198,176,0.75)'; g.lineWidth = 3;
+  for (let i = 0; i < 7; i++) { g.beginPath(); g.moveTo(40 + R(0, 84), 100 + R(0, 84)); g.lineTo(40 + R(0, 84), 100 + R(0, 84)); g.stroke(); }
+  // the print: lines of short words, beside the woodcut and then in two columns under it
+  const line = (x0, x1, y) => { for (let x = x0; x < x1;) { const w = Math.min(R(8, 26), x1 - x); g.fillStyle = ink(R(0.4, 0.62)); g.fillRect(x, y, w, 4); x += w + 5; } };
+  for (let y = 96; y < 190; y += 11) line(142, TW - 32, y);
+  for (let y = 206; y < TH - 34; y += 11) { if (Math.abs(y - TH * 0.5) < 8) continue; line(34, 142, y); line(158, TW - 32, y); }
+  const paper = box(0.075, 0.002, 0.11, { nx: [0.02, 0.02, 0.06, 0.06], px: [0.02, 0.02, 0.06, 0.06], pz: [0.02, 0.02, 0.06, 0.06], nz: [0.02, 0.02, 0.06, 0.06], ny: [0.02, 0.02, 0.06, 0.06] });
+  paper.translate(0, 0.001, 0); // 2 mm: a letter's wax must not show through the leaflet that lies on it
+  return group('leaflet', merged('leaflet_sheet', [paper], std('leaflet_sheet', { map: texture(c), vertexColors: true, roughness: 0.85, metalness: 0 })));
 }
