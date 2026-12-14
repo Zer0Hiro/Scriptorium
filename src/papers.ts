@@ -52,8 +52,8 @@ export interface Papers {
   readonly edited: () => void;
   /** Saves at once: a letter or the list opens, or the window is hidden. */
   readonly saveNow: () => void;
-  /** Lays a new paper on the page, setting aside an unfinished letter first. */
-  readonly lay: (content: PaperContent, focus: FieldName) => void;
+  /** Lays a new paper on the page, setting aside an unfinished letter first. `note` is said with it. */
+  readonly lay: (content: PaperContent, focus: FieldName, note?: string) => void;
   /** At launch, once the account is known. Gives the sentence to say once the inbox has had its say. */
   readonly launch: () => Promise<{ text: string; hold?: number } | null>;
   readonly forgetAccount: () => void;
@@ -222,7 +222,7 @@ export function mountPapers(host: PapersHost): Papers {
       const sent = await mail.send(id);
       if (!sent.ok) {
         leaving.delete(id);
-        host.say(sent.error.sentence, HELD_MS);
+        host.say(sent.error.sentence, HELD_MS, sent.error.detail);
         host.failed();
       }
     });
@@ -310,8 +310,9 @@ export function mountPapers(host: PapersHost): Papers {
     const paper = event.paper;
     papers.set(paper.id, paper);
     const s = paper.status;
+    if (s.kind === 'waiting') leaving.delete(paper.id); // it is in Unsent from now on
     if (s.kind === 'waiting' && before?.status.kind !== 'waiting' && s.error) {
-      host.say(s.error.sentence);
+      host.say(s.error.sentence, undefined, s.error.detail);
       host.failed();
     } else if (s.kind === 'returned' && before?.status.kind !== 'returned') {
       leaving.delete(paper.id);
@@ -319,8 +320,8 @@ export function mountPapers(host: PapersHost): Papers {
       const wentToOthers = partial.delete(paper.id);
       if (!wentToOthers && wax.kind === 'cold' && pageId === null && heading.isEmpty()) {
         putOnPage(paper, faultField(s.error, paper.content));
-        host.say(s.error.sentence, HELD_MS);
-      } else host.say(wentToOthers ? s.error.sentence : `${s.error.sentence} It is under Unsent.`, HELD_MS);
+        host.say(s.error.sentence, HELD_MS, s.error.detail);
+      } else host.say(wentToOthers ? s.error.sentence : `${s.error.sentence} It is under Unsent.`, HELD_MS, s.error.detail);
       host.failed();
       if (s.error.kind === 'no-outgoing-server') host.askOutgoing(s.error);
     }
@@ -343,9 +344,11 @@ export function mountPapers(host: PapersHost): Papers {
     saveNow: () => {
       if (wax.kind === 'cold') void persist();
     },
-    lay: (c, focus) => {
+    lay: (c, focus, note) => {
       if (wax.kind === 'warm') takeBack(true);
-      if (setAside()) host.say('Your unfinished letter is set aside under Unsent.');
+      // one sentence: two said in the same moment, the first is never seen
+      const said = [setAside() && 'Your unfinished letter is set aside under Unsent.', note].filter(Boolean).join(' ');
+      if (said) host.say(said);
       sheet++;
       pageThread = c.thread;
       heading.set(c);

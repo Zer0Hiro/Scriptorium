@@ -36,12 +36,20 @@ interface Slot {
 
 /** One sentence at a time at the bottom of the window; it fades, but stays in the DOM until the next. */
 /** Shows a sentence for 4 s, for `hold` ms, or with `hold: true` until the next sentence. */
-export type Say = (text: string, hold?: number | true) => void;
+/** `detail` is a server's own words, shown small under the sentence. */
+export type Say = (text: string, hold?: number | true, detail?: string) => void;
+
+const DETAIL_MAX = 200;
 
 export function createStatus(el: HTMLElement): Say {
   let timer = 0;
-  return (text, hold) => {
+  return (text, hold, detail) => {
     el.textContent = text;
+    if (detail) {
+      const small = document.createElement('small');
+      small.textContent = `The server said: ${detail.slice(0, DETAIL_MAX)}`;
+      el.append(small);
+    }
     el.classList.add('shown');
     clearTimeout(timer);
     if (hold !== true) timer = window.setTimeout(() => el.classList.remove('shown'), hold ?? STATUS_MS);

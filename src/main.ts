@@ -172,7 +172,7 @@ async function boot(): Promise<void> {
           play: sound.play,
         },
         mail: mail.dev,
-        papers: mail.papers && Object.defineProperty(mail.papers.dev, 'contacts', { get: () => contacts.size() }),
+        papers: mail.papers && Object.defineProperty(mail.papers.dev, 'contacts', { get: () => contacts.size(), enumerable: true }),
         desk: {
           hot: desk.hot,
           activate: desk.activate,

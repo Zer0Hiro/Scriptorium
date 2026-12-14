@@ -66,7 +66,8 @@ export function mountUnsent(group: HTMLElement, host: UnsentHost): Unsent {
     list.replaceChildren(
       ...papers.map((paper) => {
         const row = document.createElement('li');
-        const first = `${host.to(paper)}. ${paper.content.subject.trim() || 'No subject.'}`;
+        const subject = paper.content.subject.trim();
+        const first = `${host.to(paper)}. ${subject ? subject.replace(/\.?$/, '.') : 'No subject.'}`;
         row.append(line(first));
         const s = paper.status;
         const buttons: HTMLButtonElement[] = [];
