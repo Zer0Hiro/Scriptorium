@@ -59,7 +59,6 @@ export interface Ceremony {
   readonly update: (now: number) => void;
   /** The pile's box with every letter in its slot, so the button does not follow a letter in the air. */
   readonly measure: (box: THREE.Box3) => THREE.Box3;
-  readonly state: () => { kind: State['kind']; manner: Ceremonial | null };
 }
 
 export interface CeremonyEnv {
@@ -188,6 +187,5 @@ export function createCeremony({ stage, play, pilePan, reducedMotion }: Ceremony
       letters.updateMatrixWorld(true);
       return box;
     },
-    state: () => ({ kind: state.kind, manner: state.kind === 'running' ? state.manner : null }),
   };
 }

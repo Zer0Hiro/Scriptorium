@@ -58,7 +58,6 @@ export function mountArrivals(env: ArrivalsEnv): Arrivals {
   let quiet = 0;
   let last: Arrivals['dev']['last'] = null;
   let watch: WatchState | null = null;
-
   let invented = 0;
   /** The last knock, which later letters may still join. */
   let knocking: Delivery | null = null;
