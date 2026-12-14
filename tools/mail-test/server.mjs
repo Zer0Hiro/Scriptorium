@@ -8,7 +8,7 @@
 //   npm run mail:server -- --no-idle      the IMAP server does not offer IDLE
 //   npm run mail:server -- --token-life=330   the mock's access tokens live 330 s
 //   Typed while it runs: `drop` drops every IMAP connection, `token` changes the OAuth user's access
-//   token on the server, `revoke` ends every sign-in at the mock.
+//   token on the server, `revoke` ends every sign-in at the mock, and the access token with it.
 //   node tools/mail-test/server.mjs --seed 19993   seeds another server there (the Dovecot check)
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -353,7 +353,13 @@ if (runDirectly && process.argv[2] === '--seed') {
   // a new UIDVALIDITY at each start, as a real server gives a mailbox it built again
   const uidValidity = Math.floor(Date.now() / 1000);
   const server = await startTestServer({ port: 1993, canaryPort: 1980, picturePort: 1981, smtpPort: 1465, smtpStarttlsPort: 1587, filesSent, idle, uidValidity });
-  const mock = await startOAuthMock({ port: 1982, onToken: (email, token) => server.setToken(email, token) });
+  const mock = await startOAuthMock({
+    port: 1982,
+    onToken: (email, token) => {
+      server.setToken(email, token);
+      console.log(`Mock Google issued an access token for ${email}.`);
+    },
+  });
   mock.lifetime = tokenLife;
   console.log(`Scriptorium test mail server on ${server.host} port ${server.port}, TLS (self-signed).`);
   console.log(`Sign in as ${USER.address}: user name ${USER.username}, password ${USER.password}.`);
@@ -375,8 +381,10 @@ if (runDirectly && process.argv[2] === '--seed') {
       server.setToken(OAUTH_USER, `changed-${randomUUID()}`);
       console.log(`The access token of ${OAUTH_USER} changed on the server.`);
     } else if (command === 'revoke') {
+      // as Google does: the refresh tokens and the access tokens they gave stop working together
       mock.revokeAll();
-      console.log('Every sign-in at the mock is revoked.');
+      server.setToken(OAUTH_USER, `revoked-${randomUUID()}`);
+      console.log('Every sign-in at the mock is revoked, and the access token no longer opens the mailbox.');
     } else if (command) {
       console.log(`Unknown command: ${command}. Type drop, token or revoke.`);
     }

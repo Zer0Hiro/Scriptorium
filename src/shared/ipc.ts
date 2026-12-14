@@ -167,6 +167,13 @@ export type PaperEvent =
   | { kind: 'sent'; id: PaperId; to: Correspondent[]; refused: Correspondent[]; copy: SentCopy };
 export type OutgoingServer = Omit<ServerSettings, 'username'>;
 
+/** What the watch on an account's inbox is doing. */
+export type WatchState = 'watching' | 'polling' | 'reconnecting' | 'offline' | 'stopped';
+export type MailEvent =
+  | { kind: 'arrived'; account: AccountId; letters: LetterSummary[]; total: number; unseen: number; fresh: boolean }
+  | { kind: 'rebuilt'; account: AccountId } // fetch the inbox again
+  | { kind: 'watch'; account: AccountId; state: WatchState; error?: MailError };
+
 export interface MailApi {
   accounts(): Promise<{ accounts: AccountSummary[]; keyring: KeyringState }>;
   discover(address: string, request: RequestId): Promise<Result<Discovery>>;
@@ -200,6 +207,9 @@ export interface MailApi {
   /** Signs in to the outgoing server once, then keeps it. */
   saveOutgoing(id: AccountId, server: OutgoingServer, request: RequestId): Promise<Result<null>>;
   setName(id: AccountId, name: string): Promise<Result<AccountSummary>>;
+  onMail(listener: (event: MailEvent) => void): void;
+  /** Shows one desktop notification for these letters, or takes it away when the list is empty. */
+  announce(id: AccountId, letters: LetterRef[]): Promise<void>;
 }
 
 export const CHANNEL = {
@@ -226,11 +236,15 @@ export const CHANNEL = {
   outgoing: 'mail:outgoing',
   saveOutgoing: 'mail:save-outgoing',
   setName: 'mail:set-name',
+  onMail: 'mail:mail',
+  announce: 'mail:announce',
 } as const satisfies Record<keyof MailApi, `mail:${string}`>;
 
 /** Dev builds only: how many requests the filter in main has cancelled. */
 export const DEV_BLOCKED = 'dev:blocked';
 /** Dev builds only: how many remote picture requests main has made. */
 export const DEV_REMOTE_FETCHES = 'dev:remote-fetches';
+/** Dev builds only: hides the window and shows it again after that many seconds. */
+export const DEV_HIDE = 'dev:hide';
 /** Passed to the renderer process in dev, so the preload exposes `window.scriptoriumDev`. */
 export const DEV_FLAG = '--scriptorium-dev';

@@ -1,0 +1,20 @@
+// The words of the desktop notification for letters that came while the window was hidden.
+import type { LetterSummary } from '../shared/ipc.ts';
+
+const NAME_MAX = 60;
+
+/**
+ * A sender's name is text from a stranger, and Linux notification daemons read markup in the body:
+ * no `<`, `>`, `&` or control character gets through, and the name is cut at 60 characters.
+ */
+export function plainName(name: string): string {
+  return name.replace(/[<>&\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, NAME_MAX).trim();
+}
+
+/** Names the newest sender and nothing more: a lock screen shows notifications. Null for no letters. */
+export function notificationBody(letters: readonly LetterSummary[]): string | null {
+  const newest = [...letters].sort((a, b) => b.uid - a.uid)[0];
+  if (!newest) return null;
+  const name = plainName(newest.from.name) || plainName(newest.from.address) || 'someone';
+  return letters.length === 1 ? `A letter from ${name}.` : `${letters.length} letters. The newest is from ${name}.`;
+}

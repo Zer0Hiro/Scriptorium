@@ -1,6 +1,6 @@
 // The IPC handlers behind window.mail. Main trusts nothing from the renderer: every call is checked
 // for where it comes from and what it carries, and no handler throws across the bridge.
-import { app, BrowserWindow, ipcMain, net, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, net, Notification, safeStorage, shell } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { promises as dns } from 'node:dns';
 import path from 'node:path';
@@ -10,11 +10,14 @@ import {
   type AccountSummary,
   type KeyringState,
   type LetterRef,
+  type LetterSummary,
   type MailError,
+  type MailEvent,
   type OutgoingServer,
   type PaperContent,
   type PaperId,
   type Picture,
+  type Inbox,
   type Thread,
   type RequestId,
   type Result,
@@ -31,6 +34,8 @@ import { sendRaw, verifyServer } from './smtp.ts';
 import { createLimiter, fetchRemote } from './pictures.ts';
 import { authorize, createTokenSource, OAuthFailure, revoke, type OAuthDeps, type TokenSource } from './oauth.ts';
 import { googleOAuth, providerForHost, providerTable, type OAuthProvider } from './providers.ts';
+import { notificationBody } from './notify.ts';
+import { createWatch, type Mark, type Watch } from './watch.ts';
 
 type Defined<A extends unknown[]> = { [K in keyof A]: Exclude<A[K], undefined> };
 
@@ -40,6 +45,9 @@ const BROWSER_WAIT_MS = 10 * 60_000;
 const PART_NUMBER = /^\d{1,3}(\.\d{1,3}){0,9}$/;
 const QUIT_HOLD_MS = 10_000;
 const MESSAGE_ID_ARG = /^<[^\s<>@]{1,200}@[^\s<>@]{1,200}>$/;
+/** Main keeps the summaries of this many announced letters, to word a notification from its own copies. */
+const ANNOUNCED_MAX = 200;
+const ANNOUNCE_REFS_MAX = 50;
 const refusedByServer = (err: unknown) =>
   typeof err === 'object' && err !== null && (err as { authenticationFailed?: unknown }).authenticationFailed === true;
 
@@ -119,6 +127,15 @@ export interface HandlerOptions {
 export interface MailHandlers {
   /** How many remote picture requests main has sent, for the dev hook. */
   readonly remoteFetches: () => number;
+  /** Something outside changed: every watch looks now. */
+  readonly kick: (why: 'online' | 'resume' | 'network') => void;
+  /** The computer is about to sleep. */
+  readonly sleep: () => void;
+  /**
+   * The network came back: an account with a sign-in and no running watch (the app started offline)
+   * gets `rebuilt`, so the page fetches its inbox as at launch.
+   */
+  readonly wakeUnwatched: () => void;
 }
 
 export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): MailHandlers {
@@ -170,8 +187,9 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
     error: signal?.aborted ? CANCELLED : mapError(err, { server: at, online: net.isOnline(), ...(oauth ? { oauth } : {}) }),
   });
 
-  /** Closes and forgets an account's connection and token. */
+  /** Closes and forgets an account's connection, watch and token. */
   const disconnect = async (id: AccountId) => {
+    stopWatch(id);
     const session = sessions.get(id);
     sessions.delete(id);
     tokens.delete(id);
@@ -385,6 +403,68 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
     refused,
   );
 
+  // ---- the watch: one per account, started by the first inbox fetch that works
+  const watches = new Map<AccountId, Watch>();
+  /** The letters the watches announced, newest last, for the notification's words. */
+  const announced = new Map<string, LetterSummary>();
+  const keyOf = (ref: LetterRef) => `${ref.uidValidity}:${ref.uid}`;
+  const send = (event: MailEvent) => {
+    for (const w of BrowserWindow.getAllWindows()) if (fromOurPage(w.webContents.getURL())) w.webContents.send(CHANNEL.onMail, event);
+  };
+  function stopWatch(id: AccountId) {
+    const watch = watches.get(id);
+    watches.delete(id);
+    void watch?.stop(); // nothing waits for it, quitting included
+  }
+
+  const watchInbox = (id: AccountId, mark: Mark) => {
+    const running = watches.get(id);
+    if (running) {
+      running.start(mark); // only moves the mark
+      running.kick('user'); // wakes a watch that waits
+      return;
+    }
+    const account = accountOf(id);
+    const secret = secrets.get(id);
+    const credential = account && secret !== undefined ? credentialFor(account, secret) : undefined;
+    if (!account || !credential) return;
+    const client = clientFor(account);
+    const oauth = client ? { address: account.address, testing: client.testing } : undefined;
+    const watch: Watch = createWatch({
+      server: account.server,
+      credential,
+      clock: { now: Date.now, after: (ms, run) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer); } },
+      online: () => net.isOnline(),
+      random: Math.random,
+      log: (line) => console.log(line),
+      emit: (event) => {
+        if (watches.get(id) !== watch) return;
+        if (event.kind === 'arrived') {
+          for (const letter of event.letters) {
+            announced.delete(keyOf(letter));
+            announced.set(keyOf(letter), letter);
+          }
+          for (const key of announced.keys()) if (announced.size > ANNOUNCED_MAX) announced.delete(key);
+          return send({ ...event, account: id });
+        }
+        if (event.kind === 'rebuilt') return send({ kind: 'rebuilt', account: id });
+        if (event.state === 'stopped' && event.error !== undefined) {
+          const error = mapError(event.error, { server: account.server, online: net.isOnline(), ...(oauth ? { oauth } : {}) });
+          if (error.kind === 'sign-in-expired') {
+            // as step 3b does for any operation: keep the account, drop what no longer works
+            store.forgetSecret(id);
+            secrets.delete(id);
+            void disconnect(id);
+          }
+          return send({ kind: 'watch', account: id, state: event.state, error });
+        }
+        send({ kind: 'watch', account: id, state: event.state });
+      },
+    });
+    watches.set(id, watch);
+    watch.start(mark);
+  };
+
   /** One mail operation on an account's session, cancellable by its request id. */
   const operate = async <T>(id: AccountId, request: RequestId | null, op: Parameters<Session['run']>[0]): Promise<Result<T>> => {
     const found = sessionFor(id);
@@ -397,7 +477,7 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
       return { ok: true, value };
     } catch (err) {
       if (err instanceof OAuthFailure && err.kind === 'expired') {
-        // the sign-in is over: keep the account, drop what no longer works
+        // the sign-in is over: keep the account, drop what no longer works, the watch included
         store.forgetSecret(id);
         secrets.delete(id);
         void disconnect(id);
@@ -412,10 +492,13 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
   handle(
     CHANNEL.inbox,
     ([id, r]) => all(accountId(id), requestId(r)),
-    async (id, request) => {
-      const result = await operate(id, request, readInbox);
-      if (result.ok) searchOutgoing(id); // in the background, so the first letter does not wait for it
-      return result;
+    async (id, request): Promise<Result<Inbox>> => {
+      const result = await operate<Awaited<ReturnType<typeof readInbox>>>(id, request, readInbox);
+      if (!result.ok) return result;
+      searchOutgoing(id); // in the background, so the first letter does not wait for it
+      const { mark, ...inbox } = result.value;
+      watchInbox(id, mark);
+      return { ok: true, value: inbox };
     },
     refused,
   );
@@ -659,6 +742,34 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
     refused,
   );
 
+  // ---- the notification while the window is hidden: one at most, worded from main's own copies
+  let shown: Notification | null = null;
+  handle(
+    CHANNEL.announce,
+    ([id, refs]) => {
+      if (!Array.isArray(refs) || refs.length > ANNOUNCE_REFS_MAX) return undefined;
+      const parsed = refs.map(letterRef);
+      return all(accountId(id), parsed.every((r) => r !== undefined) ? (parsed as LetterRef[]) : undefined);
+    },
+    async (_id, refs) => {
+      shown?.close();
+      shown = null;
+      const letters = refs.flatMap((ref) => announced.get(keyOf(ref)) ?? []);
+      const body = notificationBody(letters);
+      if (!body || !Notification.isSupported()) return;
+      const notification = new Notification({ title: 'Scriptorium', body });
+      notification.on('click', () => {
+        const win = BrowserWindow.getAllWindows()[0];
+        if (!win) return;
+        win.show();
+        win.focus();
+      });
+      shown = notification;
+      notification.show();
+    },
+    undefined,
+  );
+
   // A letter on its way holds the quit for up to 10 s; a waiting one does not.
   let quitting = false;
   app.on('before-quit', (event) => {
@@ -669,7 +780,19 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
       return;
     }
     outbox.stop();
+    for (const id of [...watches.keys()]) stopWatch(id);
     for (const session of sessions.values()) void session.close().catch(() => undefined);
   });
-  return { remoteFetches: () => remoteFetches };
+  return {
+    remoteFetches: () => remoteFetches,
+    kick: (why) => {
+      for (const watch of watches.values()) watch.kick(why);
+    },
+    sleep: () => {
+      for (const watch of watches.values()) watch.sleep();
+    },
+    wakeUnwatched: () => {
+      for (const account of store.list()) if (secrets.has(account.id) && !watches.has(account.id)) send({ kind: 'rebuilt', account: account.id });
+    },
+  };
 }

@@ -1,9 +1,11 @@
-import { app, BrowserWindow, ipcMain, Menu, protocol, session } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, net, powerMonitor, protocol, session } from 'electron';
 import { readFile } from 'node:fs/promises';
+import { networkInterfaces } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEV_BLOCKED, DEV_FLAG, DEV_REMOTE_FETCHES } from '../shared/ipc.ts';
-import { registerMailHandlers } from './handlers.ts';
+import { DEV_BLOCKED, DEV_FLAG, DEV_HIDE, DEV_REMOTE_FETCHES } from '../shared/ipc.ts';
+import { registerMailHandlers, type MailHandlers } from './handlers.ts';
+import { kicksFor, type Reading } from './tick.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** The built renderer, served as app://bundle/. */
@@ -195,8 +197,57 @@ function start(): void {
   }
 
   const win = createWindow();
+  watchTheMachine(mail);
+  if (DEV_URL) {
+    // Hyprland has no minimise: the checks hide the window this way
+    ipcMain.handle(DEV_HIDE, (e, seconds: unknown) => {
+      if (!fromOurPage(e.senderFrame?.url) || typeof seconds !== 'number' || !(seconds > 0 && seconds <= 3600)) return;
+      win.hide();
+      setTimeout(() => win.show(), seconds * 1000);
+    });
+  }
   // tools/dev.mjs asks for a reload when the preload is rebuilt
   process.on('message', (message) => {
     if (message === 'reload') win.webContents.reloadIgnoringCache();
   });
+}
+
+const TICK_MS = 15_000;
+/** powerMonitor's resume comes before the network is back: give it a moment. */
+const RESUME_DELAY_MS = 2_000;
+
+/** The addresses of the network interfaces that are not the loopback, in a fixed order. */
+function addresses(): string[] {
+  return Object.values(networkInterfaces())
+    .flatMap((list) => list ?? [])
+    .filter((a) => !a.internal)
+    .map((a) => a.address)
+    .sort();
+}
+
+/**
+ * Tells the watches about a sleep, a wake and the network. powerMonitor may stay silent on some
+ * desktops, so a 15 s tick also looks for a jump of the clock, the network coming back and a change of
+ * addresses. Both roads end in the same catch-up.
+ */
+function watchTheMachine(mail: MailHandlers): void {
+  powerMonitor.on('suspend', () => {
+    console.log('power: suspend');
+    mail.sleep();
+  });
+  powerMonitor.on('resume', () => {
+    console.log('power: resume');
+    setTimeout(() => mail.kick('resume'), RESUME_DELAY_MS);
+  });
+  const read = (): Reading => ({ wall: Date.now(), online: net.isOnline(), addresses: addresses() });
+  let last = read();
+  setInterval(() => {
+    const now = read();
+    for (const kick of kicksFor(last, now)) {
+      console.log(`tick: ${kick}`);
+      mail.kick(kick);
+      if (kick === 'online') mail.wakeUnwatched();
+    }
+    last = now;
+  }, TICK_MS).unref();
 }
