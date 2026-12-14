@@ -236,6 +236,43 @@ function door(rand) {
   return inRoom(svf(y, 'lp', 1700), 1.6, 0.9, 0.72); // the knock's room and distance
 }
 
+function knockRing(rand) {
+  // the messenger: two strokes of the iron ring on the same door. The wood answers under each, the ring sings over it
+  const y = buf(1.2);
+  [[0, 1], [0.36, 0.9]].forEach(([t, a]) => {
+    const at = t + 0.01 * rand();
+    add(y, woodHit(rand, { f: 98 + 6 * rand.bi(), tau: 0.085, click: 1, bright: 1800 }), at, a);
+    add(y, modal(0.5, [[612, 0.11, 1], [1466, 0.08, 0.7], [2381, 0.05, 0.45], [3090, 0.03, 0.25]], rand), at, 0.16 * a);
+    add(y, modal(0.2, [[1466, 0.03, 1], [2381, 0.02, 0.6]], rand), at + 0.055, 0.05 * a); // the ring falls back on its plate
+  });
+  return inRoom(svf(y, 'lp', 3400), 1.6, 0.9, 0.72); // the knock's room, a brighter door
+}
+
+function leaflet(rand) {
+  // a printed leaf pushed under the door: it scrapes the sill, slides free and stops
+  const y = buf(1.1);
+  const scrape = svf(white(Math.round(0.8 * SR), rand), 'bp', (t) => 2100 - 700 * t, 0.8);
+  add(y, shape(scrape, swell(0.3, 0.8)), 0, 0.09);
+  add(y, rustle(rand, 0.8, { density: (t) => 420 * swell(0.3, 0.8)(t), body: 1.3, slide: 0.9 }), 0, 0.7);
+  add(y, pat(rand, 1100, 0.01), 0.8, 0.35);
+  return inRoom(svf(y, 'lp', 5200), 0.9, 0.7, 0.6);
+}
+
+function candleEnd(rand) {
+  // the hour is over: two strokes of a small bell, A then the home note D a fifth below
+  const stroke = (f, seconds) => {
+    const b = modal(seconds, [
+      [f * 0.5, 0.75, 0.3], [f, 0.6, 1], [f * 1.2, 0.5, 0.3], [f * 1.5, 0.45, 0.28], [f * 2.0, 0.32, 0.4],
+      [f * 2.52, 0.2, 0.18], [f * 3.01, 0.12, 0.1],
+    ], rand);
+    return add(b, pat(rand, 4000, 0.002), 0, 0.22);
+  };
+  const y = buf(4.4);
+  add(y, stroke(880, 3.6), 0, 0.85);
+  add(y, stroke(587.33, 3.7), 0.62, 1);
+  return inRoom(svf(y, 'lp', 6000), 0.45, 0.6, 0.55);
+}
+
 export const effects = [
   ['seal-stamp', -21, 11, sealStamp],
   ['seal-rock', -30, 12, sealRock],
@@ -259,4 +296,7 @@ export const effects = [
   ['thud', -26, 83, thud],
   ['knock', -22, 84, knock],
   ['door', -29, 85, door],
+  ['knock-ring', -22, 86, knockRing],
+  ['leaflet', -30, 87, leaflet],
+  ['candle-end', -27, 88, candleEnd],
 ];
