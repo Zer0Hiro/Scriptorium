@@ -61,7 +61,7 @@ export interface Outbox {
   readonly takeBack: (id: PaperId) => Result<Paper>;
   /** Resolves when the paper is queued; what happens next comes through `notify`. */
   readonly send: (id: PaperId) => Promise<Result<null>>;
-  /** At launch: sealed papers come back, sending ones wait, and waiting ones are tried. */
+  /** At launch: sealed papers come back and sending ones wait, until `kick` tries them. */
   readonly start: () => void;
   /** The account has its credential, or the connection is back: try what waits now. */
   readonly kick: (account?: AccountId) => void;
@@ -369,7 +369,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
           setStatus(paper, { kind: 'waiting', since: iso(), nextTry: null, error: null });
         }
       }
-      kick();
+      // the waiting letters go at the account's first kick, once the page has said that they wait
       for (const job of store.jobs()) void fileJob(job);
     },
 

@@ -212,6 +212,12 @@ body.pointing {
   transition: opacity 600ms;
 }
 
+#status small {
+  display: block;
+  font-size: 0.8em;
+  opacity: 0.8;
+}
+
 #status.shown {
   opacity: 1;
   transition-duration: 150ms;
@@ -299,6 +305,10 @@ body.pointing {
   color: #ffc387;
   font: 16px/1.5 sans-serif;
   white-space: pre-wrap;
+}
+
+[hidden] {
+  display: none !important;
 }
 
 /* The corner controls: plain DOM, bottom right, in the status line's plain type. */

@@ -252,6 +252,9 @@ describe('the outbox', () => {
     const restarted = createOutbox(h.deps);
     restarted.start();
     await settle();
+    assert.equal(restarted.papers().find((p) => p.id === b.value.id)?.status.kind, 'waiting');
+    restarted.kick(ACCOUNT);
+    await settle();
     await restarted.idle();
     const back = restarted.papers().find((p) => p.id === a.value.id)!;
     assert.equal(back.status.kind, 'returned');

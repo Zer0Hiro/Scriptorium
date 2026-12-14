@@ -241,10 +241,9 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
   const answerLetter = (kind: Answer, letter: LetterSummary, body: LetterBody, text: string) => {
     if (!account) return;
     const content = answer(kind, letter, body, text, account.address);
-    if (body.pictures.length > 0 || body.attachments.length > 0) {
-      env.say('Forwarding the words only. Scriptorium cannot forward pictures or attachments yet.');
-    }
-    papers.lay(content, kind === 'forward' ? 'to' : 'body');
+    const wordsOnly = kind === 'forward' && (body.pictures.length > 0 || body.attachments.length > 0);
+    const note = wordsOnly ? 'Forwarding the words only. Scriptorium cannot forward pictures or attachments yet.' : undefined;
+    papers.lay(content, kind === 'forward' ? 'to' : 'body', note);
   };
 
   /** The sign-in is over (Google withdrew it): the account stays, and the pile asks for a new sign-in. */
@@ -482,7 +481,11 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     addressLine: sheet.addressLine,
     arrivals,
     dev: {
-      state: () => ({ bridge: true, account, keyring, inbox, fetch, outgoing, reading: reading.state(), sheet: sheet.state(), view: env.page.view() }),
+      state: () => {
+        const r = reading.state();
+        const letter = r.kind === 'letter' ? (inbox?.letters[r.index] ?? null) : null;
+        return { bridge: true, account, keyring, inbox, letter, fetch, outgoing, reading: r, sheet: sheet.state(), view: env.page.view() };
+      },
       papers: papers.dev,
       open: (uid: number) => {
         const index = inbox?.letters.findIndex((l) => l.uid === uid) ?? -1;

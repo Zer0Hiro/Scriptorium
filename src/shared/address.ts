@@ -1,5 +1,6 @@
-// What an email address is, for the renderer's strip and for main at the boundary. The one module in
-// src/shared with code that runs: a rule about what an address is must not exist twice. No imports.
+// What an email address is, and how long a letter's fields may be, for the renderer and for main at
+// the boundary. The one module in src/shared with code that runs: a rule about a letter must not
+// exist twice. No imports.
 
 /** `address` is ASCII, with its domain in lower case. */
 export interface Parsed {
@@ -102,6 +103,9 @@ export function formatRecipient(p: Parsed): string {
 }
 
 export const RECIPIENTS_MAX = 50;
+
+/** The longest To or Cc line, subject and text a paper may hold, and the most ids in its thread. */
+export const PAPER_MAX = { line: 4_000, subject: 255, text: 500_000, references: 30 } as const;
 
 /**
  * The To and Cc lines as the seal reads them, in both processes: the recipients, or the sentence

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { LetterBody, LetterSummary } from '../shared/ipc.ts';
 import { answer, hasOthers, prefixed, quote } from '../reply.ts';
+import { checkRecipients, parseAddress, parseRecipients } from '../shared/address.ts';
 
 const OWN = 'alice@scriptorium.test';
 const letter: LetterSummary = {
@@ -77,4 +78,42 @@ test('a long quote ends with [...], and references keep the first and the last 2
   assert.equal(r.thread!.references.length, 21);
   assert.equal(r.thread!.references[0], '<r0@x.test>');
   assert.equal(r.thread!.references.at(-1), '<thread-3@scriptorium.test>');
+});
+
+test('every recipient a reply writes reads back as that one person and no one else', () => {
+  const hostile = [
+    { name: 'spy@evil.test, Friend', address: 'friend@scriptorium.test' },
+    { name: 'Rep\r\nBcc: evil2@evil.test', address: 'reply@scriptorium.test' },
+    { name: 'Evil" <evil4@evil.test>', address: 'sink2@scriptorium.test' },
+    { name: 'a; b "c" \\ d', address: 'd@scriptorium.test' },
+    { name: '', address: 'a@b.test,spy@evil.test' },
+    { name: 'X', address: 'x@b.test>, spy@evil.test' },
+  ];
+  for (const from of hostile) {
+    const letterFrom = { ...letter, from, subject: 'Plans\r\nBcc: evil6@evil.test' };
+    const bodyFrom = { ...body, heading: { ...body.heading, replyTo: [from], to: [], cc: [] } };
+    const paper = answer('reply', letterFrom, bodyFrom, TEXT, OWN);
+    const tokens = parseRecipients(paper.to);
+    assert.equal(tokens.length, 1, paper.to);
+    const valid = parseAddress(from.address) !== null;
+    if (valid) assert.deepEqual(tokens[0]!.ok && tokens[0]!.value.address, from.address, paper.to);
+    else assert.equal(tokens[0]!.ok, false, paper.to);
+    assert.equal(paper.subject, 'Re: Plans Bcc: evil6@evil.test');
+  }
+});
+
+test('reply to all on a letter with hostile names gives lines that seal', () => {
+  const heading = {
+    ...body.heading,
+    replyTo: [{ name: 'spy@evil.test, Friend', address: 'friend@scriptorium.test' }],
+    to: [{ name: 'Evil" <evil4@evil.test>', address: 'sink2@scriptorium.test' }],
+    cc: [{ name: '=?utf-8?q?_evil5@evil.test?=', address: 'ruth@scriptorium.test' }],
+  };
+  const paper = answer('all', letter, { ...body, heading }, TEXT, OWN);
+  const checked = checkRecipients(paper.to, paper.cc);
+  assert.ok(checked.ok);
+  assert.deepEqual(
+    [...checked.to, ...checked.cc].map((p) => p.address),
+    ['friend@scriptorium.test', 'sink2@scriptorium.test', 'ruth@scriptorium.test'],
+  );
 });

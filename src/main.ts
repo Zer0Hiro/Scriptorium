@@ -183,7 +183,7 @@ async function boot(): Promise<void> {
         courier: Object.assign(mail.arrivals.dev, {
           hide: (seconds: number) => window.scriptoriumDev?.hide(seconds),
         }),
-        papers: mail.papers && Object.defineProperty(mail.papers.dev, 'contacts', { get: () => contacts.size() }),
+        papers: mail.papers && Object.defineProperty(mail.papers.dev, 'contacts', { get: () => contacts.size(), enumerable: true }),
         desk: {
           hot: desk.hot,
           activate: desk.activate,

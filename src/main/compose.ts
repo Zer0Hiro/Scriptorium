@@ -1,7 +1,7 @@
 // The one place a letter becomes MIME. Pure: from what the user wrote, the account, an id and a date
 // to an envelope and the bytes that are sent, filed in Sent, and kept for every retry.
 import MailComposer from 'nodemailer/lib/mail-composer';
-import { checkRecipients, parseAddress, type Parsed } from '../shared/address.ts';
+import { checkRecipients, PAPER_MAX, parseAddress, type Parsed } from '../shared/address.ts';
 import type { MailError, PaperContent, Thread } from '../shared/ipc.ts';
 
 export interface Letter {
@@ -13,8 +13,6 @@ export interface Letter {
   thread: Thread | null;
 }
 
-export const TEXT_MAX = 500_000;
-const SUBJECT_MAX = 255;
 export const MESSAGE_ID = /^<[^\s<>@]{1,200}@[^\s<>@]{1,200}>$/;
 const REFERENCES_KEPT = 20;
 
@@ -25,7 +23,7 @@ const bad = (sentence: string): { ok: false; error: MailError } => ({ ok: false,
 
 /** Control characters, CR and LF become spaces; trimmed; 255 characters at most. */
 export function cleanSubject(subject: string): string {
-  return subject.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, SUBJECT_MAX).trim();
+  return subject.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, PAPER_MAX.subject).trim();
 }
 
 /** Line ends made `\n`; NUL and the other C0 controls except tab and line feed removed. */
@@ -51,7 +49,7 @@ export function toLetter(
   if (!recipients.ok) return bad(recipients.sentence);
   const { to, cc } = recipients;
   const text = cleanText(content.text);
-  if (text.length > TEXT_MAX) return bad('This letter is too long to send.');
+  if (text.length > PAPER_MAX.text) return bad('This letter is too long to send.');
   const from = parseAddress(account.address);
   if (!from) return { ok: false, error: { kind: 'unknown', sentence: 'Something went wrong inside Scriptorium.' } };
   return {
