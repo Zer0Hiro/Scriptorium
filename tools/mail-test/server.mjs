@@ -5,11 +5,16 @@
 //   npm run mail:server   listens on 127.0.0.1:1993 (IMAP over TLS), canary on 1980, mock Google on 1982,
 //                         picture server on 1981, SMTP on 1465 (TLS) and 1587 (STARTTLS)
 //   npm run mail:server -- --files-sent   the SMTP side also files a copy of every letter in Sent
+//   npm run mail:server -- --no-idle      the IMAP server does not offer IDLE
+//   npm run mail:server -- --token-life=330   the mock's access tokens live 330 s
+//   Typed while it runs: `drop` drops every IMAP connection, `token` changes the OAuth user's access
+//   token on the server, `revoke` ends every sign-in at the mock.
 //   node tools/mail-test/server.mjs --seed 19993   seeds another server there (the Dovecot check)
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import hoodiecrow from 'hoodiecrow-imap';
 import { ImapFlow } from 'imapflow';
@@ -201,7 +206,8 @@ export async function seed({ port, canary, pictures = 1981, host = HOST, usernam
 /**
  * Starts hoodiecrow and the canary and seeds the inbox. Port 0 picks a free port.
  * `plaintext: true` starts a second, cleartext IMAP server without STARTTLS, for the error tests.
- * `oauth` names the SASL mechanisms for access tokens that the TLS server offers.
+ * `oauth` names the SASL mechanisms for access tokens that the TLS server offers. `idle: false` leaves
+ * IDLE out. `seeded: false` leaves the inbox empty.
  */
 export async function startTestServer({
   port = 0,
@@ -212,6 +218,9 @@ export async function startTestServer({
   filesSent = false,
   plaintext = false,
   oauth = ['XOAUTH2', 'OAUTHBEARER'],
+  idle = true,
+  uidValidity = 1,
+  seeded = true,
 } = {}) {
   let hits = 0;
   const canary = createServer((_req, res) => {
@@ -250,14 +259,14 @@ export async function startTestServer({
 
   const options = (secure) => ({
     secureConnection: secure,
-    plugins: ['SPECIAL-USE', 'LIST-STATUS', 'UIDPLUS', 'IDLE', 'ENABLE', 'CONDSTORE', ...(secure && oauth.length ? ['SASL-IR', ...oauth] : [])],
+    plugins: ['SPECIAL-USE', 'LIST-STATUS', 'UIDPLUS', ...(idle ? ['IDLE'] : []), 'ENABLE', 'CONDSTORE', ...(secure && oauth.length ? ['SASL-IR', ...oauth] : [])],
     users: {
       [USER.username]: { password: USER.password },
       // no password anyone knows: this user signs in with the tokens the mock issues
       [OAUTH_USER]: { password: randomUUID(), xoauth2: { accessToken: randomUUID(), sessionTimeout: 3600_000 } },
     },
     storage: {
-      INBOX: {},
+      INBOX: { uidvalidity: uidValidity },
       '': {
         separator: '/',
         folders: {
@@ -272,13 +281,15 @@ export async function startTestServer({
   });
   const imap = hoodiecrow(options(true));
   const imapAt = await listen(imap, port);
+  let connectionsSeen = 0;
+  imap.server.on('connection', () => connectionsSeen++);
   let plain = null;
   let plainAt = null;
   if (plaintext) {
     plain = hoodiecrow(options(false));
     plainAt = await listen(plain, 0);
   }
-  await seed({ port: imapAt, canary: canaryAt, pictures: picturesAt });
+  if (seeded) await seed({ port: imapAt, canary: canaryAt, pictures: picturesAt });
   // SMTP: TLS from the first byte, and STARTTLS; a letter to alice lands in her inbox
   const smtp = await startSmtpServer({ port: smtpPort, secure: true, imap, filesSent });
   const smtpStarttls = await startSmtpServer({ port: smtpStarttlsPort, secure: false, imap, filesSent });
@@ -299,6 +310,14 @@ export async function startTestServer({
     smtpMessages: () => [...smtp.messages, ...smtpStarttls.messages],
     /** The hoodiecrow server, for a test that looks at its folders. */
     imap,
+    /** A letter arrives in the inbox, as from another client: an idle client hears EXISTS. */
+    deliver: (raw, { date, flags } = {}) => imap.appendMessage('INBOX', flags ?? [], date ?? new Date(), Buffer.isBuffer(raw) ? raw.toString('binary') : raw),
+    /** Destroys the socket of every IMAP connection, as a network that drops them. */
+    drop: () => {
+      for (const connection of imap.connections) connection.socket.destroy();
+    },
+    /** How many TCP connections the IMAP server has accepted since it started. */
+    connectionsSeen: () => connectionsSeen,
     /** The one access token the IMAP and SMTP servers accept for this user from now on. */
     setToken: (user, accessToken) => {
       if (imap.users[user]?.xoauth2) imap.users[user].xoauth2.accessToken = accessToken;
@@ -329,15 +348,39 @@ if (runDirectly && process.argv[2] === '--seed') {
   console.log(`Seeded ${FIXTURES.length + FILLERS + PICTURE_LETTERS} letters into ${HOST} port ${port} as ${USER.username}.`);
 } else if (runDirectly) {
   const filesSent = process.argv.includes('--files-sent');
-  const server = await startTestServer({ port: 1993, canaryPort: 1980, picturePort: 1981, smtpPort: 1465, smtpStarttlsPort: 1587, filesSent });
+  const idle = !process.argv.includes('--no-idle');
+  const tokenLife = Number(process.argv.find((a) => a.startsWith('--token-life='))?.slice('--token-life='.length) ?? 3600);
+  // a new UIDVALIDITY at each start, as a real server gives a mailbox it built again
+  const uidValidity = Math.floor(Date.now() / 1000);
+  const server = await startTestServer({ port: 1993, canaryPort: 1980, picturePort: 1981, smtpPort: 1465, smtpStarttlsPort: 1587, filesSent, idle, uidValidity });
   const mock = await startOAuthMock({ port: 1982, onToken: (email, token) => server.setToken(email, token) });
+  mock.lifetime = tokenLife;
   console.log(`Scriptorium test mail server on ${server.host} port ${server.port}, TLS (self-signed).`);
   console.log(`Sign in as ${USER.address}: user name ${USER.username}, password ${USER.password}.`);
   console.log(`Mock Google on ${mock.url}. Sign in with Google as ${OAUTH_USER} after starting the app with:`);
   console.log(`  SCRIPTORIUM_OAUTH_MOCK=${mock.url} npm run dev`);
   console.log(`Pictures on port ${server.picturePort}: start the app with SCRIPTORIUM_PICTURE_TEST_ORIGIN=http://${server.host}:${server.picturePort} to fetch from it.`);
   console.log(`SMTP on port ${server.smtpPort} (TLS) and ${server.smtpStarttlsPort} (STARTTLS)${filesSent ? ', filing a copy of each letter in Sent' : ''}.`);
+  if (!idle) console.log('The IMAP server does not offer IDLE.');
+  if (tokenLife !== 3600) console.log(`Access tokens live ${tokenLife} s.`);
   console.log(`Canary on port ${server.canaryPort}. Ctrl+C stops them all.`);
+  console.log('Type drop, token or revoke and Enter: drop the IMAP connections, change the OAuth token, revoke every sign-in.');
+  createInterface({ input: process.stdin }).on('line', (line) => {
+    const command = line.trim();
+    if (command === 'drop') {
+      const n = server.imap.connections.size;
+      server.drop();
+      console.log(`Dropped ${n} IMAP connection${n === 1 ? '' : 's'}.`);
+    } else if (command === 'token') {
+      server.setToken(OAUTH_USER, `changed-${randomUUID()}`);
+      console.log(`The access token of ${OAUTH_USER} changed on the server.`);
+    } else if (command === 'revoke') {
+      mock.revokeAll();
+      console.log('Every sign-in at the mock is revoked.');
+    } else if (command) {
+      console.log(`Unknown command: ${command}. Type drop, token or revoke.`);
+    }
+  });
   const stop = async () => {
     console.log(`Canary hits: ${server.canaryHits()}. Picture server hits: ${server.pictureHits()}. Letters taken by SMTP: ${server.smtpMessages().length}.`);
     await Promise.all([server.close(), mock.close()]);

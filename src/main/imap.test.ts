@@ -43,7 +43,7 @@ describe('sign-in and folders', () => {
 
 describe('the inbox', () => {
   const t = withServer();
-  let inbox: Inbox;
+  let inbox: Awaited<ReturnType<typeof readInbox>>;
   before(async () => {
     inbox = await using(createSession(t.settings(), { kind: 'password', password: USER.password }), (s) => s.run(readInbox));
   });
@@ -56,6 +56,11 @@ describe('the inbox', () => {
     const uids = inbox.letters.map((l) => l.uid);
     assert.deepEqual(uids, [...uids].sort((a, b) => b - a));
     assert.equal(inbox.letters.at(-1)!.subject, 'Short note 28');
+  });
+
+  it('gives the watch a mark one above its highest UID', () => {
+    const highest = Math.max(...inbox.letters.map((l) => l.uid));
+    assert.deepEqual(inbox.mark, { uidValidity: inbox.letters[0]!.uidValidity, next: highest + 1 });
   });
 
   it('decodes Russian and Hebrew subjects and names', () => {
@@ -163,5 +168,20 @@ describe('sessions', () => {
     await assert.rejects(cancelled, { kind: 'cancelled' });
     const inbox = await using(session, (s) => s.run(readInbox));
     assert.equal(inbox.letters.length, 30);
+  });
+});
+
+describe('an empty inbox', () => {
+  let server: TestServer;
+  before(async () => {
+    server = await startTestServer({ seeded: false });
+  });
+  after(() => server.close());
+
+  it('gives the watch the mark 1', async () => {
+    const settings: ServerSettings = { host: server.host, port: server.port, security: 'tls', username: USER.username };
+    const inbox = await using(createSession(settings, { kind: 'password', password: USER.password }), (s) => s.run(readInbox));
+    assert.equal(inbox.letters.length, 0);
+    assert.equal(inbox.mark.next, 1);
   });
 });

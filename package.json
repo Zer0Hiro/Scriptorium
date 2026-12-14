@@ -13,6 +13,7 @@
     "start": "electron .",
     "test": "node --test \"src/main/**/*.test.ts\"",
     "mail:server": "node tools/mail-test/server.mjs",
+    "mail:knock": "node tools/mail-test/knock.mjs",
     "preview": "vite preview",
     "art": "node tools/placeholder-art/generate.mjs",
     "audio": "node tools/audio/generate.mjs",

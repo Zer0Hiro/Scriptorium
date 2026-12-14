@@ -1,10 +1,11 @@
 // IMAP in the main process. No electron imports, so node --test runs it against a local server.
-import { ImapFlow, type MessageStructureObject } from 'imapflow';
+import { ImapFlow, type FetchMessageObject, type MessageStructureObject } from 'imapflow';
 import type { Attachment, Correspondent, Inbox, LetterBody, LetterHeading, LetterRef, LetterSummary, Picture, PicturePart, ServerSettings } from '../shared/ipc.ts';
 import { MESSAGE_ID } from './compose.ts';
 import { isLoopback, MailFailure } from './errors.ts';
 import { isPicturePart, PART_BYTES_MAX, PictureFailure, pictureName, toPicture } from './pictures.ts';
 import type { TokenSource } from './oauth.ts';
+import type { Mark } from './watch.ts';
 
 export const INBOX_SIZE = 30;
 const BODY_MAX = 512 * 1024;
@@ -13,6 +14,13 @@ const IDLE_LOGOUT_MS = 30_000;
 export interface ConnectOptions {
   /** Accept a self-signed certificate on a loopback host (Proton Mail Bridge). On unless a test turns it off. */
   readonly trustLoopback?: boolean;
+  /**
+   * Makes the watch's client, which idles. `expiresAt`: when the access token this connection signs
+   * in with stops working, for an OAuth account; imapflow closes the session 5 minutes before.
+   */
+  readonly watch?: { readonly expiresAt: number | null };
+  /** The tests cut these to seconds. */
+  readonly timeouts?: { readonly socketTimeout?: number; readonly maxIdleTime?: number };
 }
 
 export type SpecialUse = Record<'sent' | 'drafts' | 'trash' | 'junk' | 'archive', string | null>;
@@ -31,10 +39,17 @@ export function createClient(server: ServerSettings, auth: ClientAuth, options: 
     auth: { user: server.username, ...auth }, // imapflow picks OAUTHBEARER for a token when offered, else XOAUTH2
     tls: trust ? { rejectUnauthorized: false } : {},
     logger: false, // the default logger prints every command, the password included
-    disableAutoIdle: true,
     connectionTimeout: 15_000,
     greetingTimeout: 10_000,
-    socketTimeout: 60_000,
+    socketTimeout: options.timeouts?.socketTimeout ?? 60_000,
+    ...(options.watch
+      ? {
+          disableAutoIdle: false,
+          autoIdleDelay: 1_000, // IDLE starts 1 s after the last command
+          maxIdleTime: options.timeouts?.maxIdleTime ?? 20 * 60_000, // RFC 2177 asks for less than 29 minutes
+          ...(options.watch.expiresAt ? { sessionExpires: options.watch.expiresAt } : {}),
+        }
+      : { disableAutoIdle: true }),
   });
 }
 
@@ -79,8 +94,29 @@ function countAttachments(node: MessageStructureObject | undefined): number {
   return (isAttachment(node) ? 1 : 0) + (node.childNodes ?? []).reduce((n, child) => n + countAttachments(child), 0);
 }
 
-/** The newest 30 by arrival, newest first, with the server's totals. */
-export async function readInbox(client: ImapFlow): Promise<Inbox> {
+/** The fields a letter's summary is made from, for the inbox and for the watch. */
+export const SUMMARY_FIELDS = { uid: true, envelope: true, flags: true, internalDate: true, bodyStructure: true } as const;
+
+/** One letter as the page lists it, and when it arrived (0 when the server did not say). */
+export function summarise(m: FetchMessageObject, uidValidity: string): LetterSummary & { arrived: number } {
+  const arrived = m.internalDate ? new Date(m.internalDate).getTime() : 0;
+  return {
+    uidValidity,
+    uid: m.uid,
+    from: correspondent(m.envelope?.from?.[0]),
+    subject: m.envelope?.subject?.trim() || '(no subject)',
+    date: new Date(m.envelope?.date ?? arrived).toISOString(),
+    seen: m.flags?.has('\\Seen') ?? false,
+    attachments: countAttachments(m.bodyStructure),
+    arrived,
+  };
+}
+
+/**
+ * The newest 30 by arrival, newest first, with the server's totals. `mark` is one above the highest
+ * UID fetched, 1 for an empty inbox: the watch announces nothing below it.
+ */
+export async function readInbox(client: ImapFlow): Promise<Inbox & { mark: Mark }> {
   return withInbox(client, async () => {
     const mailbox = client.mailbox;
     if (!mailbox) throw new MailFailure('no-inbox');
@@ -89,19 +125,7 @@ export async function readInbox(client: ImapFlow): Promise<Inbox> {
     const letters: (LetterSummary & { arrived: number })[] = [];
     if (total > 0) {
       const range = `${Math.max(1, total - INBOX_SIZE + 1)}:*`;
-      for await (const m of client.fetch(range, { uid: true, envelope: true, flags: true, internalDate: true, bodyStructure: true })) {
-        const arrived = m.internalDate ? new Date(m.internalDate).getTime() : 0;
-        letters.push({
-          uidValidity,
-          uid: m.uid,
-          from: correspondent(m.envelope?.from?.[0]),
-          subject: m.envelope?.subject?.trim() || '(no subject)',
-          date: new Date(m.envelope?.date ?? arrived).toISOString(),
-          seen: m.flags?.has('\\Seen') ?? false,
-          attachments: countAttachments(m.bodyStructure),
-          arrived,
-        });
-      }
+      for await (const m of client.fetch(range, SUMMARY_FIELDS)) letters.push(summarise(m, uidValidity));
     }
     letters.sort((a, b) => b.arrived - a.arrived || b.uid - a.uid);
     const status = await client.status('INBOX', { unseen: true });
@@ -109,6 +133,7 @@ export async function readInbox(client: ImapFlow): Promise<Inbox> {
       letters: letters.map(({ arrived: _, ...letter }) => letter),
       total,
       unseen: (status ? status.unseen : undefined) ?? letters.filter((l) => !l.seen).length,
+      mark: { uidValidity, next: Math.max(0, ...letters.map((l) => l.uid)) + 1 },
     };
   });
 }
