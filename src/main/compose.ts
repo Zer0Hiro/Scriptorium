@@ -1,7 +1,7 @@
 // The one place a letter becomes MIME. Pure: from what the user wrote, the account, an id and a date
 // to an envelope and the bytes that are sent, filed in Sent, and kept for every retry.
 import MailComposer from 'nodemailer/lib/mail-composer';
-import { parseAddress, parseRecipients, type Parsed } from '../shared/address.ts';
+import { checkRecipients, parseAddress, type Parsed } from '../shared/address.ts';
 import type { MailError, PaperContent, Thread } from '../shared/ipc.ts';
 
 export interface Letter {
@@ -13,7 +13,6 @@ export interface Letter {
   thread: Thread | null;
 }
 
-export const RECIPIENTS_MAX = 50;
 export const TEXT_MAX = 500_000;
 const SUBJECT_MAX = 255;
 export const MESSAGE_ID = /^<[^\s<>@]{1,200}@[^\s<>@]{1,200}>$/;
@@ -48,19 +47,9 @@ export function toLetter(
   content: PaperContent,
   account: { address: string; name: string },
 ): { ok: true; letter: Letter } | { ok: false; error: MailError } {
-  const lines = [
-    ['To', parseRecipients(content.to)],
-    ['Cc', parseRecipients(content.cc)],
-  ] as const;
-  for (const [line, tokens] of lines) {
-    const wrong = tokens.find((t) => !t.ok);
-    if (wrong) return bad(`"${wrong.raw}" is not an email address. Check the ${line} line.`);
-  }
-  const to = lines[0][1].flatMap((t) => (t.ok ? [t.value] : []));
-  const inTo = new Set(to.map((p) => p.address.toLowerCase()));
-  const cc = lines[1][1].flatMap((t) => (t.ok && !inTo.has(t.value.address.toLowerCase()) ? [t.value] : []));
-  if (to.length === 0) return bad('Write who the letter is for on the To line.');
-  if (to.length + cc.length > RECIPIENTS_MAX) return bad(`A letter can go to 50 people at most. This one has ${to.length + cc.length}.`);
+  const recipients = checkRecipients(content.to, content.cc);
+  if (!recipients.ok) return bad(recipients.sentence);
+  const { to, cc } = recipients;
   const text = cleanText(content.text);
   if (text.length > TEXT_MAX) return bad('This letter is too long to send.');
   const from = parseAddress(account.address);

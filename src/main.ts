@@ -11,6 +11,8 @@ import { createSound } from './sound';
 import { mountSoundbar } from './soundbar';
 import { mountPage } from './page';
 import { mountMail } from './mail';
+import { mountHeading } from './heading';
+import { mountSuggestions } from './suggestions';
 
 const DIP_SOUND_MS = 6000;
 const SCRATCH_PAN = 0.2;
@@ -23,8 +25,8 @@ function byId(id: string): HTMLElement {
 }
 
 async function boot(): Promise<void> {
-  const el = byId('editor');
   const pageEl = byId('page');
+  const draft = byId('draft');
   const group = byId('desk');
   const statusLine = byId('status');
 
@@ -39,7 +41,11 @@ async function boot(): Promise<void> {
   });
 
   const say = createStatus(statusLine);
-  const page = mountPage(el, byId('introduction'), byId('letter'));
+  const heading = mountHeading(() => void mail.papers?.escape());
+  const el = heading.body;
+  const contacts = mountSuggestions([byId('to'), byId('cc')], byId('suggestions'));
+  const page = mountPage(draft, el, byId('introduction'), byId('letter'));
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const screenX = (at: THREE.Vector3) => at.clone().project(stage.camera).x;
   const mail = mountMail({
     page,
@@ -52,14 +58,19 @@ async function boot(): Promise<void> {
     play: sound.play,
     pilePan: () => 0.35 * screenX(stage.letters.getWorldPosition(new THREE.Vector3())),
     setPile: stage.setPile,
+    heading,
+    contacts,
+    unsentGroup: byId('unsent'),
+    breakSeal: () => objects.seal.breakSeal(performance.now()),
+    reducedMotion: () => reduced.matches,
   });
-  const fields = mail.addressLine ? [el, mail.addressLine] : [el];
+  // the body first: an empty body finds its caret by its own first line
+  const fields = [el, ...heading.fields.filter((f) => f !== el), ...(mail.addressLine ? [mail.addressLine] : [])];
   const editor = mountEditor(pageEl, fields, stage.scene, stage.camera, stage.textArea, { stroke: quill.stroke });
 
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const objects = createDeskObjects({
     stage,
-    pageHasText: () => (el.textContent ?? '').trim() !== '',
+    sealer: mail.sealer,
     reducedMotion: () => reduced.matches,
     say,
     play: sound.play,
@@ -69,7 +80,7 @@ async function boot(): Promise<void> {
   mountSoundbar(byId('sound'), sound, page.home, say);
 
   // Animations only read state. Nothing here is awaited by, or delays, the editor.
-  el.addEventListener('keydown', (e) => {
+  draft.addEventListener('keydown', (e) => {
     quill.key(performance.now());
     desk.skipAll();
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
@@ -77,8 +88,11 @@ async function boot(): Promise<void> {
       desk.activate('seal');
     }
   });
-  // editing breaks the seal
-  el.addEventListener('input', () => objects.seal.breakSeal(performance.now()));
+  // editing breaks the seal, and is saved a second later
+  draft.addEventListener('input', () => {
+    if (mail.papers) mail.papers.edited();
+    else objects.seal.breakSeal(performance.now());
+  });
   // the quill scratches for each character written, in the draft or on the address line
   let heldKey = false;
   pageEl.addEventListener('keydown', (e) => {
@@ -93,7 +107,14 @@ async function boot(): Promise<void> {
   });
   addEventListener('keydown', (e) => {
     stage.parallax.key(performance.now());
-    if (e.key === 'Escape') desk.skipAll();
+    if (e.key !== 'Escape') return;
+    desk.skipAll();
+    // while the wax is warm, Escape in the draft, on the seal or on nothing takes the letter back
+    const at = e.target instanceof HTMLElement ? e.target : null;
+    const onSeal = at?.classList.contains('desk-object') && at.textContent?.startsWith('Seal');
+    if (at === document.body || onSeal || heading.has(at)) {
+      if (mail.papers?.escape()) e.preventDefault();
+    }
   });
   addEventListener('resize', () => {
     stage.resize();
@@ -151,6 +172,7 @@ async function boot(): Promise<void> {
           play: sound.play,
         },
         mail: mail.dev,
+        papers: mail.papers && Object.defineProperty(mail.papers.dev, 'contacts', { get: () => contacts.size() }),
         desk: {
           hot: desk.hot,
           activate: desk.activate,

@@ -21,8 +21,21 @@ export interface DeskObject {
 }
 
 export interface Seal extends DeskObject {
-  /** The letter was edited: the seal breaks. */
+  /** The letter was edited, taken back, or has left the page: the impression shrinks away. */
   readonly breakSeal: (now: number) => void;
+}
+
+/** What pressing the seal does, decided by whoever holds the letter. */
+export type SealAnswer =
+  | { readonly kind: 'rock'; readonly sentence: string } // refused
+  | { readonly kind: 'stamp'; readonly sentence: string; readonly warmUntil: number | null } // sealed; warm until (Date.now() clock)
+  | { readonly kind: 'done'; readonly sentence: string } // sent at once: no stamp
+  | { readonly kind: 'ignore' }; // a double click
+
+export interface Sealer {
+  readonly press: () => SealAnswer;
+  /** The wax is warm: a press sends now. */
+  readonly warm: () => boolean;
 }
 
 export interface Candle extends DeskObject {
@@ -46,13 +59,13 @@ export interface DeskObjects {
 
 interface Env {
   readonly stage: Stage;
-  readonly pageHasText: () => boolean;
   /** Read at each activation, so a change of the setting applies at once. */
   readonly reducedMotion: () => boolean;
   /** For news that does not come from an activation. */
   readonly say: (text: string) => void;
   readonly play: (name: SoundName, pan: number) => void;
   readonly pile: LetterPile;
+  readonly sealer: Sealer;
 }
 
 const deg = THREE.MathUtils.degToRad;
@@ -151,6 +164,26 @@ function createSeal(env: Env): Seal {
 
   let motion: StampMotion = { kind: 'rest' };
   let mark: Impression = { kind: 'none' };
+  /** The glow of warm wax: from the press until `until`, on the Date.now() clock. */
+  let glow: { from: number; until: number } | null = null;
+  const GLOW = new THREE.Color('#ff5a1e');
+  const GLOW_MAX = 0.9;
+  const waxes: THREE.MeshStandardMaterial[] = [];
+  impression.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || !(mesh.material instanceof THREE.MeshStandardMaterial)) return;
+    const wax = mesh.material.clone(); // its own, so the glow touches nothing else
+    wax.emissive.copy(GLOW);
+    wax.emissiveIntensity = 0;
+    mesh.material = wax;
+    waxes.push(wax);
+  });
+  const showGlow = () => {
+    const t = glow ? (Date.now() - glow.from) / (glow.until - glow.from) : 1;
+    const intensity = mark.kind === 'pressed' && t < 1 ? GLOW_MAX * (1 - Math.max(0, t)) : 0;
+    for (const w of waxes) w.emissiveIntensity = intensity;
+    if (glow && t >= 1) glow = null;
+  };
 
   let thumped = true; // whether this stamp has sounded: once, when it meets the page
   const press = (at: number) => {
@@ -199,26 +232,32 @@ function createSeal(env: Env): Seal {
   return {
     id: 'seal',
     root,
-    label: () => 'Seal: send the letter',
+    label: () => (env.sealer.warm() ? 'Seal: send now' : 'Seal: send the letter'),
     activate: (now) => {
+      const answer = env.sealer.press();
+      if (answer.kind === 'ignore') return '';
+      if (answer.kind === 'done') return answer.sentence;
       const running = motion.kind !== 'rest';
       skip();
-      if (!env.pageHasText()) {
+      if (answer.kind === 'rock') {
         if (!running && !env.reducedMotion()) motion = { kind: 'rock', startedAt: now };
         sfx(env, root, 'seal-rock');
-        return 'Nothing to seal. The page is empty.';
+        return answer.sentence;
       }
       if (!running) thumped = false; // a second activation only ends the running stamp
       if (running || env.reducedMotion()) press(-Infinity);
       else motion = { kind: 'stamp', startedAt: now };
+      glow = answer.warmUntil === null ? null : { from: Date.now(), until: answer.warmUntil };
       showMark(now);
-      return 'Sealed. This build cannot send yet.';
+      showGlow();
+      return answer.sentence;
     },
     breakSeal: (now) => {
+      glow = null;
       if (motion.kind === 'stamp') skip();
-      if (mark.kind !== 'pressed') return;
-      mark = env.reducedMotion() ? { kind: 'none' } : { kind: 'breaking', at: now };
+      if (mark.kind === 'pressed') mark = env.reducedMotion() ? { kind: 'none' } : { kind: 'breaking', at: now };
       showMark(now);
+      showGlow();
     },
     update: (_dt, now) => {
       if (motion.kind === 'stamp') {
@@ -240,6 +279,7 @@ function createSeal(env: Env): Seal {
         else stamp.quaternion.copy(restQuaternion).premultiply(rock.setFromAxisAngle(zAxis, deg(6) * Math.sin(4 * Math.PI * t)));
       }
       showMark(now);
+      showGlow();
     },
     skip,
   };

@@ -234,7 +234,8 @@ export function mapSmtpError(err: unknown, { server, online, recipients, oauth }
   if (code === 'ESOCKET' && typeof original === 'string') {
     if (PASSING_SOCKET.has(original)) return online ? timeout() : offline();
     if (original === 'ECONNREFUSED') {
-      return back(
+      // the letter waits: acceptance check 15 stops the server and expects the letter to go when it is back
+      return waiting(
         'refused',
         isLoopback(host)
           ? `Nothing answers on ${host} port ${port}. Start Proton Mail Bridge and try again.`

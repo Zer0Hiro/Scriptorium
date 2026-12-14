@@ -100,3 +100,31 @@ export function formatRecipient(p: Parsed): string {
   if (!p.name) return p.address;
   return /[",;<>@]/.test(p.name) ? `"${p.name.replace(/(["\\])/g, '\\$1')}" <${p.address}>` : `${p.name} <${p.address}>`;
 }
+
+export const RECIPIENTS_MAX = 50;
+
+/**
+ * The To and Cc lines as the seal reads them, in both processes: the recipients, or the sentence
+ * the seal shows and the line at fault. An address in To is not repeated in Cc.
+ */
+export function checkRecipients(
+  toLine: string,
+  ccLine: string,
+): { ok: true; to: Parsed[]; cc: Parsed[] } | { ok: false; sentence: string; line: 'to' | 'cc' } {
+  const lines = [
+    ['to', 'To', parseRecipients(toLine)],
+    ['cc', 'Cc', parseRecipients(ccLine)],
+  ] as const;
+  for (const [line, name, tokens] of lines) {
+    const wrong = tokens.find((t) => !t.ok);
+    if (wrong) return { ok: false, sentence: `"${wrong.raw}" is not an email address. Check the ${name} line.`, line };
+  }
+  const to = lines[0][2].flatMap((t) => (t.ok ? [t.value] : []));
+  const inTo = new Set(to.map((p) => p.address.toLowerCase()));
+  const cc = lines[1][2].flatMap((t) => (t.ok && !inTo.has(t.value.address.toLowerCase()) ? [t.value] : []));
+  if (to.length === 0) return { ok: false, sentence: 'Write who the letter is for on the To line.', line: 'to' };
+  if (to.length + cc.length > RECIPIENTS_MAX) {
+    return { ok: false, sentence: `A letter can go to 50 people at most. This one has ${to.length + cc.length}.`, line: 'to' };
+  }
+  return { ok: true, to, cc };
+}

@@ -35,13 +35,16 @@ interface Slot {
 }
 
 /** One sentence at a time at the bottom of the window; it fades, but stays in the DOM until the next. */
-export function createStatus(el: HTMLElement): (text: string) => void {
+/** Shows a sentence for 4 s, for `hold` ms, or with `hold: true` until the next sentence. */
+export type Say = (text: string, hold?: number | true) => void;
+
+export function createStatus(el: HTMLElement): Say {
   let timer = 0;
-  return (text) => {
+  return (text, hold) => {
     el.textContent = text;
     el.classList.add('shown');
     clearTimeout(timer);
-    timer = window.setTimeout(() => el.classList.remove('shown'), STATUS_MS);
+    if (hold !== true) timer = window.setTimeout(() => el.classList.remove('shown'), hold ?? STATUS_MS);
   };
 }
 

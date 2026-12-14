@@ -1,0 +1,388 @@
+// The paper on the page, its saving, and the seal's wait. Main keeps the papers; this keeps which
+// one is on the page and what the seal is doing to it.
+import type { Say } from './desk';
+import type { Heading, FieldName } from './heading';
+import type { SealAnswer } from './objects';
+import { checkRecipients, parseRecipients } from './shared/address';
+import type { AccountSummary, Correspondent, MailApi, MailError, Paper, PaperContent, PaperEvent, PaperId, Thread } from './shared/ipc';
+import type { SoundName } from './sound';
+import { mountUnsent } from './unsent';
+
+const WAIT_MS = 10_000;
+const DOUBLE_CLICK_MS = 600;
+const SAVE_AFTER_MS = 1_000;
+const SHEET_AFTER_MS = 350;
+const HELD_MS = 10_000;
+
+/** The seal: at rest, or warm on the page's paper until `leavesAt` (Date.now() clock). */
+type Wax =
+  | { readonly kind: 'cold' }
+  | { readonly kind: 'warm'; readonly pressedAt: number; readonly leavesAt: number; readonly timer: number; readonly sealed: Promise<PaperId | null> };
+
+export interface PapersHost {
+  readonly mail: MailApi;
+  readonly heading: Heading;
+  readonly unsentGroup: HTMLElement;
+  readonly account: () => AccountSummary | null;
+  /** Whether the draft lies on the page, rather than the sheet or a letter. */
+  readonly onDraft: () => boolean;
+  readonly showDraft: () => void;
+  readonly home: () => void;
+  /** Main is still looking for the outgoing server, or has found none: null while unknown. */
+  readonly noOutgoing: () => boolean;
+  readonly askOutgoing: (error?: MailError) => void;
+  readonly askSignIn: () => void;
+  readonly expired: (error: MailError) => void;
+  readonly breakSeal: () => void;
+  readonly say: Say;
+  readonly play: (name: SoundName) => void;
+  readonly failed: () => void;
+  readonly reducedMotion: () => boolean;
+  /** Everyone written to in this session, for the suggestions. */
+  readonly wroteTo: (people: Correspondent[]) => void;
+}
+
+export interface Papers {
+  /** What pressing the seal does, decided inside the click or key handler. */
+  readonly press: () => SealAnswer;
+  readonly warm: () => boolean;
+  /** Escape while the focus is in the draft, on the seal or on body: the seal is taken back. Returns whether it was warm. */
+  readonly escape: () => boolean;
+  /** An edit in the heading or the body. */
+  readonly edited: () => void;
+  /** Saves at once: a letter or the list opens, or the window is hidden. */
+  readonly saveNow: () => void;
+  /** Lays a new paper on the page, setting aside an unfinished letter first. */
+  readonly lay: (content: PaperContent, focus: FieldName) => void;
+  /** At launch, once the account is known. Gives the sentence to say once the inbox has had its say. */
+  readonly launch: () => Promise<{ text: string; hold?: number } | null>;
+  readonly forgetAccount: () => void;
+  /** How many papers are on this computer, for the account removal sentence. */
+  readonly count: () => number;
+  readonly dev: object;
+}
+
+const people = (n: number) => (n === 1 ? '1 other' : `${n} others`);
+
+/** "David Levy and 2 others", or "nobody" for a letter with no readable recipient. */
+function phraseOf(content: Pick<PaperContent, 'to' | 'cc'>): string {
+  const all = [...parseRecipients(content.to), ...parseRecipients(content.cc)].flatMap((t) => (t.ok ? [t.value] : []));
+  if (all.length === 0) return 'nobody';
+  const first = all[0]!.name || all[0]!.address;
+  return all.length === 1 ? first : `${first} and ${people(all.length - 1)}`;
+}
+
+export function mountPapers(host: PapersHost): Papers {
+  const { mail, heading } = host;
+  const papers = new Map<PaperId, Paper>();
+  /** The paper on the page; null for a sheet not saved yet. */
+  let pageId: PaperId | null = null;
+  let pageThread: Thread | null = null;
+  let wax: Wax = { kind: 'cold' };
+  let waitMs = WAIT_MS;
+  let saveTimer = 0;
+  /** Counts the sheets laid on the page, so a save that ends late does not claim the next sheet. */
+  let sheet = 0;
+  /** One save at a time, so a new sheet never becomes two papers. */
+  let saving: Promise<PaperId | null> = Promise.resolve(null);
+  /** Letters that left the page and whose news is still to come. */
+  const leaving = new Set<PaperId>();
+  /** Letters that went to some and came back for the rest: they go to Unsent, not on the page. */
+  const partial = new Set<PaperId>();
+
+  const unsent = mountUnsent(host.unsentGroup, {
+    to: (p) => {
+      const phrase = phraseOf(p.content);
+      return phrase === 'nobody' ? 'To nobody yet' : `To ${phrase}`;
+    },
+    open: (id) => openPaper(id),
+    sendNow: (id) => void mail.send(id),
+    takeBack: (id) => {
+      void mail.takeBack(id).then((r) => {
+        if (r.ok) {
+          papers.set(id, r.value);
+          openPaper(id);
+        } else host.say(r.error.sentence);
+      });
+    },
+    throwAway: (id) => {
+      papers.delete(id);
+      void mail.discardPaper(id);
+      showUnsent();
+    },
+    home: host.home,
+  });
+  const showUnsent = () => {
+    const away = [...papers.values()].filter((p) => p.id !== pageId && !leaving.has(p.id));
+    away.sort((a, b) => b.changed.localeCompare(a.changed));
+    unsent.show(away);
+  };
+
+  const content = (): PaperContent => ({ ...heading.content(), thread: pageThread });
+
+  /** Saves the page: a sheet with four empty fields is no paper, and a paper that becomes empty is thrown away. */
+  const persist = (): Promise<PaperId | null> => {
+    clearTimeout(saveTimer);
+    saveTimer = 0;
+    const account = host.account();
+    const c = content();
+    const empty = heading.isEmpty();
+    const on = sheet;
+    saving = saving.then(async () => {
+      if (!account) return null;
+      if (empty) {
+        if (pageId) {
+          const id = pageId;
+          pageId = null;
+          papers.delete(id);
+          await mail.discardPaper(id);
+        }
+        return null;
+      }
+      const result = await mail.savePaper({ id: pageId, account: account.id, content: c });
+      if (!result.ok) {
+        console.warn(`The letter was not saved: ${result.error.kind}`);
+        return pageId;
+      }
+      papers.set(result.value.id, result.value);
+      if (sheet === on) pageId = result.value.id;
+      return result.value.id;
+    });
+    return saving;
+  };
+
+  const clearPage = () => {
+    sheet++;
+    pageId = null;
+    pageThread = null;
+    heading.set({ to: '', cc: '', subject: '', text: '' });
+  };
+
+  /** Puts a paper on the page, the letter there saved and set aside first. */
+  const putOnPage = (paper: Paper, focus: FieldName | null) => {
+    sheet++;
+    pageId = paper.id;
+    pageThread = paper.content.thread;
+    heading.set(paper.content);
+    showUnsent();
+    host.showDraft();
+    if (focus) heading.focus(focus);
+  };
+
+  const setAside = (): boolean => {
+    if (heading.isEmpty()) return false;
+    void persist();
+    clearPage();
+    return true;
+  };
+
+  function openPaper(id: PaperId) {
+    const paper = papers.get(id);
+    if (!paper || id === pageId) return;
+    if (wax.kind === 'warm') return; // the warm letter stays until it leaves or is taken back
+    setAside();
+    host.play('sheet');
+    putOnPage(paper, 'body');
+  }
+
+  const faultField = (error: MailError, c: PaperContent): FieldName | null => {
+    if (error.kind === 'bad-letter' || error.kind === 'recipient-refused') {
+      const r = checkRecipients(c.to, c.cc);
+      return r.ok ? 'to' : r.line;
+    }
+    return null;
+  };
+
+  // ---- the seal
+  const takeBack = (sentence: boolean) => {
+    if (wax.kind !== 'warm') return;
+    const { sealed, timer } = wax;
+    clearTimeout(timer);
+    wax = { kind: 'cold' };
+    heading.holdStrip(false);
+    host.breakSeal();
+    void sealed.then((id) => id && mail.takeBack(id).then((r) => r.ok && papers.set(id, r.value)));
+    if (sentence) host.say('The seal is broken. The letter was not sent.');
+  };
+
+  const leave = () => {
+    if (wax.kind !== 'warm') return;
+    const { sealed, timer } = wax;
+    clearTimeout(timer);
+    wax = { kind: 'cold' };
+    heading.holdStrip(false);
+    host.breakSeal();
+    void sealed.then(async (id) => {
+      if (!id) return;
+      leaving.add(id);
+      const sent = await mail.send(id);
+      if (!sent.ok) {
+        leaving.delete(id);
+        host.say(sent.error.sentence, HELD_MS);
+        host.failed();
+      }
+    });
+    host.play('letter-close');
+    clearPage();
+    if (!host.reducedMotion()) setTimeout(() => host.play('sheet'), SHEET_AFTER_MS);
+    host.say('The letter is on its way.');
+    if (host.onDraft()) heading.focus('body');
+  };
+
+  const press = (): SealAnswer => {
+    if (wax.kind === 'warm') {
+      if (performance.now() - wax.pressedAt < DOUBLE_CLICK_MS) return { kind: 'ignore' };
+      leave();
+      return { kind: 'done', sentence: 'The letter is on its way.' };
+    }
+    if (!host.onDraft()) return { kind: 'rock', sentence: 'Go back to your letter first. The seal is for what you write.' };
+    const account = host.account();
+    if (!account || account.needsSignIn) {
+      host.askSignIn();
+      return { kind: 'rock', sentence: 'Sign in before you send.' };
+    }
+    const c = content();
+    if (!c.text.trim() && !c.subject.trim()) return { kind: 'rock', sentence: 'Nothing to seal. The page is empty.' };
+    // the recipients before the outgoing server: a letter that could not go anyway does not ask for a server
+    const recipients = checkRecipients(c.to, c.cc);
+    if (!recipients.ok) {
+      heading.focus(recipients.line);
+      return { kind: 'rock', sentence: recipients.sentence };
+    }
+    if (host.noOutgoing()) {
+      const domain = account.address.slice(account.address.lastIndexOf('@') + 1);
+      const sentence = `Scriptorium does not know the outgoing mail server of ${domain}.`;
+      host.askOutgoing({ kind: 'no-outgoing-server', sentence });
+      return { kind: 'rock', sentence };
+    }
+    const leavesAt = Date.now() + waitMs;
+    const sealed = persist().then(async (id) => {
+      if (!id) return null;
+      const result = await mail.seal(id, new Date(leavesAt).toISOString());
+      if (result.ok) {
+        papers.set(id, result.value);
+        return id;
+      }
+      // only a difference between the two processes gets here
+      if (wax.kind === 'warm') {
+        clearTimeout(wax.timer);
+        wax = { kind: 'cold' };
+        heading.holdStrip(false);
+        host.breakSeal();
+      }
+      host.say(result.error.sentence);
+      host.failed();
+      return null;
+    });
+    wax = { kind: 'warm', pressedAt: performance.now(), leavesAt, timer: window.setTimeout(leave, waitMs), sealed };
+    heading.holdStrip(true);
+    const seconds = Math.round(waitMs / 1000);
+    const sentence =
+      `Sealed for ${phraseOf(c)}. It leaves in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}. Escape takes it back.` +
+      (c.subject.trim() ? '' : ' It has no subject.');
+    host.say(sentence, true);
+    return { kind: 'stamp', sentence, warmUntil: leavesAt };
+  };
+
+  // ---- what comes back
+  mail.onPaper((event: PaperEvent) => {
+    if (event.kind === 'sent') {
+      papers.delete(event.id);
+      leaving.delete(event.id);
+      if (event.refused.length > 0) partial.add(event.id); // its sentence comes with the returned copy
+      else {
+        host.wroteTo(event.to);
+        const names = event.to.map((p) => p.name || p.address);
+        const phrase = names.length <= 1 ? (names[0] ?? 'nobody') : `${names[0]} and ${people(names.length - 1)}`;
+        host.say(`Sent to ${phrase}.`);
+      }
+      showUnsent();
+      return;
+    }
+    const before = papers.get(event.paper.id);
+    const paper = event.paper;
+    papers.set(paper.id, paper);
+    const s = paper.status;
+    if (s.kind === 'waiting' && before?.status.kind !== 'waiting' && s.error) {
+      host.say(s.error.sentence);
+      host.failed();
+    } else if (s.kind === 'returned' && before?.status.kind !== 'returned') {
+      leaving.delete(paper.id);
+      if (s.error.kind === 'sign-in-expired') host.expired(s.error);
+      const wentToOthers = partial.delete(paper.id);
+      if (!wentToOthers && wax.kind === 'cold' && pageId === null && heading.isEmpty()) {
+        putOnPage(paper, faultField(s.error, paper.content));
+        host.say(s.error.sentence, HELD_MS);
+      } else host.say(wentToOthers ? s.error.sentence : `${s.error.sentence} It is under Unsent.`, HELD_MS);
+      host.failed();
+      if (s.error.kind === 'no-outgoing-server') host.askOutgoing(s.error);
+    }
+    showUnsent();
+  });
+
+  return {
+    press,
+    warm: () => wax.kind === 'warm',
+    escape: () => {
+      if (wax.kind !== 'warm') return false;
+      takeBack(true);
+      return true;
+    },
+    edited: () => {
+      if (wax.kind === 'warm') takeBack(true);
+      clearTimeout(saveTimer);
+      saveTimer = window.setTimeout(() => void persist(), SAVE_AFTER_MS);
+    },
+    saveNow: () => {
+      if (wax.kind === 'cold') void persist();
+    },
+    lay: (c, focus) => {
+      if (wax.kind === 'warm') takeBack(true);
+      if (setAside()) host.say('Your unfinished letter is set aside under Unsent.');
+      sheet++;
+      pageThread = c.thread;
+      heading.set(c);
+      host.showDraft();
+      host.play('sheet');
+      heading.focus(focus);
+      void persist();
+      showUnsent();
+    },
+    launch: async () => {
+      const list = await mail.papers();
+      for (const p of list) papers.set(p.id, p);
+      const first = list
+        .filter((p) => p.status.kind === 'draft' || (p.status.kind === 'returned' && p.status.error.kind === 'not-sent'))
+        .sort((a, b) => b.changed.localeCompare(a.changed))[0];
+      if (first && heading.isEmpty() && pageId === null) {
+        pageId = first.id;
+        pageThread = first.content.thread;
+        heading.set(first.content);
+      }
+      showUnsent();
+      if (first?.status.kind === 'returned' && pageId === first.id) return { text: first.status.error.sentence, hold: HELD_MS };
+      const waiting = list.filter((p) => p.status.kind === 'waiting').length;
+      if (waiting > 0) return { text: waiting === 1 ? '1 letter is still waiting to go.' : `${waiting} letters are still waiting to go.` };
+      return null;
+    },
+    forgetAccount: () => {
+      takeBack(false);
+      papers.clear();
+      clearPage();
+      showUnsent();
+    },
+    count: () => papers.size,
+    dev: {
+      list: () => mail.papers(),
+      get page() {
+        return pageId;
+      },
+      get sealed() {
+        return wax.kind === 'warm' ? wax.leavesAt : null;
+      },
+      wait: (ms: number) => {
+        waitMs = ms;
+      },
+    },
+  };
+}

@@ -8,14 +8,31 @@
   </head>
   <body>
     <div id="page">
-      <div
-        id="editor"
-        contenteditable="plaintext-only"
-        spellcheck="true"
-        role="textbox"
-        aria-multiline="true"
-        aria-label="Letter"
-      ></div>
+      <div id="draft">
+        <div id="heading" role="group" aria-label="Letter heading">
+          <div class="line">
+            <span class="tag" id="to-tag">To</span>
+            <div id="to" class="field" contenteditable="plaintext-only" role="textbox" aria-labelledby="to-tag" spellcheck="false" inputmode="email" autocapitalize="off" aria-autocomplete="list" aria-controls="suggestions"></div>
+            <button type="button" id="add-cc">Cc</button>
+          </div>
+          <div class="line" id="cc-line" hidden>
+            <span class="tag" id="cc-tag">Cc</span>
+            <div id="cc" class="field" contenteditable="plaintext-only" role="textbox" aria-labelledby="cc-tag" spellcheck="false" inputmode="email" autocapitalize="off" aria-autocomplete="list" aria-controls="suggestions"></div>
+          </div>
+          <div class="line">
+            <span class="tag" id="subject-tag">Subject</span>
+            <div id="subject" class="field" contenteditable="plaintext-only" role="textbox" aria-labelledby="subject-tag" spellcheck="true"></div>
+          </div>
+        </div>
+        <div
+          id="editor"
+          contenteditable="plaintext-only"
+          spellcheck="true"
+          role="textbox"
+          aria-multiline="true"
+          aria-label="Letter"
+        ></div>
+      </div>
       <section id="introduction" aria-label="Letter of introduction" hidden></section>
       <article id="letter" role="document" tabindex="0" hidden></article>
     </div>
@@ -23,8 +40,14 @@
     <div id="picture" role="dialog" aria-modal="true" aria-label="Picture" hidden></div>
     <div id="desk" role="group" aria-label="Desk"></div>
     <div id="corner">
+      <div id="unsent" role="group" aria-label="Unsent letters" hidden></div>
       <div id="account" role="group" aria-label="Account" hidden></div>
       <div id="sound" role="group" aria-label="Sound"></div>
+    </div>
+    <div id="recipients" hidden>
+      <p id="recipients-line"></p>
+      <button type="button" id="take-back" hidden>Take it back</button>
+      <ul id="suggestions" role="listbox" aria-label="Suggestions" hidden></ul>
     </div>
     <p id="status" role="status" aria-live="polite"></p>
     <script type="module" src="/src/main.ts"></script>

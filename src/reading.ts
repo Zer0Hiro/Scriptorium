@@ -1,6 +1,7 @@
 // Reading: one letter, or the list of all letters, on the parchment in place of the draft.
 // The header is there in the same frame as the click; the body fills in when it arrives.
 import type { Pictures } from './pictures';
+import { hasOthers, type Answer } from './reply';
 import { plainText, sanitiseHtml, type FoundPicture } from './sanitise';
 import type { Inbox, LetterBody, LetterSummary, Picture, Result } from './shared/ipc';
 import type { SoundName } from './sound';
@@ -26,13 +27,18 @@ export interface ReadingHost {
   readonly say: (text: string) => void;
   readonly play: (name: SoundName) => void;
   readonly failed: () => void;
+  /** The account's own address: "Reply to all" leaves it out. */
+  readonly own: () => string;
+  /** Reply, reply to all, or forward: `text` is the letter as the page showed it. */
+  readonly answer: (kind: Answer, letter: LetterSummary, body: LetterBody, text: string) => void;
 }
 
 export interface Reading {
   readonly state: () => ReadingState;
   readonly open: (index: number) => void;
   readonly openList: () => void;
-  readonly close: () => void;
+  /** `quiet`: a reply takes the letter's place, with its own sound. */
+  readonly close: (quiet?: boolean) => void;
   /** The inbox changed: keep the open letter if it is still there, redraw the list. */
   readonly inboxChanged: () => void;
   /** Forget every body fetched in this session. */
@@ -75,8 +81,35 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
   const newer = barButton('Newer', () => leaf(-1));
   const counter = el('span', 'counter');
   const older = barButton('Older', () => leaf(1));
+  const reply = barButton('Reply', () => respond('reply'));
+  const replyAll = barButton('Reply to all', () => respond('all'));
+  const forward = barButton('Forward', () => respond('forward'));
   const all = barButton('All letters', () => openList());
-  bar.append(back, newer, counter, older, all);
+  bar.append(back, newer, counter, older, reply, replyAll, forward, all);
+  const answers = [reply, replyAll, forward];
+
+  /** The open letter and its body, when the body has come. */
+  const shownBody = (): { letter: LetterSummary; body: LetterBody } | null => {
+    if (state.kind !== 'letter') return null;
+    const letter = letters()[state.index];
+    const result = letter && bodies.get(key(letter));
+    return letter && result?.ok ? { letter, body: result.value } : null;
+  };
+  function respond(kind: Answer) {
+    const shown = shownBody();
+    if (!shown) return;
+    if (kind === 'all' && !hasOthers(shown.letter, shown.body, host.own())) return;
+    const { content } = shown.body;
+    const text =
+      content.kind === 'text' ? content.text : content.kind === 'html' ? (box.querySelector<HTMLElement>('.body')?.innerText ?? '') : '';
+    host.answer(kind, shown.letter, shown.body, text);
+  }
+  const showAnswers = () => {
+    const shown = shownBody();
+    for (const b of answers) b.disabled = !shown;
+    replyAll.hidden = !shown || !hasOthers(shown.letter, shown.body, host.own());
+    reply.hidden = forward.hidden = state.kind !== 'letter';
+  };
 
   const letters = () => host.inbox()?.letters ?? [];
 
@@ -169,6 +202,7 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
     newer.disabled = index === 0;
     older.disabled = index === letters().length - 1;
     all.disabled = false;
+    showAnswers();
     fetchBody(letter);
   };
 
@@ -196,6 +230,7 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
     counter.hidden = true;
     newer.disabled = older.disabled = true;
     all.disabled = true;
+    showAnswers();
   };
 
   /** Redraw whatever is open. */
@@ -237,20 +272,28 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
     enter({ kind: 'list' });
   }
 
-  function close() {
+  function close(quiet = false) {
     if (state.kind === 'closed') return;
     state = { kind: 'closed' };
     host.pictures.leave();
     bar.hidden = true;
     box.replaceChildren();
     host.showLetterBox(false);
-    host.play('letter-close');
+    if (!quiet) host.play('letter-close');
   }
 
   // keys act only while the letter or the bar has focus; letter keys by position, for any layout
   const onKey = (e: KeyboardEvent) => {
     if (state.kind === 'closed' || e.ctrlKey || e.altKey || e.metaKey) return;
-    const action = e.key === 'Escape' ? close : e.code === 'KeyK' ? () => leaf(-1) : e.code === 'KeyJ' ? () => leaf(1) : e.code === 'KeyL' ? openList : null;
+    const keys: Record<string, () => void> = {
+      KeyK: () => leaf(-1),
+      KeyJ: () => leaf(1),
+      KeyL: openList,
+      KeyR: () => respond('reply'),
+      KeyA: () => respond('all'),
+      KeyF: () => respond('forward'),
+    };
+    const action = e.key === 'Escape' ? () => close() : (keys[e.code] ?? null);
     if (!action) return;
     e.preventDefault();
     action();

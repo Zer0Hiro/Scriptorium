@@ -138,7 +138,10 @@ export function mountEditor(
       const box = el.getBoundingClientRect();
       return toLayer(new DOMRect(box.left, box.top, 0, box.height));
     }
-    return new THREE.Vector3(-WIDTH_PX / 2, HEIGHT_PX / 2 - LINE_PX / 2 + el.scrollTop, 0);
+    // the body's first line: the heading may sit above it on the page
+    let top = 0;
+    for (let at: HTMLElement | null = el; at && at !== page; at = at.offsetParent as HTMLElement | null) top += at.offsetTop;
+    return new THREE.Vector3(-WIDTH_PX / 2, HEIGHT_PX / 2 - top - LINE_PX / 2 + el.scrollTop, 0);
   };
 
   /** Direction of the last strong character before the caret; null when there is none. */

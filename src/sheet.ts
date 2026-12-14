@@ -1,6 +1,6 @@
 // The letter of introduction: account setup on a sheet on the parchment. Its fields live for the
 // whole session, so a failure goes back to them with everything the user wrote still there.
-import type { AccountSummary, Discovery, MailApi, MailError, RequestId, ServerSettings, SignIn } from './shared/ipc';
+import type { AccountSummary, Discovery, MailApi, MailError, OutgoingServer, RequestId, ServerSettings, SignIn } from './shared/ipc';
 
 /**
  * address: asks for the address. finding: discovery runs. secret: one password field, or for a
@@ -16,7 +16,9 @@ export type SheetState =
   | { readonly kind: 'server'; readonly found: Discovery; readonly error: MailError | null }
   | { readonly kind: 'not-yet'; readonly found: Discovery }
   | { readonly kind: 'connecting'; readonly back: 'secret' | 'server'; readonly found: Discovery; readonly server: ServerSettings; readonly request: RequestId }
-  | { readonly kind: 'browser'; readonly found: Discovery; readonly server: ServerSettings; readonly request: RequestId };
+  | { readonly kind: 'browser'; readonly found: Discovery; readonly server: ServerSettings; readonly request: RequestId }
+  | { readonly kind: 'outgoing'; readonly account: AccountSummary; readonly error: MailError | null }
+  | { readonly kind: 'saving-outgoing'; readonly account: AccountSummary; readonly request: RequestId };
 
 /** For a provider that offers both: the browser, or its app password. */
 type Way = 'browser' | 'password';
@@ -31,6 +33,8 @@ export interface SheetHost {
   readonly failed: () => void;
   /** The sheet went on or off the page. */
   readonly rustle: () => void;
+  /** The outgoing server was saved. */
+  readonly outgoingSaved: () => void;
 }
 
 export interface Sheet {
@@ -38,6 +42,8 @@ export interface Sheet {
   /** Shows the sheet at the address, or at the sign-in of an account that needs it again, with why. */
   readonly open: (again?: { found: Discovery; server: ServerSettings; error?: MailError }) => void;
   readonly close: () => void;
+  /** Asks for the outgoing server of a signed-in account, with a suggestion filled in. */
+  readonly openOutgoing: (account: AccountSummary, suggestion: OutgoingServer | null, error?: MailError) => void;
   /** The address line, which the quill follows like the draft. */
   readonly addressLine: HTMLElement;
 }
@@ -79,7 +85,8 @@ export function mountSheet(root: HTMLElement, host: SheetHost): Sheet {
   const starttls = input({ type: 'radio', name: 'security', value: 'starttls' });
   const security = el('fieldset', { className: 'security' }, el('legend', {}, 'Security'), el('label', {}, tls, 'TLS'), el('label', {}, starttls, 'STARTTLS'));
   const passwordField = field('Password', password);
-  const serverFields = el('div', { className: 'server-fields' }, field('Server', hostInput), field('Port', portInput), security, field('User name', userInput));
+  const userField = field('User name', userInput);
+  const serverFields = el('div', { className: 'server-fields' }, field('Server', hostInput), field('Port', portInput), security, userField);
   const fields = el('div', { className: 'fields' }, addressLine, serverFields, passwordField);
 
   const errorSentence = el('span');
@@ -135,7 +142,8 @@ export function mountSheet(root: HTMLElement, host: SheetHost): Sheet {
     showNote(null);
     showError(null);
     addressLine.hidden = s.kind !== 'address';
-    serverFields.hidden = s.kind !== 'server';
+    serverFields.hidden = s.kind !== 'server' && s.kind !== 'outgoing';
+    userField.hidden = s.kind === 'outgoing'; // the account's own user name and password
     passwordField.hidden = !(s.kind === 'secret' && s.way === 'password') && s.kind !== 'server';
     for (const f of [addressLine, password, hostInput]) delete f.dataset['autofocus'];
     actions.replaceChildren();
@@ -190,6 +198,17 @@ export function mountSheet(root: HTMLElement, host: SheetHost): Sheet {
       case 'not-yet':
         if (s.found.signIn.how === 'not-yet') showNote(s.found.signIn);
         actions.append(button('Use another address', restart), button('Not now', putAside));
+        break;
+      case 'outgoing':
+        say.textContent = `To send letters, Scriptorium needs the outgoing mail server of ${domainOf(s.account.address)}.`;
+        hostInput.dataset['autofocus'] = '';
+        if (s.error) showError(s.error.sentence, s.error.detail);
+        submit = saveOutgoing;
+        actions.append(button('Save', saveOutgoing, true), button('Not now', putAside));
+        break;
+      case 'saving-outgoing':
+        say.textContent = `Signing in to ${hostInput.value.trim()}.`;
+        actions.append(button('Stop', stop));
         break;
       case 'connecting':
         say.textContent = `Signing in to ${s.server.host}.`;
@@ -318,6 +337,31 @@ export function mountSheet(root: HTMLElement, host: SheetHost): Sheet {
     });
   }
 
+  function saveOutgoing() {
+    if (state.kind !== 'outgoing') return;
+    const { account } = state;
+    const server = readServer();
+    if (typeof server === 'string') {
+      showError(server);
+      return;
+    }
+    const request = newRequest();
+    go({ kind: 'saving-outgoing', account, request });
+    void host.mail.saveOutgoing(account.id, { host: server.host, port: server.port, security: server.security }, request).then((result) => {
+      if (state.kind !== 'saving-outgoing' || state.request !== request) return;
+      if (result.ok) {
+        state = { kind: 'closed' };
+        render();
+        host.putAside();
+        host.outgoingSaved();
+        return;
+      }
+      if (result.error.kind === 'cancelled') return;
+      host.failed();
+      go({ kind: 'outgoing', account, error: result.error }); // the fields keep what was typed
+    });
+  }
+
   /** Stop: back to the fields at once, with no sentence. The cancelled call resolves quietly later. */
   function stop() {
     if (state.kind === 'finding') {
@@ -330,6 +374,9 @@ export function mountSheet(root: HTMLElement, host: SheetHost): Sheet {
     } else if (state.kind === 'browser') {
       void host.mail.cancel(state.request);
       go({ kind: 'secret', found: state.found, server: state.server, way: 'browser', error: null });
+    } else if (state.kind === 'saving-outgoing') {
+      void host.mail.cancel(state.request);
+      go({ kind: 'outgoing', account: state.account, error: null });
     }
   }
 
@@ -366,6 +413,14 @@ export function mountSheet(root: HTMLElement, host: SheetHost): Sheet {
       const wasClosed = state.kind === 'closed';
       go(again ? after({ ...again.found, server: again.server }, again.error ?? null) : { kind: 'address', error: null });
       if (again) fillServer(again.server, again.found.address);
+      if (wasClosed) host.rustle();
+    },
+    openOutgoing: (account, suggestion, error) => {
+      const wasClosed = state.kind === 'closed';
+      hostInput.value = suggestion?.host ?? '';
+      portInput.value = String(suggestion?.port ?? 465);
+      (suggestion?.security === 'starttls' ? starttls : tls).checked = true;
+      go({ kind: 'outgoing', account, error: error ?? null });
       if (wasClosed) host.rustle();
     },
     close: () => {

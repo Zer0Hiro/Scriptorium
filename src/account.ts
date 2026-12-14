@@ -1,14 +1,23 @@
 // The account control: plain DOM beside the sound control. Its label is the address; its panel
-// says where the password is kept and removes the account on a second activation within 5 s.
+// holds the name the letters go out under, says where the password is kept, and removes the account
+// on a second activation within 5 s.
 
 const CONFIRM_MS = 5000;
 
 export interface AccountControl {
   /** Shows the control for this account, or hides it when there is none. */
-  readonly show: (account: { address: string; how: 'password' | 'google'; remembered: boolean } | null) => void;
+  readonly show: (account: { address: string; name: string; how: 'password' | 'google'; remembered: boolean } | null) => void;
 }
 
-export function mountAccount(group: HTMLElement, remove: () => void, home: () => void): AccountControl {
+export interface AccountHost {
+  readonly remove: () => void;
+  readonly home: () => void;
+  /** How many unsent letters on this computer go with the account. */
+  readonly unsent: () => number;
+  readonly setName: (name: string) => void;
+}
+
+export function mountAccount(group: HTMLElement, { remove, home, unsent, setName }: AccountHost): AccountControl {
   const toggle = document.createElement('button');
   toggle.type = 'button';
   toggle.className = 'corner-button';
@@ -21,10 +30,17 @@ export function mountAccount(group: HTMLElement, remove: () => void, home: () =>
   toggle.setAttribute('aria-controls', panel.id);
   const who = document.createElement('p');
   const kept = document.createElement('p');
+  const nameInput = Object.assign(document.createElement('input'), { type: 'text', maxLength: 100, autocomplete: 'off' });
+  const nameLabel = document.createElement('label');
+  nameLabel.className = 'field';
+  const nameText = document.createElement('span');
+  nameText.textContent = 'Your name, as your letters show it';
+  nameLabel.append(nameText, nameInput);
+  nameInput.addEventListener('change', () => setName(nameInput.value.trim()));
   const removeButton = document.createElement('button');
   removeButton.type = 'button';
   removeButton.className = 'corner-button';
-  panel.append(who, kept, removeButton);
+  panel.append(who, nameLabel, kept, removeButton);
   group.append(panel, toggle);
 
   let address = '';
@@ -50,7 +66,9 @@ export function mountAccount(group: HTMLElement, remove: () => void, home: () =>
       return;
     }
     confirmUntil = performance.now() + CONFIRM_MS;
-    removeButton.textContent = `Remove ${address}? Your letters stay on the server.`;
+    const n = unsent();
+    const thrown = n === 0 ? '' : ` ${n === 1 ? '1 unsent letter' : `${n} unsent letters`} on this computer will be thrown away.`;
+    removeButton.textContent = `Remove ${address}? Your letters stay on the server.${thrown}`;
     confirmTimer = window.setTimeout(resetRemove, CONFIRM_MS);
   });
   group.addEventListener('keydown', (e) => {
@@ -71,6 +89,7 @@ export function mountAccount(group: HTMLElement, remove: () => void, home: () =>
       address = account.address;
       toggle.textContent = account.address;
       who.textContent = `Signed in as ${account.address}`;
+      if (document.activeElement !== nameInput) nameInput.value = account.name;
       if (account.how === 'google') {
         kept.textContent = account.remembered
           ? 'Scriptorium signs in through Google. The sign-in is kept in the system keyring.'

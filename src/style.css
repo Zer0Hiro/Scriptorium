@@ -38,7 +38,7 @@ canvas,
   color: #3a2210;
 }
 
-#editor,
+#draft,
 #introduction,
 #letter {
   position: absolute;
@@ -55,7 +55,78 @@ canvas,
   display: none;
 }
 
+/* The draft: the heading takes its own height, the body the rest, and the body scrolls. */
+#draft {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+#heading {
+  flex: none;
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+  border-bottom: 2px solid rgb(58 34 16 / 0.3);
+}
+
+#heading .line {
+  display: flex;
+  align-items: baseline;
+}
+
+#heading .line[hidden] {
+  display: none;
+}
+
+#heading .tag {
+  flex: none;
+  width: 150px;
+  font-size: 48px;
+  opacity: 0.6;
+}
+
+/* Step 3a's address line, three times: one line, never a script edit */
+#heading .field {
+  flex: 1;
+  min-width: 0;
+  font-size: 56px;
+  line-height: 1.3;
+  min-height: 1.3em; /* an empty field keeps its line */
+  caret-color: transparent;
+  outline: none;
+  white-space: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  unicode-bidi: plaintext;
+  text-align: start;
+}
+
+#heading .field::-webkit-scrollbar {
+  display: none;
+}
+
+#add-cc {
+  flex: none;
+  font: inherit;
+  font-size: 40px;
+  color: inherit;
+  opacity: 0.6;
+  background: none;
+  border: 0;
+  padding: 0 0 0 16px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+#add-cc[hidden] {
+  display: none;
+}
+
 #editor {
+  position: relative;
+  flex: 1;
+  min-height: 0;
   padding: 0;
   font: 500 80px/1.4 'Caveat', 'Gveret Levin', cursive;
   color: #3a2210;
@@ -144,6 +215,72 @@ body.pointing {
 #status.shown {
   opacity: 1;
   transition-duration: 150ms;
+}
+
+/* What Scriptorium read on the To and Cc lines, in plain type: a slanted hand is no place to tell l from 1 */
+#recipients {
+  position: fixed;
+  left: 50%;
+  bottom: 56px;
+  transform: translateX(-50%);
+  max-width: 80vw;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  font: 500 15px/1.35 system-ui, sans-serif;
+  color: #fbe9d0;
+}
+
+#recipients[hidden],
+#recipients [hidden] {
+  display: none;
+}
+
+#recipients-line {
+  margin: 0;
+  padding: 4px 9px;
+  background: rgb(20 11 5 / 0.82);
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+
+#recipients-line .bad {
+  text-decoration: underline;
+  text-decoration-color: #e0745c;
+  text-decoration-thickness: 2px;
+}
+
+#take-back {
+  font: inherit;
+  color: inherit;
+  background: rgb(20 11 5 / 0.82);
+  border: 0;
+  border-radius: 4px;
+  padding: 4px 9px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+#take-back:focus-visible {
+  outline: 2px solid #ffd9a0;
+}
+
+#suggestions {
+  margin: 0;
+  padding: 2px 0;
+  list-style: none;
+  background: rgb(20 11 5 / 0.9);
+  border-radius: 4px;
+  min-width: 320px;
+}
+
+#suggestions li {
+  padding: 3px 9px;
+}
+
+#suggestions li[aria-selected='true'] {
+  background: rgb(251 233 208 / 0.18);
 }
 
 

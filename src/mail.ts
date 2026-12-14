@@ -1,12 +1,17 @@
 // Mail in the renderer: the account, the inbox, and what the letters object says and does.
 // The bridge is optional: in a plain browser `window.mail` is undefined and the desk is step 2.
 import { mountAccount } from './account';
-import type { LetterPile } from './objects';
+import type { Say } from './desk';
+import type { Heading } from './heading';
+import type { Contacts } from './suggestions';
+import type { LetterPile, Sealer } from './objects';
 import type { Page } from './page';
+import { mountPapers, type Papers } from './papers';
+import { answer, type Answer } from './reply';
 import { mountPictures } from './pictures';
 import { mountReading, type Reading } from './reading';
 import { mountSheet, type Sheet } from './sheet';
-import type { AccountSummary, Inbox, KeyringState, LetterSummary, MailApi, MailError, RequestId } from './shared/ipc';
+import type { AccountSummary, Inbox, KeyringState, LetterBody, LetterSummary, MailApi, MailError, OutgoingServer, RequestId, ServerSettings } from './shared/ipc';
 import type { SoundName } from './sound';
 
 declare global {
@@ -40,8 +45,14 @@ export interface MailEnv {
   readonly accountGroup: HTMLElement;
   /** The original-colours view of a picture, above the scene. */
   readonly pictureDialog: HTMLElement;
-  readonly say: (text: string) => void;
+  readonly say: Say;
   readonly play: (name: SoundName, pan?: number) => void;
+  readonly heading: Heading;
+  readonly contacts: Contacts;
+  readonly unsentGroup: HTMLElement;
+  /** The seal's impression shrinks away: the letter left, or was taken back. */
+  readonly breakSeal: () => void;
+  readonly reducedMotion: () => boolean;
   /** Where the pile is across the screen, for panning its sound. */
   readonly pilePan: () => number;
   readonly setPile: (letters: number) => void;
@@ -49,6 +60,9 @@ export interface MailEnv {
 
 export interface Mail {
   readonly pile: LetterPile;
+  readonly sealer: Sealer;
+  /** The paper on the page, when there is a bridge: edits, Escape and saving go through it. */
+  readonly papers: Papers | null;
   /** The address line of the letter of introduction, when there is a bridge. */
   readonly addressLine: HTMLElement | null;
   readonly dev: object;
@@ -61,8 +75,18 @@ export function mountMail(env: MailEnv): Mail {
   const bridge = window.mail;
   if (!bridge) {
     const sentence = 'Open Scriptorium as an app to read mail.';
+    // step 2's seal: it stamps, and says where sending is
+    const sealer: Sealer = {
+      warm: () => false,
+      press: () =>
+        env.heading.isEmpty()
+          ? { kind: 'rock', sentence: 'Nothing to seal. The page is empty.' }
+          : { kind: 'stamp', sentence: 'Sealed. Open Scriptorium as an app with a mail account to send.', warmUntil: null },
+    };
     return {
       pile: { label: () => 'Letters: open Scriptorium as an app to read mail', activate: () => sentence },
+      sealer,
+      papers: null,
       addressLine: null,
       dev: { state: () => ({ bridge: false }) },
     };
@@ -79,6 +103,8 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
   let thudAt = -Infinity;
   /** Why the account must sign in again, shown on the sheet when it opens. */
   let expiredBy: MailError | null = null;
+  /** What main knows of the outgoing server: asked after the inbox is first fetched, and after the form. */
+  let outgoing: { server: ServerSettings | null; suggestion: OutgoingServer | null; searching: boolean } | null = null;
 
   const failed = () => {
     const now = performance.now();
@@ -93,13 +119,31 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     env.say(KEYRING_SENTENCE[account.how]);
   };
 
-  const accountControl = mountAccount(env.accountGroup, () => void removeAccount(), env.page.home);
+  const accountControl = mountAccount(env.accountGroup, {
+    remove: () => void removeAccount(),
+    home: env.page.home,
+    unsent: () => papers.count(),
+    setName: async (name) => {
+      if (!account) return;
+      const result = await mail.setName(account.id, name);
+      if (result.ok) account = result.value;
+    },
+  });
+
+  const askOutgoing = async () => {
+    if (!account) return;
+    const id = account.id;
+    const result = await mail.outgoing(id);
+    if (result.ok && account?.id === id) outgoing = result.value;
+  };
 
   const sheet: Sheet = mountSheet(env.introduction, {
     mail,
     signedIn: (signed) => {
       account = signed;
       expiredBy = null;
+      outgoing = null;
+      env.contacts.setOwn(signed.address);
       accountControl.show(signed);
       env.page.show('draft');
       env.play('bell');
@@ -113,7 +157,54 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     putAside: () => env.page.show('draft'),
     failed,
     rustle: () => env.play('sheet'),
+    outgoingSaved: () => {
+      env.say('Outgoing server saved. Seal the letter again.');
+      void askOutgoing();
+    },
   });
+
+  const papers: Papers = mountPapers({
+    mail,
+    heading: env.heading,
+    unsentGroup: env.unsentGroup,
+    account: () => account,
+    onDraft: () => env.page.view() === 'draft',
+    showDraft: () => {
+      if (reading.state().kind !== 'closed') reading.close(true);
+      env.page.show('draft');
+    },
+    home: env.page.home,
+    noOutgoing: () => outgoing !== null && outgoing.server === null && !outgoing.searching,
+    askOutgoing: (error) => {
+      if (!account) return;
+      const signed = account;
+      env.page.show('introduction');
+      const open = () => sheet.openOutgoing(signed, outgoing?.suggestion ?? null, error);
+      if (outgoing) open();
+      else void askOutgoing().then(open);
+    },
+    askSignIn: () => void showSheet(),
+    expired: (error) => expire(error),
+    breakSeal: env.breakSeal,
+    say: env.say,
+    play: (name) => env.play(name),
+    failed,
+    reducedMotion: env.reducedMotion,
+    wroteTo: (people) => env.contacts.add(people, Date.now()),
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) papers.saveNow();
+  });
+
+  /** Reply, reply to all, or forward the open letter: the paper lies on the page. */
+  const answerLetter = (kind: Answer, letter: LetterSummary, body: LetterBody, text: string) => {
+    if (!account) return;
+    const content = answer(kind, letter, body, text, account.address);
+    if (body.pictures.length > 0 || body.attachments.length > 0) {
+      env.say('Forwarding the words only. Scriptorium cannot forward pictures or attachments yet.');
+    }
+    papers.lay(content, kind === 'forward' ? 'to' : 'body');
+  };
 
   /** The sign-in is over (Google withdrew it): the account stays, and the pile asks for a new sign-in. */
   const expire = (error: MailError) => {
@@ -133,11 +224,20 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
       if (!account) return { ok: false, error: { kind: 'cancelled', sentence: '' } };
       const result = await mail.body(account.id, letter, newRequest());
       if (!result.ok && result.error.kind === 'sign-in-expired') expire(result.error);
+      if (result.ok) {
+        const { to, cc, replyTo } = result.value.heading;
+        env.contacts.add([...replyTo, ...to, ...cc], Date.now());
+      }
       return result;
     },
     markRead: (letter) => markRead(letter),
     refresh: () => void refresh(true),
-    showLetterBox: (shown) => env.page.show(shown ? 'letter' : 'draft'),
+    showLetterBox: (shown) => {
+      if (shown) papers.saveNow();
+      env.page.show(shown ? 'letter' : 'draft');
+    },
+    own: () => account?.address ?? '',
+    answer: answerLetter,
     openLink: (href) => void mail.openLink(href),
     say: env.say,
     play: (name) => env.play(name),
@@ -182,6 +282,8 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     const arrived = result.value.letters.filter((l) => !known.has(`${l.uidValidity}:${l.uid}`)).length;
     inbox = result.value;
     fetch = { kind: 'fetched' };
+    for (const l of inbox.letters) env.contacts.add([l.from], Date.parse(l.date));
+    if (!outgoing) void askOutgoing();
     env.setPile(pileSize());
     reading.inboxChanged();
     if (arrived > 0) {
@@ -205,6 +307,9 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     const { id, address, how } = account;
     account = null;
     expiredBy = null;
+    outgoing = null;
+    papers.forgetAccount();
+    env.contacts.forget();
     inbox = null;
     fetch = { kind: 'idle' };
     reading.forget();
@@ -269,24 +374,31 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
   void mail.accounts().then((state) => {
     keyring = state.keyring;
     account = state.accounts[0] ?? null;
+    if (account) env.contacts.setOwn(account.address);
     accountControl.show(account);
     if (!account) {
       void showSheet();
       return;
     }
+    const launched = papers.launch();
     if (account.needsSignIn) {
       sayKeyringOnce();
       void showSheet();
+      void launched.then((said) => said && env.say(said.text, said.hold));
       return;
     }
-    void refresh(false);
+    // after the inbox's own sentence, so it is the one that stays
+    void Promise.all([launched, refresh(false)]).then(([said]) => said && env.say(said.text, said.hold));
   });
 
   return {
     pile,
+    sealer: { press: papers.press, warm: papers.warm },
+    papers,
     addressLine: sheet.addressLine,
     dev: {
-      state: () => ({ bridge: true, account, keyring, inbox, fetch, reading: reading.state(), sheet: sheet.state(), view: env.page.view() }),
+      state: () => ({ bridge: true, account, keyring, inbox, fetch, outgoing, reading: reading.state(), sheet: sheet.state(), view: env.page.view() }),
+      papers: papers.dev,
       open: (uid: number) => {
         const index = inbox?.letters.findIndex((l) => l.uid === uid) ?? -1;
         if (index >= 0) reading.open(index);

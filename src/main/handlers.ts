@@ -23,7 +23,7 @@ import {
 import { createAccountStore, type Account, type Cipher } from './accounts.ts';
 import { cleanName } from '../shared/address.ts';
 import { domainOf, discover, discoverOutgoing, type Network } from './discover.ts';
-import { CANCELLED, imapRefusedToken, mapError, mapSmtpError } from './errors.ts';
+import { CANCELLED, imapRefusedToken, isLoopback, mapError, mapSmtpError } from './errors.ts';
 import { createSession, fileSentCopy, markSeen, readBody, readInbox, readPicture, specialUse, type Credential, type Session, type SpecialUse } from './imap.ts';
 import { createOutbox, type Connection } from './outbox.ts';
 import { createPaperStore } from './papers.ts';
@@ -607,11 +607,10 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
       // a search that has ended is answered at once; one still running says so
       const settled = search ? await Promise.race([search, new Promise<'running'>((r) => setTimeout(() => r('running'), 0))]) : null;
       const server = known ?? (settled === 'running' ? null : settled);
-      const loopback = /^(127\.|localhost$|\[?::1\]?$)/.test(a.server.host);
       const suggestion: OutgoingServer | null =
         server || a.how === 'google'
           ? null
-          : loopback
+          : isLoopback(a.server.host)
             ? { host: a.server.host, port: 1025, security: 'starttls' }
             : a.server.host.startsWith('imap.')
               ? { host: `smtp.${a.server.host.slice(5)}`, port: 465, security: 'tls' }

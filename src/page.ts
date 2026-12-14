@@ -11,7 +11,8 @@ export interface Page {
   readonly home: () => void;
 }
 
-export function mountPage(draft: HTMLElement, introduction: HTMLElement, letter: HTMLElement): Page {
+/** `draft` holds the heading and the body; the caret comes back to whichever field had it. */
+export function mountPage(draft: HTMLElement, body: HTMLElement, introduction: HTMLElement, letter: HTMLElement): Page {
   let current: PageView = 'draft';
   let caret: Range | null = null;
 
@@ -29,8 +30,10 @@ export function mountPage(draft: HTMLElement, introduction: HTMLElement, letter:
       letter.focus();
       return;
     }
-    draft.focus();
-    if (caret) {
+    const at = caret?.startContainer;
+    const field = (at instanceof Element ? at : at?.parentElement)?.closest<HTMLElement>('[contenteditable]');
+    (field && draft.contains(field) ? field : body).focus();
+    if (caret && field) {
       const sel = getSelection();
       sel?.removeAllRanges();
       sel?.addRange(caret);
