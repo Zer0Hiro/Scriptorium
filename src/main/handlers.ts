@@ -21,7 +21,7 @@ import {
   type ServerSettings,
 } from '../shared/ipc.ts';
 import { createAccountStore, type Account, type Cipher } from './accounts.ts';
-import { cleanName } from '../shared/address.ts';
+import { cleanName, PAPER_MAX } from '../shared/address.ts';
 import { domainOf, discover, discoverOutgoing, type Network } from './discover.ts';
 import { CANCELLED, imapRefusedToken, isLoopback, mapError, mapSmtpError } from './errors.ts';
 import { createSession, fileSentCopy, markSeen, readBody, readInbox, readPicture, specialUse, type Credential, type Session, type SpecialUse } from './imap.ts';
@@ -73,16 +73,16 @@ const thread = (v: unknown): Thread | null | undefined => {
   const inReplyTo = t['inReplyTo'] === null ? null : text(t['inReplyTo'], 500);
   const refs = t['references'];
   if ((t['kind'] !== 'reply' && t['kind'] !== 'forward') || inReplyTo === undefined) return undefined;
-  if (!Array.isArray(refs) || refs.length > 100 || !refs.every((r) => typeof r === 'string' && MESSAGE_ID_ARG.test(r))) return undefined;
+  if (!Array.isArray(refs) || refs.length > PAPER_MAX.references || !refs.every((r) => typeof r === 'string' && MESSAGE_ID_ARG.test(r))) return undefined;
   return { kind: t['kind'], inReplyTo, references: refs as string[] };
 };
 const paperContent = (v: unknown): PaperContent | undefined => {
   if (typeof v !== 'object' || v === null) return undefined;
   const c = v as Record<string, unknown>;
-  const to = text(c['to'], 20_000, 0);
-  const cc = text(c['cc'], 20_000, 0);
-  const subject = text(c['subject'], 2_000, 0);
-  const body = text(c['text'], 2_000_000, 0); // compose refuses over its own limit, with a sentence
+  const to = text(c['to'], PAPER_MAX.line, 0);
+  const cc = text(c['cc'], PAPER_MAX.line, 0);
+  const subject = text(c['subject'], PAPER_MAX.subject, 0);
+  const body = text(c['text'], PAPER_MAX.text, 0);
   const t = thread(c['thread']);
   return to === undefined || cc === undefined || subject === undefined || body === undefined || t === undefined
     ? undefined

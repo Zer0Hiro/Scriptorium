@@ -3,7 +3,7 @@
 import type { Say } from './desk';
 import type { Heading, FieldName } from './heading';
 import type { SealAnswer } from './objects';
-import { checkRecipients, parseRecipients } from './shared/address';
+import { checkRecipients, PAPER_MAX, parseRecipients } from './shared/address';
 import type { AccountSummary, Correspondent, MailApi, MailError, Paper, PaperContent, PaperEvent, PaperId, Thread } from './shared/ipc';
 import type { SoundName } from './sound';
 import { mountUnsent } from './unsent';
@@ -118,7 +118,11 @@ export function mountPapers(host: PapersHost): Papers {
     unsent.show(away);
   };
 
-  const content = (): PaperContent => ({ ...heading.content(), thread: pageThread });
+  /** What main keeps: a subject cut where the letter would cut it. */
+  const content = (): PaperContent => {
+    const c = heading.content();
+    return { ...c, subject: c.subject.slice(0, PAPER_MAX.subject), thread: pageThread };
+  };
 
   /** Saves the page: a sheet with four empty fields is no paper, and a paper that becomes empty is thrown away. */
   const persist = (): Promise<PaperId | null> => {
@@ -243,6 +247,9 @@ export function mountPapers(host: PapersHost): Papers {
     }
     const c = content();
     if (!c.text.trim() && !c.subject.trim()) return { kind: 'rock', sentence: 'Nothing to seal. The page is empty.' };
+    if (c.text.length > PAPER_MAX.text || c.to.length > PAPER_MAX.line || c.cc.length > PAPER_MAX.line) {
+      return { kind: 'rock', sentence: 'This letter is too long to send.' };
+    }
     // the recipients before the outgoing server: a letter that could not go anyway does not ask for a server
     const recipients = checkRecipients(c.to, c.cc);
     if (!recipients.ok) {
