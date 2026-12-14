@@ -50,6 +50,8 @@ type Baked =
 
 /** One picture in the open letter. A remote address used twice is two entries with one `fetchKey`. */
 interface Entry {
+  /** Its place among the letter's pictures: the same each time the letter opens. */
+  readonly index: number;
   readonly fetchKey: string;
   readonly source: { kind: 'part'; part: PicturePart } | { kind: 'remote'; url: string };
   /** The file name for a part, the address for a remote picture. */
@@ -61,8 +63,21 @@ interface Entry {
   plate: { width: number; height: number; ms: number } | null;
 }
 
+/** A plate on the page, with the object address its img loads. */
+interface Shown {
+  readonly figure: HTMLElement;
+  readonly url: string;
+  readonly plate: Blob;
+}
+
 interface LetterMemory {
   readonly baked: Map<string, Baked>;
+  /**
+   * The plate elements by entry index, kept as long as the plates are. Opening the letter again puts
+   * the same elements back: a new img on a new object address made the renderer copy the plate's
+   * bytes again on every visit, and those copies were never freed (measured, step 3c check 15).
+   */
+  readonly shown: Map<number, Shown>;
   /** The user asked for this letter's remote pictures in this session. */
   remoteAsked: boolean;
   lastUsed: number;
@@ -101,7 +116,9 @@ export interface Pictures {
 export function mountPictures(dialog: HTMLElement): Pictures {
   let remoteAllowed = REMOTE_PICTURES;
   const memory = new Map<string, LetterMemory>();
-  let current: { view: LetterView; entries: Entry[]; urls: string[]; shown: Entry[]; limit: number } | null = null;
+  let current: { view: LetterView; entries: Entry[]; shown: Entry[]; limit: number } | null = null;
+  /** Which entry a plate element stands for now, for its click. */
+  const owners = new WeakMap<HTMLElement, Entry>();
   let generation = 0;
 
   // ---- the worker: one, started on first use, one picture at a time
@@ -132,7 +149,9 @@ export function mountPictures(dialog: HTMLElement): Pictures {
       };
     }
     const id = nextId++;
-    const bytes = picture.data.slice().buffer; // the original keeps its own copy as a Blob
+    // handed over, not copied: main's bytes are used once, and the worker makes the original's Blob
+    const whole = picture.data.byteOffset === 0 && picture.data.byteLength === picture.data.buffer.byteLength;
+    const bytes = whole ? picture.data.buffer : picture.data.slice().buffer;
     const request: PlateRequest = { id, bytes, type: picture.type, width, height };
     return new Promise((resolve) => {
       replies.set(id, resolve);
@@ -143,9 +162,13 @@ export function mountPictures(dialog: HTMLElement): Pictures {
   // ---- memory: originals and plates within 150 MB; the letters opened longest ago lose theirs first
   const remember = (key: string): LetterMemory => {
     let m = memory.get(key);
-    if (!m) memory.set(key, (m = { baked: new Map(), remoteAsked: false, lastUsed: 0 }));
+    if (!m) memory.set(key, (m = { baked: new Map(), shown: new Map(), remoteAsked: false, lastUsed: 0 }));
     m.lastUsed = performance.now();
     return m;
+  };
+  const drop = (m: LetterMemory) => {
+    for (const { url } of m.shown.values()) URL.revokeObjectURL(url);
+    m.shown.clear();
   };
   const trim = () => {
     let total = 0;
@@ -154,12 +177,13 @@ export function mountPictures(dialog: HTMLElement): Pictures {
     for (const [key, m] of oldest) {
       if (total <= MEMORY_MAX) break;
       for (const b of m.baked.values()) total -= sizeOf(b);
+      drop(m);
       memory.delete(key);
     }
   };
 
   // ---- the plate on the page
-  const figureFor = (entry: Entry, baked: Extract<Baked, { kind: 'plate' }>, url: string) => {
+  const figureFor = (entry: Entry, baked: Extract<Baked, { kind: 'plate' }>, url: string): HTMLElement => {
     const figure = el('figure', 'plate');
     const button = el('button', 'plate-view');
     button.type = 'button';
@@ -172,7 +196,10 @@ export function mountPictures(dialog: HTMLElement): Pictures {
     img.decoding = 'async';
     img.draggable = false;
     button.append(img);
-    button.addEventListener('click', () => openOriginal(entry));
+    button.addEventListener('click', () => {
+      const owner = owners.get(figure);
+      if (owner) openOriginal(owner);
+    });
     figure.append(button);
     if (entry.caption) figure.append(el('figcaption', '', entry.caption));
     return figure;
@@ -190,11 +217,18 @@ export function mountPictures(dialog: HTMLElement): Pictures {
       entry.place.remove();
       return;
     }
-    const url = URL.createObjectURL(baked.plate);
-    current.urls.push(url);
+    const m = remember(current.view.key);
+    let shown = m.shown.get(entry.index);
+    if (!shown || shown.plate !== baked.plate) {
+      if (shown) URL.revokeObjectURL(shown.url);
+      const url = URL.createObjectURL(baked.plate);
+      shown = { figure: figureFor(entry, baked, url), url, plate: baked.plate };
+      m.shown.set(entry.index, shown);
+    }
+    owners.set(shown.figure, entry);
     entry.state = 'shown';
     entry.plate = { width: baked.width, height: baked.height, ms: baked.ms };
-    entry.place.replaceChildren(figureFor(entry, baked, url));
+    entry.place.replaceChildren(shown.figure);
     entry.place.classList.add('filled');
     entry.place.style.removeProperty('height');
     current.shown = current.entries.filter((e) => e.state === 'shown');
@@ -217,9 +251,8 @@ export function mountPictures(dialog: HTMLElement): Pictures {
       // in an HTML letter a declared width stands in for the natural one, with the picture's own proportions
       const w = entry.declaredWidth ?? picture.width;
       const size = plateSize(w, (w * picture.height) / picture.width);
-      const original = new Blob([picture.data], { type: picture.type });
       const reply = await bake(picture, size.width, size.height);
-      baked = reply.ok ? { kind: 'plate', original, plate: reply.plate, width: size.width, height: size.height, ms: reply.ms } : { kind: 'failed', why: 'worker' };
+      baked = reply.ok ? { kind: 'plate', original: reply.original, plate: reply.plate, width: size.width, height: size.height, ms: reply.ms } : { kind: 'failed', why: 'worker' };
     }
     m.baked.set(entry.fetchKey, baked);
     trim();
@@ -454,7 +487,7 @@ export function mountPictures(dialog: HTMLElement): Pictures {
           continue;
         }
         used.add(part.part);
-        inPlace.push({ fetchKey: `part:${part.part}`, source: { kind: 'part', part }, name: part.name, caption: alt, declaredWidth: f.width, place: slot, state: 'waiting', plate: null });
+        inPlace.push({ index: inPlace.length, fetchKey: `part:${part.part}`, source: { kind: 'part', part }, name: part.name, caption: alt, declaredWidth: f.width, place: slot, state: 'waiting', plate: null });
       } else {
         if (!remoteAddresses.has(f.source.url) && remoteAddresses.size >= REMOTE_MAX) {
           droppedRemote++;
@@ -462,17 +495,17 @@ export function mountPictures(dialog: HTMLElement): Pictures {
           continue;
         }
         remoteAddresses.add(f.source.url);
-        inPlace.push({ fetchKey: f.source.url, source: { kind: 'remote', url: f.source.url }, name: f.source.url, caption: alt, declaredWidth: f.width, place: slot, state: 'waiting', plate: null });
+        inPlace.push({ index: inPlace.length, fetchKey: f.source.url, source: { kind: 'remote', url: f.source.url }, name: f.source.url, caption: alt, declaredWidth: f.width, place: slot, state: 'waiting', plate: null });
       }
       // the declared size holds its space from the start
       if (f.width && f.height) slot.style.height = `${plateSize(f.width, f.height).height}px`;
     }
     const trailing = view.body.pictures
       .filter((p) => !used.has(p.part))
-      .map((part): Entry => {
+      .map((part, i): Entry => {
         const holder = el('div', 'picture-slot');
         view.after.append(holder);
-        return { fetchKey: `part:${part.part}`, source: { kind: 'part', part }, name: part.name, caption: part.name.slice(0, CAPTION_MAX), declaredWidth: null, place: holder, state: 'waiting', plate: null };
+        return { index: inPlace.length + i, fetchKey: `part:${part.part}`, source: { kind: 'part', part }, name: part.name, caption: part.name.slice(0, CAPTION_MAX), declaredWidth: null, place: holder, state: 'waiting', plate: null };
       });
     const all = [...inPlace, ...trailing];
     return {
@@ -483,10 +516,10 @@ export function mountPictures(dialog: HTMLElement): Pictures {
     };
   }
 
+  /** The plates' object addresses stay with their elements in memory, for the next opening. */
   function leave() {
     generation++;
     closeOriginal();
-    if (current) for (const url of current.urls) URL.revokeObjectURL(url);
     current = null;
   }
 
@@ -494,7 +527,7 @@ export function mountPictures(dialog: HTMLElement): Pictures {
     show: (view) => {
       leave();
       const { entries, parts, remote, droppedRemote } = entriesOf(view);
-      current = { view, entries, urls: [], shown: [], limit: PARTS_AT_ONCE };
+      current = { view, entries, shown: [], limit: PARTS_AT_ONCE };
       remember(view.key);
       parts.slice(PARTS_AT_ONCE).forEach((e) => (e.place.hidden = true));
       moreButton(parts);
@@ -505,6 +538,7 @@ export function mountPictures(dialog: HTMLElement): Pictures {
     leave,
     forget: () => {
       leave();
+      for (const m of memory.values()) drop(m);
       memory.clear();
     },
     dev: {
