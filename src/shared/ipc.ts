@@ -70,7 +70,11 @@ export interface AccountSummary {
   needsSignIn: boolean;
   /** The name the account's letters go out under; '' for none. */
   name: string;
+  /** Whether the coffer and the brazier have their folders, and whether the server can move one letter alone. */
+  folders: { kept: FolderState; burned: FolderState; canMove: boolean };
 }
+/** Whether a box has its folder. `ask`: the user must agree to `path` first, a folder that exists or one to make. */
+export type FolderState = { state: 'ready' } | { state: 'ask'; path: string; exists: boolean };
 export interface KeyringState {
   usable: boolean;
   backend: string;
@@ -95,6 +99,13 @@ export interface LetterSummary extends LetterRef {
   attachments: number;
   /** The first recipient, for a row whose sender is the account itself. */
   to: Correspondent | null;
+}
+/** Thirty letters of a box, newest first. `older`: the box holds letters before these. */
+export interface Page {
+  box: Box;
+  letters: LetterSummary[];
+  total: number;
+  older: boolean;
 }
 export interface Inbox {
   letters: LetterSummary[];
@@ -180,7 +191,9 @@ export type WatchState = 'watching' | 'polling' | 'reconnecting' | 'offline' | '
 export type MailEvent =
   | { kind: 'arrived'; account: AccountId; letters: LetterSummary[]; total: number; unseen: number; fresh: boolean }
   | { kind: 'rebuilt'; account: AccountId } // fetch the inbox again
-  | { kind: 'watch'; account: AccountId; state: WatchState; error?: MailError };
+  | { kind: 'watch'; account: AccountId; state: WatchState; error?: MailError }
+  | { kind: 'read'; account: AccountId; letters: { ref: LetterRef; seen: boolean }[] } // read or unread elsewhere
+  | { kind: 'changed'; account: AccountId }; // removed elsewhere: fetch the inbox quietly
 
 export interface MailApi {
   accounts(): Promise<{ accounts: AccountSummary[]; keyring: KeyringState }>;
@@ -218,6 +231,12 @@ export interface MailApi {
   onMail(listener: (event: MailEvent) => void): void;
   /** Shows one desktop notification for these letters, or takes it away when the list is empty. */
   announce(id: AccountId, letters: LetterRef[]): Promise<void>;
+  /** The newest 30 of a box, or the 30 before `before`. */
+  letters(id: AccountId, box: Box, before: LetterRef | null, request: RequestId): Promise<Result<Page>>;
+  /** Moves one letter. `moved` is its reference in `to`, when the server told. */
+  move(id: AccountId, ref: LetterRef, to: Box, request: RequestId): Promise<Result<{ moved: LetterRef | null }>>;
+  /** The user agreed to the folder that `folders` asked about: use it, or make it. */
+  confirmFolder(id: AccountId, box: 'kept' | 'burned', request: RequestId): Promise<Result<AccountSummary>>;
 }
 
 export const CHANNEL = {
@@ -246,6 +265,9 @@ export const CHANNEL = {
   setName: 'mail:set-name',
   onMail: 'mail:mail',
   announce: 'mail:announce',
+  letters: 'mail:letters',
+  move: 'mail:move',
+  confirmFolder: 'mail:confirm-folder',
 } as const satisfies Record<keyof MailApi, `mail:${string}`>;
 
 /** Dev builds only: how many requests the filter in main has cancelled. */

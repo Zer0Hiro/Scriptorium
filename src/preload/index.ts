@@ -30,6 +30,9 @@ const mail: MailApi = {
   setName: (id, name) => ipcRenderer.invoke(CHANNEL.setName, id, name),
   onMail: (listener) => void ipcRenderer.on(CHANNEL.onMail, (_event, mail: MailEvent) => listener(mail)),
   announce: (id, letters) => ipcRenderer.invoke(CHANNEL.announce, id, letters),
+  letters: (id, box, before, request) => ipcRenderer.invoke(CHANNEL.letters, id, box, before, request),
+  move: (id, ref, to, request) => ipcRenderer.invoke(CHANNEL.move, id, ref, to, request),
+  confirmFolder: (id, box, request) => ipcRenderer.invoke(CHANNEL.confirmFolder, id, box, request),
 };
 
 contextBridge.exposeInMainWorld('mail', mail);

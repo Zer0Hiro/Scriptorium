@@ -17,6 +17,7 @@ import {
   type OutgoingServer,
   type PaperContent,
   type PaperId,
+  type Page,
   type Picture,
   type Inbox,
   type Thread,
@@ -28,7 +29,8 @@ import { createAccountStore, type Account, type Cipher } from './accounts.ts';
 import { cleanName, PAPER_MAX } from '../shared/address.ts';
 import { domainOf, discover, discoverOutgoing, type Network } from './discover.ts';
 import { CANCELLED, imapRefusedToken, isLoopback, MailFailure, mapError, mapSmtpError } from './errors.ts';
-import { createSession, fileSentCopy, markSeen, readBody, readInbox, readPicture, specialUse, type Credential, type Session, type SpecialUse } from './imap.ts';
+import { createSession, fileSentCopy, makeFolder, markSeen, moveLetter, readBody, readFolders, readInbox, readPage, readPicture, type Credential, type Folders, type Session } from './imap.ts';
+import { folderPath, folderState } from './folders.ts';
 import { createOutbox, type Connection } from './outbox.ts';
 import { createPaperStore } from './papers.ts';
 import { sendRaw, verifyServer } from './smtp.ts';
@@ -101,6 +103,12 @@ const outgoingServer = (v: unknown): OutgoingServer | undefined => {
   const parsed = server({ ...(typeof v === 'object' && v !== null ? v : {}), username: '-' });
   return parsed && { host: parsed.host, port: parsed.port, security: parsed.security };
 };
+type FolderContext = { box: 'kept' | 'burned'; moving: boolean };
+/** The error context for reading a letter in a box: none for the inbox. */
+const reading = (where: Box): FolderContext | undefined => (where === 'inbox' ? undefined : { box: where, moving: false });
+/** A person never moves this many letters in a minute; a hostile page that got this far could. */
+const MOVES_PER_MINUTE = 60;
+const keptOrBurned = (v: unknown): 'kept' | 'burned' | undefined => (v === 'kept' || v === 'burned' ? v : undefined);
 const box = (v: unknown): Box | undefined => (v === 'inbox' || v === 'kept' || v === 'burned' ? v : undefined);
 const letterRef = (v: unknown): LetterRef | undefined => {
   if (typeof v !== 'object' || v === null) return undefined;
@@ -158,14 +166,17 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
   const secrets = new Map<AccountId, string>();
   const tokens = new Map<AccountId, TokenSource>();
   const sessions = new Map<AccountId, Session>();
-  const folders = new Map<AccountId, SpecialUse>();
-  /** The folder path of a box, reading the folders once per launch; a box with no folder throws, as a folder that went does. */
-  const pathOf = async (client: ImapFlow, id: AccountId, where: Box): Promise<string> => {
-    if (where === 'inbox') return 'INBOX';
+  /** What each account's server offers, read once per launch and again when the user agrees to a folder. */
+  const folders = new Map<AccountId, Folders>();
+  const foldersOf = async (client: ImapFlow, id: AccountId): Promise<Folders> => {
     let found = folders.get(id);
-    if (!found) folders.set(id, (found = await specialUse(client)));
-    const path = where === 'kept' ? found.archive : found.trash;
-    if (!path) throw new MailFailure('no-folder');
+    if (!found) folders.set(id, (found = await readFolders(client)));
+    return found;
+  };
+  /** The folder path of a box. A box with no folder the user agreed to throws, as a folder that went does. */
+  const pathOf = async (client: ImapFlow, id: AccountId, where: Box): Promise<string> => {
+    const path = folderPath(where, await foldersOf(client, id), accountOf(id)?.folders ?? {});
+    if (path === null) throw new MailFailure('no-folder');
     return path;
   };
   const requests = new Map<RequestId, AbortController>();
@@ -188,7 +199,14 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
     remembered: a.remembered,
     needsSignIn: !secrets.has(a.id) || (a.how === 'google' && !clientFor(a)),
     name: a.name,
+    folders: foldersSummary(a),
   });
+  /** Before the server's folders are read, every box reads as ready: main still refuses a move to a box that is not. */
+  const foldersSummary = (a: Account): AccountSummary['folders'] => {
+    const found = folders.get(a.id);
+    if (!found) return { kept: { state: 'ready' }, burned: { state: 'ready' }, canMove: true };
+    return { kept: folderState('kept', found, a.folders), burned: folderState('burned', found, a.folders), canMove: found.canMove };
+  };
 
   const track = (request: RequestId) => {
     const controller = new AbortController();
@@ -201,7 +219,7 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
     at: Pick<ServerSettings, 'host' | 'port'>,
     signal?: AbortSignal,
     oauth?: { address: string; testing: boolean },
-    folder?: { box: 'kept' | 'burned'; moving: boolean },
+    folder?: FolderContext,
   ) => ({
     ok: false as const,
     error: signal?.aborted ? CANCELLED : mapError(err, { server: at, online: net.isOnline(), ...(oauth ? { oauth } : {}), ...(folder ? { folder } : {}) }),
@@ -302,7 +320,7 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
   );
 
   /** Keeps a new sign-in: the account, its secret for this session, its open session and folders. */
-  const keep = async (account: Account, secret: string, session: Session, found: SpecialUse) => {
+  const keep = async (account: Account, secret: string, session: Session, found: Folders) => {
     await disconnect(account.id);
     sessions.set(account.id, session);
     secrets.set(account.id, secret);
@@ -326,7 +344,7 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
       const password = providerForHost(input.server.host)?.id === 'gmail' ? input.password.replace(/\s+/g, '') : input.password;
       const session = createSession(input.server, { kind: 'password', password });
       try {
-        const found = await session.run(specialUse, signal);
+        const found = await session.run(readFolders, signal);
         const account = store.save(input.address, input.server, password, 'password');
         return { ok: true, value: await keep(account, password, session, found) };
       } catch (err) {
@@ -366,7 +384,7 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
         const session = createSession(settings, { kind: 'oauth', tokens: source });
         try {
           // read the folders before anything is saved: a sign-in IMAP refuses leaves nothing behind
-          const found = await session.run(specialUse, signal);
+          const found = await session.run(readFolders, signal);
           const account = (saved = store.save(address, settings, grant.refreshToken, 'google'));
           const kept = await keep(account, grant.refreshToken, session, found);
           tokens.set(account.id, source);
@@ -461,6 +479,11 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
           return send({ ...event, account: id });
         }
         if (event.kind === 'rebuilt') return send({ kind: 'rebuilt', account: id });
+        if (event.kind === 'changed') return send({ kind: 'changed', account: id });
+        if (event.kind === 'read') {
+          const letters = event.letters.map(({ uid, seen }) => ({ ref: { box: 'inbox' as const, uidValidity: event.uidValidity, uid }, seen }));
+          return send({ kind: 'read', account: id, letters });
+        }
         if (event.state === 'stopped' && event.error !== undefined) {
           const error = mapError(event.error, { server: account.server, online: net.isOnline(), ...(oauth ? { oauth } : {}) });
           if (error.kind === 'sign-in-expired') {
@@ -478,8 +501,8 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
     watch.start(mark);
   };
 
-  /** One mail operation on an account's session, cancellable by its request id. `where`: the box it reads, for its error. */
-  const operate = async <T>(id: AccountId, request: RequestId | null, op: Parameters<Session['run']>[0], where: Box = 'inbox'): Promise<Result<T>> => {
+  /** One mail operation on an account's session, cancellable by its request id. `folder`: the box it concerns, for its error. */
+  const operate = async <T>(id: AccountId, request: RequestId | null, op: Parameters<Session['run']>[0], folder?: FolderContext): Promise<Result<T>> => {
     const found = sessionFor(id);
     if (!found) return { ok: false, error: { kind: 'sign-in-refused', sentence: 'Scriptorium needs the password for this account again.' } };
     const tracked = request ? track(request) : null;
@@ -496,7 +519,6 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
         void disconnect(id);
       }
       const client = clientFor(account);
-      const folder = where === 'inbox' ? undefined : { box: where, moving: false };
       return fail(err, account.server, tracked?.signal, client ? { address: account.address, testing: client.testing } : undefined, folder);
     } finally {
       tracked?.done();
@@ -507,7 +529,11 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
     CHANNEL.inbox,
     ([id, r]) => all(accountId(id), requestId(r)),
     async (id, request): Promise<Result<Inbox>> => {
-      const result = await operate<Awaited<ReturnType<typeof readInbox>>>(id, request, readInbox);
+      // the folders are read with the first inbox, so the page knows whether the coffer and the brazier must ask
+      const result = await operate<Awaited<ReturnType<typeof readInbox>>>(id, request, async (client) => {
+        await foldersOf(client, id);
+        return readInbox(client);
+      });
       if (!result.ok) return result;
       searchOutgoing(id); // in the background, so the first letter does not wait for it
       // waiting letters go once the inbox shows the credential works, after the page has said they wait
@@ -521,14 +547,14 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
   handle(
     CHANNEL.body,
     ([id, ref, r]) => all(accountId(id), letterRef(ref), requestId(r)),
-    (id, ref, request) => operate(id, request, async (client) => readBody(client, await pathOf(client, id, ref.box), ref), ref.box),
+    (id, ref, request) => operate(id, request, async (client) => readBody(client, await pathOf(client, id, ref.box), ref), reading(ref.box)),
     refused,
   );
   handle(
     CHANNEL.markSeen,
     ([id, ref]) => all(accountId(id), letterRef(ref)),
     async (id, ref) => {
-      const result = await operate(id, null, async (client) => markSeen(client, await pathOf(client, id, ref.box), ref), ref.box);
+      const result = await operate(id, null, async (client) => markSeen(client, await pathOf(client, id, ref.box), ref), reading(ref.box));
       return result.ok ? { ok: true as const, value: null } : result;
     },
     refused,
@@ -537,7 +563,74 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
   handle(
     CHANNEL.picture,
     ([id, ref, part, r]) => all(accountId(id), letterRef(ref), typeof part === 'string' && PART_NUMBER.test(part) ? part : undefined, requestId(r)),
-    (id, ref, part, request) => operate(id, request, async (client) => readPicture(client, await pathOf(client, id, ref.box), ref, part), ref.box),
+    (id, ref, part, request) => operate(id, request, async (client) => readPicture(client, await pathOf(client, id, ref.box), ref, part), reading(ref.box)),
+    refused,
+  );
+
+  handle(
+    CHANNEL.letters,
+    ([id, b, before, r]) => all(accountId(id), box(b), before === null ? null : letterRef(before), requestId(r)),
+    (id, where, before, request) =>
+      operate<Page>(id, request, async (client) => readPage(client, await pathOf(client, id, where), where, before?.box === where ? before : null), reading(where)),
+    refused,
+  );
+
+  /** When each account's last moves were made, for the limit. */
+  const moves = new Map<AccountId, number[]>();
+  handle(
+    CHANNEL.move,
+    ([id, ref, to, r]) => all(accountId(id), letterRef(ref), box(to), requestId(r)),
+    async (id, ref, to, request): Promise<Result<{ moved: LetterRef | null }>> => {
+      const account = accountOf(id);
+      const folder: FolderContext | undefined = to !== 'inbox' ? { box: to, moving: true } : ref.box !== 'inbox' ? { box: ref.box, moving: true } : undefined;
+      if (!account || ref.box === to) return { ok: false, error: BAD_CALL };
+      const now = Date.now();
+      const recent = (moves.get(id) ?? []).filter((at) => now - at < 60_000);
+      moves.set(id, recent);
+      if (recent.length >= MOVES_PER_MINUTE) return fail(new MailFailure('too-many-moves'), account.server, undefined, undefined, folder);
+      recent.push(now);
+      // the watch would hear a letter put back on the pile as new
+      const hush = to === 'inbox' ? watches.get(id)?.hush() : undefined;
+      const result = await operate<LetterRef | null>(
+        id,
+        request,
+        async (client) => {
+          if (!(await foldersOf(client, id)).canMove) throw new MailFailure('cannot-move');
+          return moveLetter(client, await pathOf(client, id, ref.box), ref, await pathOf(client, id, to), to);
+        },
+        folder,
+      );
+      // with no new UID, or a move that failed half way, the watch takes the inbox as it is now
+      const moved = result.ok ? result.value : null;
+      hush?.release(moved ? { uidValidity: moved.uidValidity, next: moved.uid + 1 } : null);
+      return result.ok ? { ok: true, value: { moved } } : result;
+    },
+    refused,
+  );
+
+  handle(
+    CHANNEL.confirmFolder,
+    ([id, b, r]) => all(accountId(id), keptOrBurned(b), requestId(r)),
+    async (id, which, request): Promise<Result<AccountSummary>> => {
+      const result = await operate<null>(
+        id,
+        request,
+        async (client) => {
+          const account = accountOf(id);
+          if (!account) throw new MailFailure('no-folder');
+          const state = folderState(which, await foldersOf(client, id), account.folders);
+          if (state.state === 'ready') return null;
+          if (!state.exists) await makeFolder(client, state.path);
+          store.setFolder(id, which, state.path);
+          folders.set(id, await readFolders(client));
+          return null;
+        },
+        { box: which, moving: false },
+      );
+      if (!result.ok) return result;
+      const account = accountOf(id);
+      return account ? { ok: true, value: summary(account) } : { ok: false, error: BAD_CALL };
+    },
     refused,
   );
 
@@ -668,10 +761,9 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
       const found = sessionFor(job.account);
       if (!found) throw new Error('no session');
       return found.session.run(async (client) => {
-        let use = folders.get(job.account);
-        if (!use) folders.set(job.account, (use = await specialUse(client)));
-        if (!use.sent) return 'none';
-        return fileSentCopy(client, use.sent, job.messageId, Buffer.from(job.raw, 'base64'), new Date(job.date));
+        const { sent } = await foldersOf(client, job.account);
+        if (!sent) return 'none';
+        return fileSentCopy(client, sent, job.messageId, Buffer.from(job.raw, 'base64'), new Date(job.date));
       });
     },
     uuid: randomUUID,

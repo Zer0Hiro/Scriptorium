@@ -31,6 +31,14 @@ export interface WatchTimings {
   probeMs: number;
   /** At least this long between two planned reconnects. */
   plannedGapMs: number;
+  /** Read flags from other devices are gathered this long into one event. */
+  readGatherMs: number;
+  /** A `changed` goes this long after the last removal heard... */
+  changedQuietMs: number;
+  /** ...and at most once in this long. */
+  changedGapMs: number;
+  /** A hush nobody releases ends after this long. */
+  hushMs: number;
 }
 export interface WatchDeps {
   server: ServerSettings;
@@ -48,7 +56,11 @@ export interface WatchDeps {
 export type WatchEvent =
   | { kind: 'arrived'; letters: LetterSummary[]; total: number; unseen: number; fresh: boolean }
   | { kind: 'rebuilt' } // UIDVALIDITY changed
-  | { kind: 'state'; state: WatchState; error?: unknown };
+  | { kind: 'state'; state: WatchState; error?: unknown }
+  /** Letters read or unread on another device, by UID in the inbox of `uidValidity`. */
+  | { kind: 'read'; uidValidity: string; letters: { uid: number; seen: boolean }[] }
+  /** A letter left the inbox somewhere: fetch the inbox again. */
+  | { kind: 'changed' };
 export type WatchState = 'watching' | 'polling' | 'reconnecting' | 'offline' | 'stopped';
 export interface Watch {
   /** Starts from this mark. Called again while running, it only moves the mark forward, or takes a mark with a new `uidValidity`. */
@@ -59,6 +71,8 @@ export interface Watch {
   /** The computer is about to sleep: close, and wait for a kick. */
   sleep(): void;
   state(): WatchState;
+  /** A letter is about to be moved into the inbox by this app: announce nothing until `release`. */
+  hush(): { release(mark: Mark | null): void };
 }
 
 const TIMINGS: WatchTimings = {
@@ -67,6 +81,10 @@ const TIMINGS: WatchTimings = {
   freshMs: 300_000,
   probeMs: 10_000,
   plannedGapMs: 30_000,
+  readGatherMs: 300,
+  changedQuietMs: 1_000,
+  changedGapMs: 5_000,
+  hushMs: 10_000,
 };
 /** imapflow closes a session this long before `sessionExpires` (its default `sessionExpiryLead`). */
 const SESSION_LEAD_MS = 5 * 60_000;
@@ -152,6 +170,11 @@ export function createWatch(deps: WatchDeps): Watch {
     if (!status || !Number.isInteger(status.messages)) throw new Error('no status');
     // from here to the emit, no await: an inbox fetch cannot claim a UID in between
     if (!mark || mark.uidValidity !== uidValidity) return;
+    // a hush began while this look ran: what it found may be the moved letter, so leave it for the release
+    if (hushed) {
+      again = true;
+      return;
+    }
     const claimed = claim(mark, uidValidity, found.map((m) => m.uid));
     mark = claimed.mark;
     if (claimed.fresh.length === 0) return;
@@ -175,10 +198,10 @@ export function createWatch(deps: WatchDeps): Watch {
   const catchUp = async (push: boolean) => {
     again = true;
     pushed ||= push;
-    if (running) return;
+    if (running || hushed) return; // a hush runs the catch-up it held back when it is released
     running = true;
     try {
-      while (again && phase.kind === 'open') {
+      while (again && phase.kind === 'open' && !hushed) {
         again = false;
         const push = pushed;
         pushed = false;
@@ -192,6 +215,64 @@ export function createWatch(deps: WatchDeps): Watch {
     } finally {
       running = false;
     }
+  };
+
+  // ---- what other devices did: read flags gathered into one event, removals into a quiet `changed`
+  let reads = new Map<number, boolean>();
+  let readTimer: (() => void) | null = null;
+  const heardFlags = (uid: number, seen: boolean) => {
+    reads.set(uid, seen);
+    readTimer ??= clock.after(t.readGatherMs, () => {
+      readTimer = null;
+      const letters = [...reads].map(([uid, seen]) => ({ uid, seen }));
+      reads = new Map();
+      if (mark && letters.length > 0) emit({ kind: 'read', uidValidity: mark.uidValidity, letters });
+    });
+  };
+  let changedTimer: (() => void) | null = null;
+  let lastChanged = -Infinity;
+  const heardRemoval = () => {
+    changedTimer?.();
+    const at = Math.max(clock.now() + t.changedQuietMs, lastChanged + t.changedGapMs);
+    changedTimer = clock.after(at - clock.now(), () => {
+      changedTimer = null;
+      lastChanged = clock.now();
+      emit({ kind: 'changed' });
+    });
+  };
+
+  // ---- the hush: while the app moves a letter into the inbox, its EXISTS is not news
+  let hushed: object | null = null;
+  const moveMark = (next: Mark) => {
+    if (!mark || next.uidValidity !== mark.uidValidity || next.next > mark.next) mark = { ...next };
+  };
+  const hush = () => {
+    const token = {};
+    hushed = token;
+    let done = false;
+    const end = async (next: Mark | null) => {
+      if (done) return;
+      done = true;
+      cancel();
+      try {
+        if (next) moveMark(next);
+        else if (phase.kind === 'open') {
+          // the server gave no new UID: whatever is in the inbox now is not news
+          const c = phase.client;
+          const status = await c.status('INBOX', { uidNext: true, uidValidity: true });
+          if (status && status.uidNext !== undefined && status.uidValidity !== undefined) {
+            moveMark({ uidValidity: String(status.uidValidity), next: Number(status.uidNext) });
+          }
+        }
+      } catch (err) {
+        log(`release failed (${codeOf(err)})`);
+      } finally {
+        if (hushed === token) hushed = null;
+        if (again) void catchUp(pushed);
+      }
+    };
+    const cancel = clock.after(t.hushMs, () => void end(null));
+    return { release: (next: Mark | null) => void end(next) };
   };
 
   // ---- the connection
@@ -238,6 +319,15 @@ export function createWatch(deps: WatchDeps): Watch {
     c.on('close', () => closed(c, 'event'));
     c.on('exists', (event: { count: number; prevCount: number }) => {
       if (isOpen(c) && event.count > event.prevCount) void catchUp(true);
+    });
+    // a flag change names its letter; a removal may name only a sequence number, so it means: look again
+    c.on('flags', (event: { uid?: number; flags?: Set<string> }) => {
+      if (!isOpen(c)) return;
+      if (event.uid) heardFlags(event.uid, event.flags?.has('\\Seen') ?? false);
+      else heardRemoval();
+    });
+    c.on('expunge', () => {
+      if (isOpen(c)) heardRemoval();
     });
   };
 
@@ -361,5 +451,6 @@ export function createWatch(deps: WatchDeps): Watch {
       c?.close();
     },
     state,
+    hush,
   };
 }

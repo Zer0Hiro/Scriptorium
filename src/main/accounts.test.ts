@@ -126,3 +126,23 @@ describe('the outgoing server and the name', () => {
     assert.equal(account?.name, '');
   });
 });
+
+describe('the folders the user agreed to', () => {
+  it('are stored, read back, and kept when the account signs in again', () => {
+    const file = fresh();
+    const store = createAccountStore(file, working);
+    const { id } = store.save('alice@scriptorium.test', SERVER, PASSWORD, 'password');
+    store.setFolder(id, 'kept', 'Archive');
+    store.setFolder(id, 'burned', 'Papierkorb');
+    createAccountStore(file, working).save('alice@scriptorium.test', SERVER, 'new-password', 'password');
+    const [account] = createAccountStore(file, working).list();
+    assert.deepEqual(account?.folders, { kept: 'Archive', burned: 'Papierkorb' });
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).version, 1);
+  });
+
+  it('a file without them reads as none agreed', () => {
+    const file = fresh();
+    writeFileSync(file, JSON.stringify({ version: 1, accounts: [{ id: 'x', address: 'a@b.test', server: SERVER }] }));
+    assert.deepEqual(createAccountStore(file, working).list()[0]?.folders, {});
+  });
+});

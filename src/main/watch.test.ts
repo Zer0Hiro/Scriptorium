@@ -4,7 +4,7 @@ import { test, type TestContext } from 'node:test';
 import type { ServerSettings } from '../shared/ipc.ts';
 import { startOAuthMock } from '../../tools/mail-test/oauth.mjs';
 import { OAUTH_USER, startTestServer, USER } from '../../tools/mail-test/server.mjs';
-import { createSession, readInbox, type ConnectOptions, type Credential } from './imap.ts';
+import { createSession, moveLetter, readInbox, readPage, type ConnectOptions, type Credential } from './imap.ts';
 import { authorize, createTokenSource, OAuthFailure, type OAuthDeps } from './oauth.ts';
 import type { Clock } from './outbox.ts';
 import type { OAuthProvider } from './providers.ts';
@@ -43,7 +43,10 @@ const clock: Clock = {
     return () => clearTimeout(timer);
   },
 };
-const SHORT: WatchTimings = { backoff: [300], settledMs: 60_000, freshMs: 300_000, probeMs: 1_000, plannedGapMs: 300 };
+const SHORT: WatchTimings = {
+  backoff: [300], settledMs: 60_000, freshMs: 300_000, probeMs: 1_000, plannedGapMs: 300,
+  readGatherMs: 300, changedQuietMs: 1_000, changedGapMs: 5_000, hushMs: 10_000,
+};
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(what: string, test: () => boolean, ms = 5_000) {
   const end = Date.now() + ms;
@@ -366,3 +369,109 @@ test('a revoked sign-in and a drop: stopped with expired, and no new connection'
   await sleep(1_000);
   assert.equal(w.server.connectionsSeen(), seen);
 });
+
+// ---- step 6a: what other devices do, and the hush while the app moves a letter in
+
+test('letters read on another device come as one read event with their UIDs', async (t) => {
+  const w = await watching(t);
+  w.watch.start(w.mark);
+  await w.ready();
+  const [a, b] = [w.server.deliver(raw()).message.uid, w.server.deliver(raw()).message.uid];
+  await until('the arrivals', () => w.uids().length === 2);
+  await w.server.readElsewhere(a);
+  await w.server.readElsewhere(b);
+  await until('the read event', () => w.events.some((e) => e.kind === 'read'));
+  await sleep(500);
+  const reads = w.events.flatMap((e) => (e.kind === 'read' ? [e] : []));
+  const heard = reads.flatMap((e) => e.letters);
+  assert.ok(reads.length <= 2);
+  assert.deepEqual(heard.filter((l) => l.seen).map((l) => l.uid).sort(), [a, b].sort());
+  assert.equal(reads[0]!.uidValidity, w.mark.uidValidity);
+});
+
+test('letters removed elsewhere give one quiet changed event, and no arrival', async (t) => {
+  const w = await watching(t);
+  w.watch.start(w.mark);
+  await w.ready();
+  const uids = w.server.imap.getMailbox('INBOX').messages.slice(-3).map((m: { uid: number }) => m.uid);
+  for (const uid of uids) await w.server.removeElsewhere(uid);
+  await until('the changed event', () => w.events.some((e) => e.kind === 'changed'));
+  await sleep(1_500);
+  assert.equal(w.events.filter((e) => e.kind === 'changed').length, 1);
+  assert.equal(w.arrived().length, 0);
+});
+
+test('a hushed watch announces nothing for the letter the app moved in, and goes on after', async (t) => {
+  const w = await watching(t);
+  w.watch.start(w.mark);
+  await w.ready();
+  const hush = w.watch.hush();
+  const moved = w.server.deliver(raw()).message.uid;
+  await sleep(500);
+  assert.equal(w.arrived().length, 0, 'nothing while hushed');
+  hush.release({ uidValidity: w.mark.uidValidity, next: moved + 1 });
+  await sleep(300);
+  const later = w.server.deliver(raw()).message.uid;
+  await until('the next arrival', () => w.uids().length > 0);
+  await sleep(300);
+  assert.deepEqual(w.uids(), [later]);
+});
+
+test('a hush released with no UID takes the inbox as it is now', async (t) => {
+  const w = await watching(t);
+  w.watch.start(w.mark);
+  await w.ready();
+  const hush = w.watch.hush();
+  w.server.deliver(raw());
+  await sleep(300);
+  hush.release(null);
+  await sleep(500);
+  assert.equal(w.arrived().length, 0);
+  const later = w.server.deliver(raw()).message.uid;
+  await until('the next arrival', () => w.uids().length > 0);
+  assert.deepEqual(w.uids(), [later]);
+});
+
+test('a hush nobody releases ends by itself and takes the inbox as it is then', async (t) => {
+  const w = await watching(t, { timings: { hushMs: 600 } });
+  w.watch.start(w.mark);
+  await w.ready();
+  w.watch.hush();
+  const held = w.server.deliver(raw()).message.uid;
+  await sleep(300);
+  assert.equal(w.arrived().length, 0);
+  await sleep(600);
+  // the unreleased hush read the inbox as it was: the held letter is not news, a later one is
+  const later = w.server.deliver(raw()).message.uid;
+  await until('the next arrival', () => w.uids().length > 0);
+  assert.deepEqual(w.uids(), [later]);
+  assert.ok(!w.uids().includes(held));
+});
+
+for (const uidplus of [true, false]) {
+  test(`a letter put back from Archive inside a hush is not announced (${uidplus ? 'with' : 'without'} a new UID)`, async (t) => {
+    const server = await startTestServer({ uidplus });
+    const w = await watching(t, { server });
+    t.after(() => server.close());
+    const settings: ServerSettings = { host: server.host, port: server.port, security: 'tls', username: USER.username };
+    const session = createSession(settings, { kind: 'password', password: USER.password });
+    t.after(() => session.close());
+    const inbox = await session.run(readInbox);
+    const letter = inbox.letters[0]!;
+    const kept = await session.run((c) => moveLetter(c, 'INBOX', letter, 'Archive', 'kept'));
+    const page = await session.run((c) => readPage(c, 'Archive', 'kept', null));
+    const inArchive = kept ?? page.letters[0]!;
+    const { mark } = await session.run(readInbox);
+    w.watch.start(mark);
+    await w.ready();
+    const hush = w.watch.hush();
+    const back = await session.run((c) => moveLetter(c, 'Archive', inArchive, 'INBOX', 'inbox'));
+    assert.equal(back === null, !uidplus);
+    hush.release(back ? { uidValidity: back.uidValidity, next: back.uid + 1 } : null);
+    await sleep(500);
+    assert.equal(w.arrived().length, 0);
+    const later = server.deliver(raw()).message.uid;
+    await until('the next arrival', () => w.uids().length > 0);
+    assert.deepEqual(w.uids(), [later]);
+  });
+}

@@ -7,6 +7,8 @@
 //   npm run mail:knock -- --seen     already read
 //   npm run mail:knock -- --from="<b>Eve</b> & co"   the sender's name
 //   npm run mail:knock -- --port=19993   another server (the Dovecot check)
+//   npm run mail:knock -- --read-newest     another device reads the newest unread letter
+//   npm run mail:knock -- --remove-newest   another device removes the newest letter for good
 import { randomUUID } from 'node:crypto';
 import { ImapFlow } from 'imapflow';
 import { USER } from './users.mjs';
@@ -59,11 +61,30 @@ const client = new ImapFlow({
 });
 await client.connect();
 try {
-  const date = new Date(Date.now() - (old ? 3600_000 : 0));
-  for (let i = 0; i < count; i++) {
-    await client.append('INBOX', Buffer.from(knockLetter(i, { from, date })), seen ? ['\\Seen'] : [], date);
+  if (args.includes('--read-newest') || args.includes('--remove-newest')) {
+    const lock = await client.getMailboxLock('INBOX');
+    try {
+      const read = args.includes('--read-newest');
+      const uids = (await client.search(read ? { seen: false } : { all: true }, { uid: true })) || [];
+      const uid = Math.max(0, ...uids);
+      if (!uid) console.log(read ? 'No unread letter.' : 'The inbox is empty.');
+      else if (read) {
+        await client.messageFlagsAdd(String(uid), ['\\Seen'], { uid: true });
+        console.log(`Marked the letter with UID ${uid} read, as another device would.`);
+      } else {
+        await client.messageDelete(String(uid), { uid: true });
+        console.log(`Removed the letter with UID ${uid}, as another device would.`);
+      }
+    } finally {
+      lock.release();
+    }
+  } else {
+    const date = new Date(Date.now() - (old ? 3600_000 : 0));
+    for (let i = 0; i < count; i++) {
+      await client.append('INBOX', Buffer.from(knockLetter(i, { from, date })), seen ? ['\\Seen'] : [], date);
+    }
+    console.log(`Appended ${count} letter${count === 1 ? '' : 's'} to ${USER.address} on port ${port}${old ? ', dated an hour back' : ''}${seen ? ', read' : ''}.`);
   }
-  console.log(`Appended ${count} letter${count === 1 ? '' : 's'} to ${USER.address} on port ${port}${old ? ', dated an hour back' : ''}${seen ? ', read' : ''}.`);
 } finally {
   await client.logout();
 }

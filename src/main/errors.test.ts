@@ -4,7 +4,7 @@ import type { ServerSettings } from '../shared/ipc.ts';
 import { startTestServer, USER } from '../../tools/mail-test/server.mjs';
 import { imapRefusedToken, mapError, MailFailure } from './errors.ts';
 import { OAuthFailure, Unreachable } from './oauth.ts';
-import { createSession, specialUse, type ConnectOptions } from './imap.ts';
+import { createSession, readFolders, type ConnectOptions } from './imap.ts';
 
 const online = true;
 
@@ -12,7 +12,7 @@ const online = true;
 async function failure(settings: ServerSettings, password = USER.password, options?: ConnectOptions) {
   const session = createSession(settings, { kind: 'password', password }, options);
   try {
-    await session.run(specialUse);
+    await session.run(readFolders);
   } catch (err) {
     return mapError(err, { server: settings, online });
   } finally {
@@ -145,5 +145,31 @@ describe('sign-in with Google, as sentences', () => {
     assert.equal(mapped.kind, 'sign-in-refused');
     assert.match(mapped.sentence, /^Google accepted the sign-in, but its mail server refused it\./);
     assert.equal(mapped.detail, 'SASL authentication failed invalid_token');
+  });
+});
+
+describe('moving letters, as sentences', () => {
+  const server = { host: 'mail.example.org', port: 993 };
+  const map = (err: unknown, folder?: { box: 'kept' | 'burned'; moving: boolean }) => mapError(err, { server, online: true, ...(folder ? { folder } : {}) });
+
+  it('each row of the table', () => {
+    assert.deepEqual(map(new MailFailure('cannot-move'), { box: 'kept', moving: true }), {
+      kind: 'cannot-move',
+      sentence: 'mail.example.org cannot move one letter without disturbing others. Scriptorium does not keep or burn letters on this server.',
+    });
+    assert.equal(
+      map(new MailFailure('no-folder'), { box: 'kept', moving: true }).sentence,
+      'The folder for kept letters is gone from mail.example.org. Press the coffer again to choose one.',
+    );
+    assert.equal(
+      map(new MailFailure('no-folder'), { box: 'burned', moving: true }).sentence,
+      'The folder for burned letters is gone from mail.example.org. Press the brazier again to choose one.',
+    );
+    assert.equal(map(new MailFailure('too-many-moves')).sentence, 'Scriptorium moves 60 letters a minute at most. Wait a moment.');
+    assert.equal(
+      map(new MailFailure('letter-gone'), { box: 'burned', moving: true }).sentence,
+      'This letter is no longer where it was. Another device moved or deleted it.',
+    );
+    assert.equal(map(new MailFailure('letter-gone')).sentence, 'This letter is no longer on the server.');
   });
 });

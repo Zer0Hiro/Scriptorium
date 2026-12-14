@@ -1,6 +1,6 @@
 // IMAP in the main process. No electron imports, so node --test runs it against a local server.
 import { ImapFlow, type FetchMessageObject, type MessageStructureObject } from 'imapflow';
-import type { Attachment, Box, Correspondent, Inbox, LetterBody, LetterHeading, LetterRef, LetterSummary, Picture, PicturePart, ServerSettings } from '../shared/ipc.ts';
+import type { Attachment, Box, Correspondent, Inbox, LetterBody, LetterHeading, LetterRef, LetterSummary, Page, Picture, PicturePart, ServerSettings } from '../shared/ipc.ts';
 import { MESSAGE_ID } from './compose.ts';
 import { isLoopback, MailFailure } from './errors.ts';
 import { isPicturePart, PART_BYTES_MAX, PictureFailure, pictureName, toPicture } from './pictures.ts';
@@ -23,7 +23,20 @@ export interface ConnectOptions {
   readonly timeouts?: { readonly socketTimeout?: number; readonly maxIdleTime?: number };
 }
 
-export type SpecialUse = Record<'sent' | 'drafts' | 'trash' | 'junk' | 'archive', string | null>;
+/** A folder that stands for a box. `byServer`: the server flagged it; otherwise imapflow matched its name. */
+export interface Folder {
+  readonly path: string;
+  readonly byServer: boolean;
+}
+/** What the server offers: Sent, the folders for the kept and the burned letters, and whether it can move one letter alone. */
+export interface Folders {
+  readonly sent: string | null;
+  readonly kept: Folder | null;
+  readonly burned: Folder | null;
+  /** Every folder path the server listed, to check a stored one. */
+  readonly paths: ReadonlySet<string>;
+  readonly canMove: boolean;
+}
 
 export type Credential = { kind: 'password'; password: string } | { kind: 'oauth'; tokens: TokenSource };
 /** What one connection signs in with: a password, or an access token that is good now. */
@@ -53,17 +66,29 @@ export function createClient(server: ServerSettings, auth: ClientAuth, options: 
   });
 }
 
-/** Folders by their special-use flag, never by name. Gmail has no \Archive: its \All stands in. */
-export async function specialUse(client: ImapFlow): Promise<SpecialUse> {
-  const flagged = new Map<string, string>();
-  for (const box of await client.list()) if (box.specialUse && !flagged.has(box.specialUse)) flagged.set(box.specialUse, box.path);
-  const get = (flag: string) => flagged.get(flag) ?? null;
+/** MOVE, or UIDPLUS for imapflow's copy and `UID EXPUNGE`. Without both, the only way left expunges letters it was not asked about. */
+export function canMove(client: ImapFlow): boolean {
+  return client.capabilities.has('MOVE') || client.capabilities.has('UIDPLUS');
+}
+
+/**
+ * The folders by special use. imapflow also matches folders by their names in many languages and
+ * says so in `specialUseSource`: such a folder is a suggestion, never a destination by itself.
+ * Gmail has no \Archive: its \All stands in.
+ */
+export async function readFolders(client: ImapFlow): Promise<Folders> {
+  const found = new Map<string, Folder>();
+  const paths = new Set<string>();
+  for (const box of await client.list()) {
+    paths.add(box.path);
+    if (box.specialUse && !found.has(box.specialUse)) found.set(box.specialUse, { path: box.path, byServer: box.specialUseSource === 'extension' });
+  }
   return {
-    sent: get('\\Sent'),
-    drafts: get('\\Drafts'),
-    trash: get('\\Trash'),
-    junk: get('\\Junk'),
-    archive: get('\\Archive') ?? get('\\All'),
+    sent: found.get('\\Sent')?.path ?? null,
+    kept: found.get('\\Archive') ?? found.get('\\All') ?? null,
+    burned: found.get('\\Trash') ?? null,
+    paths,
+    canMove: canMove(client),
   };
 }
 
@@ -207,6 +232,67 @@ async function downloadText(client: ImapFlow, uid: number, part: string): Promis
   if (truncated) text = text.replace(/\uFFFD$/, '');
   // mail lines end in CRLF; a stray \r is a visible gap at the end of a right-to-left line
   return { text: text.replace(/\r\n?/g, '\n'), truncated };
+}
+
+/** Makes the folder, or finds it there: safe to repeat. */
+export async function makeFolder(client: ImapFlow, path: string): Promise<void> {
+  await client.mailboxCreate(path);
+}
+
+/**
+ * Thirty letters of a folder, newest first: the newest 30, or the 30 before `before`. `older`: the
+ * folder holds letters before these.
+ */
+export async function readPage(client: ImapFlow, path: string, box: Box, before: LetterRef | null): Promise<Page> {
+  return withBox(client, path, async () => {
+    const mailbox = client.mailbox;
+    if (!mailbox) throw new MailFailure(path === 'INBOX' ? 'no-inbox' : 'no-folder');
+    const total = mailbox.exists;
+    const uidValidity = String(mailbox.uidValidity);
+    const empty: Page = { box, letters: [], total, older: false };
+    if (total === 0) return empty;
+    let range: string;
+    let byUid = false;
+    if (!before) range = `${Math.max(1, total - INBOX_SIZE + 1)}:*`;
+    else {
+      if (before.uidValidity !== uidValidity) throw new MailFailure('letter-gone');
+      const at = await client.fetchOne(String(before.uid), { uid: true }, { uid: true });
+      if (at) {
+        if (at.seq <= 1) return empty;
+        range = `${Math.max(1, at.seq - INBOX_SIZE)}:${at.seq - 1}`;
+      } else {
+        // the letter went: the 30 UIDs below it that are still there
+        if (before.uid <= 1) return empty;
+        const below = (await client.search({ uid: `1:${before.uid - 1}` }, { uid: true })) || [];
+        if (below.length === 0) return empty;
+        range = below.slice(-INBOX_SIZE).join(',');
+        byUid = true;
+      }
+    }
+    const found: (LetterSummary & { arrived: number; seq: number })[] = [];
+    for await (const m of client.fetch(range, SUMMARY_FIELDS, { uid: byUid })) found.push({ ...summarise(m, box, uidValidity), seq: m.seq });
+    found.sort((a, b) => b.arrived - a.arrived || b.uid - a.uid);
+    const lowest = Math.min(...found.map((l) => l.seq));
+    return { box, letters: found.map(({ arrived: _, seq: __, ...letter }) => letter), total, older: lowest > 1 };
+  });
+}
+
+/**
+ * Moves one letter from the folder `from` to `to`, and returns its reference there when the server
+ * told. Never an expunge of its own: on a server without MOVE, imapflow copies and sends `UID EXPUNGE`
+ * for this UID alone, which needs UIDPLUS.
+ */
+export async function moveLetter(client: ImapFlow, from: string, ref: LetterRef, to: string, toBox: Box): Promise<LetterRef | null> {
+  if (!canMove(client)) throw new MailFailure('cannot-move');
+  return withBox(client, from, async () => {
+    if (String(client.mailbox && client.mailbox.uidValidity) !== ref.uidValidity) throw new MailFailure('letter-gone');
+    // a move of a missing UID resolves like one that worked: look first
+    if (!(await client.fetchOne(String(ref.uid), { uid: true }, { uid: true }))) throw new MailFailure('letter-gone');
+    const moved = await client.messageMove(String(ref.uid), to, { uid: true });
+    if (!moved) throw new MailFailure('no-folder');
+    const uid = moved.uidMap?.get(ref.uid);
+    return uid && moved.uidValidity !== undefined ? { box: toBox, uidValidity: String(moved.uidValidity), uid } : null;
+  });
 }
 
 /** The text of one letter, never the whole message. Plain text wins when it says anything. */

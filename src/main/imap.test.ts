@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import type { ImapFlow } from 'imapflow';
 import { after, before, describe, it } from 'node:test';
-import type { Inbox, LetterSummary, ServerSettings } from '../shared/ipc.ts';
-import { startTestServer, USER } from '../../tools/mail-test/server.mjs';
-import { createSession, markSeen, readBody, readInbox, specialUse, type Session } from './imap.ts';
+import type { Inbox, LetterRef, LetterSummary, ServerSettings } from '../shared/ipc.ts';
+import { elsewhere, startTestServer, USER } from '../../tools/mail-test/server.mjs';
+import { folderPath, folderState } from './folders.ts';
+import { createSession, makeFolder, markSeen, moveLetter, readBody, readFolders, readInbox, readPage, readPicture, type Session } from './imap.ts';
 
 type TestServer = Awaited<ReturnType<typeof startTestServer>>;
 
@@ -35,9 +37,12 @@ const bySubject = (inbox: Inbox, subject: string): LetterSummary => {
 
 describe('sign-in and folders', () => {
   const t = withServer();
-  it('signs in and finds the five special-use folders', async () => {
-    const folders = await using(createSession(t.settings(), { kind: 'password', password: USER.password }), (s) => s.run(specialUse));
-    assert.deepEqual(folders, { sent: 'Sent', drafts: 'Drafts', trash: 'Trash', junk: 'Junk', archive: 'Archive' });
+  it('signs in and finds Sent, Archive and Trash by their flags', async () => {
+    const folders = await using(createSession(t.settings(), { kind: 'password', password: USER.password }), (s) => s.run(readFolders));
+    assert.equal(folders.sent, 'Sent');
+    assert.deepEqual(folders.kept, { path: 'Archive', byServer: true });
+    assert.deepEqual(folders.burned, { path: 'Trash', byServer: true });
+    assert.equal(folders.canMove, true);
   });
 });
 
@@ -183,5 +188,187 @@ describe('an empty inbox', () => {
     const inbox = await using(createSession(settings, { kind: 'password', password: USER.password }), (s) => s.run(readInbox));
     assert.equal(inbox.letters.length, 0);
     assert.equal(inbox.mark.next, 1);
+  });
+});
+
+// ---- step 6a: moving letters between the three boxes, and reading a box a page at a time
+
+const passwordSession = (server: TestServer) =>
+  createSession({ host: server.host, port: server.port, security: 'tls', username: USER.username }, { kind: 'password', password: USER.password });
+/** The subjects a folder holds, as another client sees it. */
+const subjectsIn = (server: TestServer, path: string): string[] =>
+  (server.imap.getMailbox(path)?.messages ?? []).map((m: { raw: string }) => /\r?\nSubject: ([^\r\n]*)/i.exec('\r\n' + m.raw)?.[1] ?? '');
+const uidsIn = (server: TestServer, path: string): number[] => (server.imap.getMailbox(path)?.messages ?? []).map((m: { uid: number }) => m.uid);
+const letterIn = (inbox: Inbox, subject: string): LetterRef => {
+  const { box, uidValidity, uid } = bySubject(inbox, subject);
+  return { box, uidValidity, uid };
+};
+
+describe('moving a letter', () => {
+  const t = withServer();
+  let session: Session;
+  before(() => {
+    session = passwordSession(t.server());
+  });
+  after(() => session.close());
+
+  it('moves a letter from the inbox to Archive, where its reference opens it', async () => {
+    const inbox = await session.run(readInbox);
+    const ref = letterIn(inbox, 'The lamp oil has arrived');
+    const moved = await session.run((c) => moveLetter(c, 'INBOX', ref, 'Archive', 'kept'));
+    assert.ok(moved, 'the server gave the new UID');
+    assert.equal(moved.box, 'kept');
+    assert.ok(!subjectsIn(t.server(), 'INBOX').includes('The lamp oil has arrived'));
+    assert.ok(subjectsIn(t.server(), 'Archive').includes('The lamp oil has arrived'));
+    const body = await session.run((c) => readBody(c, 'Archive', moved));
+    assert.match(body.content.kind === 'text' ? body.content.text : '', /lamp oil/i);
+  });
+
+  it('reads, marks read and fetches a picture of a kept letter', async () => {
+    const inbox = await session.run(readInbox);
+    const ref = letterIn(inbox, 'The valley and the chart');
+    const moved = await session.run((c) => moveLetter(c, 'INBOX', ref, 'Archive', 'kept'));
+    assert.ok(moved);
+    const body = await session.run((c) => readBody(c, 'Archive', moved));
+    assert.equal(body.pictures.length, 2);
+    const picture = await session.run((c) => readPicture(c, 'Archive', moved, body.pictures[0]!.part));
+    assert.equal(picture.type, 'image/jpeg');
+    await session.run((c) => markSeen(c, 'Archive', moved));
+    const page = await session.run((c) => readPage(c, 'Archive', 'kept', null));
+    assert.equal(page.letters.find((l) => l.uid === moved.uid)?.seen, true);
+  });
+
+  it('refuses a UID that is not there and a changed UIDVALIDITY, and moves nothing', async () => {
+    const inbox = await session.run(readInbox);
+    const before = { inbox: subjectsIn(t.server(), 'INBOX').length, archive: subjectsIn(t.server(), 'Archive').length };
+    const ref = inbox.letters[0]!;
+    await assert.rejects(session.run((c) => moveLetter(c, 'INBOX', { ...ref, uid: 99999 }, 'Archive', 'kept')), { kind: 'letter-gone' });
+    await assert.rejects(session.run((c) => moveLetter(c, 'INBOX', { ...ref, uidValidity: '777' }, 'Archive', 'kept')), { kind: 'letter-gone' });
+    assert.deepEqual({ inbox: subjectsIn(t.server(), 'INBOX').length, archive: subjectsIn(t.server(), 'Archive').length }, before);
+  });
+
+  it('answers no-folder when the destination went, and the letter stays', async () => {
+    await elsewhere(t.server().port, (c: ImapFlow) => c.mailboxDelete('Trash'));
+    const inbox = await session.run(readInbox);
+    const ref = inbox.letters[0]!;
+    await assert.rejects(session.run((c) => moveLetter(c, 'INBOX', ref, 'Trash', 'burned')), { kind: 'no-folder' });
+    assert.ok(uidsIn(t.server(), 'INBOX').includes(ref.uid));
+  });
+
+  it('makes a folder once, however often it is asked', async () => {
+    await session.run((c) => makeFolder(c, 'Trash'));
+    await session.run((c) => makeFolder(c, 'Trash'));
+    const folders = await session.run(readFolders);
+    assert.equal([...folders.paths].filter((p) => p === 'Trash').length, 1);
+  });
+});
+
+describe('moving without MOVE', () => {
+  let server: TestServer;
+  before(async () => {
+    server = await startTestServer({ move: false });
+  });
+  after(() => server.close());
+
+  it('moves the one letter and leaves a letter another client flagged \\Deleted', async () => {
+    const session = passwordSession(server);
+    try {
+      const inbox = await session.run(readInbox);
+      const [kept, flagged] = [inbox.letters[0]!, inbox.letters[1]!];
+      await elsewhere(server.port, (c: ImapFlow) => c.messageFlagsAdd(String(flagged.uid), ['\\Deleted'], { uid: true }));
+      assert.equal((await session.run(readFolders)).canMove, true);
+      await session.run((c) => moveLetter(c, 'INBOX', kept, 'Archive', 'kept'));
+      const left = uidsIn(server, 'INBOX');
+      assert.ok(!left.includes(kept.uid));
+      assert.ok(left.includes(flagged.uid), 'the flagged letter is still in the inbox');
+      assert.ok(subjectsIn(server, 'Archive').includes(kept.subject));
+    } finally {
+      await session.close();
+    }
+  });
+});
+
+describe('a server with neither MOVE nor UIDPLUS', () => {
+  let server: TestServer;
+  before(async () => {
+    server = await startTestServer({ move: false, uidplus: false });
+  });
+  after(() => server.close());
+
+  it('cannot move, and nothing is sent', async () => {
+    const session = passwordSession(server);
+    try {
+      assert.equal((await session.run(readFolders)).canMove, false);
+      const inbox = await session.run(readInbox);
+      const before = subjectsIn(server, 'INBOX').length;
+      await assert.rejects(session.run((c) => moveLetter(c, 'INBOX', inbox.letters[0]!, 'Archive', 'kept')), { kind: 'cannot-move' });
+      assert.equal(subjectsIn(server, 'INBOX').length, before);
+      assert.equal(subjectsIn(server, 'Archive').length, 0);
+    } finally {
+      await session.close();
+    }
+  });
+});
+
+describe('a box a page at a time', () => {
+  const t = withServer();
+  let session: Session;
+  before(() => {
+    session = passwordSession(t.server());
+  });
+  after(() => session.close());
+
+  it('pages through the inbox: 30, then the 27 before them with no older', async () => {
+    const inbox = await session.run(readInbox);
+    const first = await session.run((c) => readPage(c, 'INBOX', 'inbox', null));
+    assert.deepEqual(first.letters.map((l) => l.uid), inbox.letters.map((l) => l.uid));
+    assert.equal(first.older, true);
+    assert.equal(first.total, inbox.total);
+    const second = await session.run((c) => readPage(c, 'INBOX', 'inbox', first.letters.at(-1)!));
+    assert.equal(second.letters.length, inbox.total - 30);
+    assert.equal(second.older, false);
+    const seen = new Set([...first.letters, ...second.letters].map((l) => l.uid));
+    assert.equal(seen.size, inbox.total, 'no letter twice');
+    assert.ok(Math.max(...second.letters.map((l) => l.uid)) < Math.min(...first.letters.map((l) => l.uid)));
+    const past = await session.run((c) => readPage(c, 'INBOX', 'inbox', second.letters.at(-1)!));
+    assert.deepEqual({ letters: past.letters, older: past.older }, { letters: [], older: false });
+  });
+
+  it('pages on from a letter that was removed', async () => {
+    const first = await session.run((c) => readPage(c, 'INBOX', 'inbox', null));
+    const oldest = first.letters.at(-1)!;
+    await t.server().removeElsewhere(oldest.uid);
+    const next = await session.run((c) => readPage(c, 'INBOX', 'inbox', oldest));
+    assert.equal(next.letters.length, first.total - 30);
+    assert.ok(next.letters.every((l) => l.uid < oldest.uid));
+  });
+
+  it('gives an empty page for an empty folder', async () => {
+    const page = await session.run((c) => readPage(c, 'Trash', 'burned', null));
+    assert.deepEqual({ letters: page.letters, older: page.older }, { letters: [], older: false });
+  });
+});
+
+describe('folders without flags', () => {
+  it('suggests the named folders, and asks to make them when there are none', async () => {
+    for (const [kind, exists] of [['named', true], ['none', false]] as const) {
+      const server = await startTestServer({ folders: kind, seeded: false });
+      const session = passwordSession(server);
+      try {
+        const found = await session.run(readFolders);
+        assert.deepEqual(folderState('kept', found, {}), { state: 'ask', path: 'Archive', exists });
+        assert.deepEqual(folderState('burned', found, {}), { state: 'ask', path: 'Trash', exists });
+        assert.equal(folderPath('kept', found, {}), null);
+        // agreeing to the folder makes it ready, and a stored path the server lost asks again
+        if (!exists) await session.run((c) => makeFolder(c, 'Archive'));
+        const after = await session.run(readFolders);
+        assert.deepEqual(folderState('kept', after, { kept: 'Archive' }), { state: 'ready' });
+        assert.equal(folderPath('kept', after, { kept: 'Archive' }), 'Archive');
+        assert.equal(folderState('burned', after, { burned: 'Gone' }).state, 'ask');
+      } finally {
+        await session.close();
+        await server.close();
+      }
+    }
   });
 });

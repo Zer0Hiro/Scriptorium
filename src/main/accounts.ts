@@ -1,6 +1,7 @@
-// The accounts file: { version: 1, accounts: [{ id, address, server, oauth?, secret?, smtp?, name? }] }
+// The accounts file: { version: 1, accounts: [{ id, address, server, oauth?, secret?, smtp?, name?, folders? }] }
 // in userData. `smtp` is the outgoing server, stored once a send through it worked or the user typed
-// it; `name` is what goes before the address on a letter.
+// it; `name` is what goes before the address on a letter; `folders` the paths the user agreed to for
+// the kept and the burned letters, where the server flagged none.
 // `secret` is the password, or for an `oauth: 'google'` account the refresh token, encrypted by the
 // system keyring, in base64. With no usable keyring it is never written: it lives in memory until
 // the app closes. An entry without `oauth` is a password account, so step 3a files read unchanged.
@@ -28,7 +29,11 @@ export interface Account {
   readonly remembered: boolean;
   readonly smtp: ServerSettings | null;
   readonly name: string;
+  readonly folders: AgreedFolders;
 }
+
+/** The folder paths the user agreed to, by box. */
+export type AgreedFolders = { readonly kept?: string; readonly burned?: string };
 
 interface StoredAccount {
   id: string;
@@ -38,6 +43,7 @@ interface StoredAccount {
   secret?: string;
   smtp?: ServerSettings;
   name?: string;
+  folders?: { kept?: string; burned?: string };
 }
 
 export interface AccountStore {
@@ -48,6 +54,7 @@ export interface AccountStore {
   forgetSecret(id: AccountId): void;
   setSmtp(id: AccountId, smtp: ServerSettings): void;
   setName(id: AccountId, name: string): void;
+  setFolder(id: AccountId, box: 'kept' | 'burned', path: string): void;
   remove(id: AccountId): boolean;
 }
 
@@ -63,6 +70,12 @@ const isServer = (s: unknown): s is ServerSettings => {
   );
 };
 
+const isFolders = (f: unknown): boolean => {
+  if (typeof f !== 'object' || f === null) return false;
+  const v = f as Record<string, unknown>;
+  return (v['kept'] === undefined || typeof v['kept'] === 'string') && (v['burned'] === undefined || typeof v['burned'] === 'string');
+};
+
 const isStored = (a: unknown): a is StoredAccount => {
   const v = a as Record<string, unknown> | null;
   return (
@@ -74,7 +87,8 @@ const isStored = (a: unknown): a is StoredAccount => {
     (v['oauth'] === undefined || v['oauth'] === 'google') &&
     (v['secret'] === undefined || typeof v['secret'] === 'string') &&
     (v['smtp'] === undefined || isServer(v['smtp'])) &&
-    (v['name'] === undefined || typeof v['name'] === 'string')
+    (v['name'] === undefined || typeof v['name'] === 'string') &&
+    (v['folders'] === undefined || isFolders(v['folders']))
   );
 };
 
@@ -120,6 +134,7 @@ export function createAccountStore(file: string, cipher: Cipher): AccountStore {
       remembered: secret !== null,
       smtp: a.smtp ?? null,
       name: a.name ?? '',
+      folders: { ...a.folders },
     };
   };
 
@@ -135,6 +150,7 @@ export function createAccountStore(file: string, cipher: Cipher): AccountStore {
         // signing in again keeps what was learned and named
         ...(existing?.smtp ? { smtp: existing.smtp } : {}),
         ...(existing?.name ? { name: existing.name } : {}),
+        ...(existing?.folders ? { folders: existing.folders } : {}),
       };
       if (cipher.usable()) entry.secret = cipher.encrypt(secret).toString('base64');
       stored = existing ? stored.map((a) => (a === existing ? entry : a)) : [...stored, entry];
@@ -158,6 +174,12 @@ export function createAccountStore(file: string, cipher: Cipher): AccountStore {
       if (!entry) return;
       if (name) entry.name = name;
       else delete entry.name;
+      write();
+    },
+    setFolder: (id, box, path) => {
+      const entry = stored.find((a) => a.id === id);
+      if (!entry) return;
+      entry.folders = { ...entry.folders, [box]: path };
       write();
     },
     remove: (id) => {

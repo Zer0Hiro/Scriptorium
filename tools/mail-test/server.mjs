@@ -7,6 +7,8 @@
 //   npm run mail:server -- --files-sent   the SMTP side also files a copy of every letter in Sent
 //   npm run mail:server -- --no-idle      the IMAP server does not offer IDLE
 //   npm run mail:server -- --token-life=330   the mock's access tokens live 330 s
+//   npm run mail:server -- --no-move --no-uidplus   the IMAP server leaves out MOVE, or UIDPLUS
+//   npm run mail:server -- --folders=named   Archive and Trash with no special-use flag; --folders=none: neither
 //   Typed while it runs: `drop` drops every IMAP connection, `token` changes the OAuth user's access
 //   token on the server, `revoke` ends every sign-in at the mock, and the access token with it.
 //   node tools/mail-test/server.mjs --seed 19993   seeds another server there (the Dovecot check)
@@ -203,11 +205,28 @@ export async function seed({ port, canary, pictures = 1981, host = HOST, usernam
   }
 }
 
+/** Runs `work` on the inbox over a client of its own, as another device would. */
+export async function elsewhere(port, work, { host = HOST, username = USER.username, password = USER.password } = {}) {
+  const client = new ImapFlow({ host, port, secure: true, auth: { user: username, pass: password }, tls: { rejectUnauthorized: false }, logger: false, disableAutoIdle: true });
+  await client.connect();
+  try {
+    const lock = await client.getMailboxLock('INBOX');
+    try {
+      return await work(client);
+    } finally {
+      lock.release();
+    }
+  } finally {
+    await client.logout();
+  }
+}
+
 /**
  * Starts hoodiecrow and the canary and seeds the inbox. Port 0 picks a free port.
  * `plaintext: true` starts a second, cleartext IMAP server without STARTTLS, for the error tests.
  * `oauth` names the SASL mechanisms for access tokens that the TLS server offers. `idle: false` leaves
- * IDLE out. `seeded: false` leaves the inbox empty.
+ * IDLE out. `seeded: false` leaves the inbox empty. `move: false` and `uidplus: false` leave out MOVE
+ * and UIDPLUS. `folders: 'named'` makes Archive and Trash with no special-use flag, `'none'` neither.
  */
 export async function startTestServer({
   port = 0,
@@ -221,6 +240,9 @@ export async function startTestServer({
   idle = true,
   uidValidity = 1,
   seeded = true,
+  move = true,
+  uidplus = true,
+  folders = 'flagged',
 } = {}) {
   let hits = 0;
   const canary = createServer((_req, res) => {
@@ -259,7 +281,7 @@ export async function startTestServer({
 
   const options = (secure) => ({
     secureConnection: secure,
-    plugins: ['SPECIAL-USE', 'LIST-STATUS', 'UIDPLUS', ...(idle ? ['IDLE'] : []), 'ENABLE', 'CONDSTORE', ...(secure && oauth.length ? ['SASL-IR', ...oauth] : [])],
+    plugins: ['SPECIAL-USE', 'LIST-STATUS', ...(uidplus ? ['UIDPLUS'] : []), ...(move ? ['MOVE'] : []), ...(idle ? ['IDLE'] : []), 'ENABLE', 'CONDSTORE', ...(secure && oauth.length ? ['SASL-IR', ...oauth] : [])],
     users: {
       [USER.username]: { password: USER.password },
       // no password anyone knows: this user signs in with the tokens the mock issues
@@ -271,8 +293,8 @@ export async function startTestServer({
         separator: '/',
         folders: {
           Sent: { 'special-use': '\\Sent' },
-          Archive: { 'special-use': '\\Archive' },
-          Trash: { 'special-use': '\\Trash' },
+          ...(folders === 'flagged' ? { Archive: { 'special-use': '\\Archive' }, Trash: { 'special-use': '\\Trash' } } : {}),
+          ...(folders === 'named' ? { Archive: {}, Trash: {} } : {}),
           Drafts: { 'special-use': '\\Drafts' },
           Junk: { 'special-use': '\\Junk' },
         },
@@ -316,6 +338,10 @@ export async function startTestServer({
     drop: () => {
       for (const connection of imap.connections) connection.socket.destroy();
     },
+    /** Another device reads the letter with this inbox UID: \\Seen is set over a connection of its own. */
+    readElsewhere: (uid) => elsewhere(imapAt, (c) => c.messageFlagsAdd(String(uid), ['\\Seen'], { uid: true })),
+    /** Another device removes the letter with this inbox UID for good: flagged \\Deleted and expunged by UID. */
+    removeElsewhere: (uid) => elsewhere(imapAt, (c) => c.messageDelete(String(uid), { uid: true })),
     /** How many TCP connections the IMAP server has accepted since it started. */
     connectionsSeen: () => connectionsSeen,
     /** The one access token the IMAP and SMTP servers accept for this user from now on. */
@@ -349,10 +375,13 @@ if (runDirectly && process.argv[2] === '--seed') {
 } else if (runDirectly) {
   const filesSent = process.argv.includes('--files-sent');
   const idle = !process.argv.includes('--no-idle');
+  const move = !process.argv.includes('--no-move');
+  const uidplus = !process.argv.includes('--no-uidplus');
+  const folders = process.argv.find((a) => a.startsWith('--folders='))?.slice('--folders='.length) ?? 'flagged';
   const tokenLife = Number(process.argv.find((a) => a.startsWith('--token-life='))?.slice('--token-life='.length) ?? 3600);
   // a new UIDVALIDITY at each start, as a real server gives a mailbox it built again
   const uidValidity = Math.floor(Date.now() / 1000);
-  const server = await startTestServer({ port: 1993, canaryPort: 1980, picturePort: 1981, smtpPort: 1465, smtpStarttlsPort: 1587, filesSent, idle, uidValidity });
+  const server = await startTestServer({ port: 1993, canaryPort: 1980, picturePort: 1981, smtpPort: 1465, smtpStarttlsPort: 1587, filesSent, idle, uidValidity, move, uidplus, folders });
   const mock = await startOAuthMock({
     port: 1982,
     onToken: (email, token) => {
@@ -368,6 +397,8 @@ if (runDirectly && process.argv[2] === '--seed') {
   console.log(`Pictures on port ${server.picturePort}: start the app with SCRIPTORIUM_PICTURE_TEST_ORIGIN=http://${server.host}:${server.picturePort} to fetch from it.`);
   console.log(`SMTP on port ${server.smtpPort} (TLS) and ${server.smtpStarttlsPort} (STARTTLS)${filesSent ? ', filing a copy of each letter in Sent' : ''}.`);
   if (!idle) console.log('The IMAP server does not offer IDLE.');
+  if (!move || !uidplus) console.log(`The IMAP server does not offer ${[!move && 'MOVE', !uidplus && 'UIDPLUS'].filter(Boolean).join(' or ')}.`);
+  if (folders !== 'flagged') console.log(folders === 'named' ? 'Archive and Trash have no special-use flag.' : 'There is no Archive and no Trash.');
   if (tokenLife !== 3600) console.log(`Access tokens live ${tokenLife} s.`);
   console.log(`Canary on port ${server.canaryPort}. Ctrl+C stops them all.`);
   console.log('Type drop, token or revoke and Enter: drop the IMAP connections, change the OAuth token, revoke every sign-in.');
