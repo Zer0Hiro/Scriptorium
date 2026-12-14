@@ -227,6 +227,15 @@ function knock(rand) {
   return inRoom(svf(y, 'lp', 1700), 1.6, 0.9, 0.72);
 }
 
+function door(rand) {
+  // the same far door opens a hand's width: the latch lifts, then the hinge gives a slow, low creak
+  const y = buf(1.0);
+  add(y, modal(0.08, [[820, 0.012, 1], [1340, 0.009, 0.6], [2100, 0.006, 0.3]], rand), 0, 0.3);
+  add(y, woodHit(rand, { f: 96, tau: 0.05, click: 0.3, bright: 900 }), 0.03, 0.12);
+  add(y, creak(rand, 0.6, 20, 44), 0.14, 2.4);
+  return inRoom(svf(y, 'lp', 1700), 1.6, 0.9, 0.72); // the knock's room and distance
+}
+
 export const effects = [
   ['seal-stamp', -21, 11, sealStamp],
   ['seal-rock', -30, 12, sealRock],
@@ -249,4 +258,5 @@ export const effects = [
   ['bell', -27, 82, bell],
   ['thud', -26, 83, thud],
   ['knock', -22, 84, knock],
+  ['door', -29, 85, door],
 ];

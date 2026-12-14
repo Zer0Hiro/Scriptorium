@@ -64,9 +64,10 @@ No single handwriting font covers all three scripts, so the stack is per script:
 - Tone mapping `ACESFilmicToneMapping`, exposure 1.1. Page background and clear colour `#050302`.
 - Flames: unlit, `toneMapped = false`. Around the lamp flame, an additive `Sprite` with `public/textures/lamp-glow.png`, 0.34 m across, opacity 0.6, `depthWrite: false`, `toneMapped: false`.
 - Flicker: every 60 to 140 ms pick a new level in 0.8..1 and ease toward it. Drive light intensity, glow opacity and flame scale (about 6% in Y) from it, and move the light up to 1.5 mm from its anchor so the shadows sway.
-- **Two more lights, neither casts shadows.** They are always in the scene, at intensity 0 when unused, so the shader never recompiles.
+- **Three more lights, none casts shadows.** They are always in the scene, at intensity 0 when unused, so the shader never recompiles.
   - Candle: `PointLight(#ffb870, 0.3, 0.9, 1.4)` (colour, intensity, distance, decay) at the candle's `light` anchor while the candle burns, with its own flicker, plus a glow sprite 0.2 m across, opacity 0.5.
   - Hover: `PointLight(#ffd9a0, 0.35, 0.32, 1.5)` over the hovered or focused object. See "Desk objects".
+  - Door: `PointLight(#a9c0e8, 1.6, 0.6, 2)` at (-0.7, 0.18, 0.3), beyond the left edge of the frame, while a letter is delivered. It is the one cold light, and its distance keeps it off the parchment. See "The delivery on the desk" in "Step 5 spec".
 - Brazier: no light. Its coals glow by their emissive map, with a glow sprite at the `embers` anchor: colour `#ff6a2a`, 0.2 m across, opacity 0.3.
 - The lamp's bronze body sits in its own burner's shadow, so its light is painted into its texture and repeated as an emissive map. Do not "fix" the emissive.
 - These numbers were tuned by eye in the preview render and are the starting point, not a contract. The step 1 code still carries the older ones (1.7, 0.22, `RoomEnvironment` at 0.1, exposure 1) and runs on the new art unchanged, only darker.
@@ -93,8 +94,8 @@ No single handwriting font covers all three scripts, so the stack is per script:
 - **Moving parts** are their own nodes with the pivot where the motion needs it (`seal_stamp`, `coffer_lid`, `candle_wax`, `candle_top`). Everything that never moves is merged into one mesh per material, coloured by vertex colour (`COLOR_0`), to save draw calls.
 - **Cut-out edges** use `alphaMode: MASK` (three's `alphaTest` 0.5) with the outline in the base colour's alpha: parchment, quill vane, mat, papers. Their shadows follow the cut.
 - **Budget per asset:** see "Performance budget".
-- **Placeholders (now):** built procedurally in `tools/placeholder-art/` (three.js geometry, canvas-painted textures, seeded, original): `lib.js` (noise, brushes, geometry helpers), `models.js` (writing set), `props.js` (interactive objects), `clutter.js`, `layout.js` (positions, shared with the preview). `npm run art` rebuilds every file and re-renders `preview.png` (the desk at rest) and `preview-active.png` (every interactive object active, the seal hovered). Each run prints draw calls, triangles, texture memory and how close each interactive object comes to the frame edge. It needs `chromium` on PATH (or `CHROMIUM=/path`).
-  - `node tools/placeholder-art/generate.mjs --only=lamp,desk` rebuilds a subset. `--no-build` only renders. `--shot=name:query:WxH` renders `preview-name.png` with a preview query (`bare`, `ltr`, `state=hover`, `cam=1,-1`, `li=`, `fill=`, `env=`, `exp=`).
+- **Placeholders (now):** built procedurally in `tools/placeholder-art/` (three.js geometry, canvas-painted textures, seeded, original): `lib.js` (noise, brushes, geometry helpers), `models.js` (writing set), `props.js` (interactive objects), `clutter.js`, `layout.js` (positions, shared with the preview). `npm run art` rebuilds every file and re-renders `preview.png` (the desk at rest), `preview-active.png` (every interactive object active, the seal hovered) and `preview-knock.png` (the door light at its peak and a letter on its way in, for step 5). Each run prints draw calls, triangles, texture memory and how close each interactive object comes to the frame edge. It needs `chromium` on PATH (or `CHROMIUM=/path`).
+  - `node tools/placeholder-art/generate.mjs --only=lamp,desk` rebuilds a subset. `--no-build` only renders. `--shot=name:query:WxH` renders `preview-name.png` with a preview query (`bare`, `ltr`, `state=hover`, `cam=1,-1`, `li=`, `fill=`, `env=`, `exp=`, and for step 5 `door=1.6` and `arrive=0.45`).
   - `--gpu --shot=bench:bench=200` times 200 whole frames on the machine's real GPU.
 - **Final art (later):** modelled in Blender, exported under the same file names with the same origin, axes, anchor names and rough size. Then replacing the file is the whole swap. Blender sources go in `art-src/`, outside `public/`. When the final files land, delete `tools/placeholder-art/`.
 
@@ -313,8 +314,8 @@ The desk has sound effects for every object the user can act on, and one piece o
   - The run writes spectrograms and waveforms to `tools/audio/preview/`: `sfx.png` and `sfx-wave.png` (every effect in file order, 0.25 s apart), `music.png`, `music-wave.png`, and `music-seam.png` (the last 4 s followed by the first 4 s).
 - `npm run audio:check` decodes every file in headless Chromium, the engine the app runs on. It prints each decoded length, plays the music loop across its seam in an `OfflineAudioContext`, and compares the step at the seam with the steps around it. It needs `chromium` on PATH (or `CHROMIUM=/path`).
 - Files: `lib.js` (noise, filters, reverb, the BS.1770 loudness meter, WAV writer), `effects.js` (one function and one loudness per effect), `music.js` (the score, the instruments, the mix), `generate.mjs`, `check-browser.mjs`.
-- **Format: Ogg Opus, 48 kHz, for everything.** Chromium decodes it without a plugin, and `decodeAudioData` drops the encoder's padding, so a decoded file has exactly the samples that went in (checked for all 22 files, in ffmpeg and in Chromium). That exact length is what makes the music loop. MP3 pads both ends and cannot loop cleanly. WAV would make the music 82 MB. Effects are mono at 64 kbit/s, the music is stereo at 80 kbit/s, both variable bitrate.
-- **Layout:** `public/audio/sfx/<name>.ogg` and `public/audio/music/<name>.ogg`, kebab-case. All of it is 2.9 MB on disk: the music 2.7 MB, the 21 effects 0.2 MB.
+- **Format: Ogg Opus, 48 kHz, for everything.** Chromium decodes it without a plugin, and `decodeAudioData` drops the encoder's padding, so a decoded file has exactly the samples that went in (checked for all 23 files, in ffmpeg and in Chromium). That exact length is what makes the music loop. MP3 pads both ends and cannot loop cleanly. WAV would make the music 82 MB. Effects are mono at 64 kbit/s, the music is stereo at 80 kbit/s, both variable bitrate.
+- **Layout:** `public/audio/sfx/<name>.ogg` and `public/audio/music/<name>.ogg`, kebab-case. All of it is 2.9 MB on disk: the music 2.7 MB, the 22 effects 0.2 MB.
 - **Loudness.** The mix is in the files. The app plays every effect at the same gain, and the number in `effects.js` decides how loud each one is.
   - Effects are measured by their loudest 400 ms (BS.1770 momentary), because most are too short for an integrated reading. Targets run from -21 LUFS (seal, knock) down to -38 LUFS (quill scratch). No effect peaks above -1.5 dBFS.
   - Music: -23 LUFS integrated, loudness range 4.8 LU, true peak -5.5 dBFS (ffmpeg `ebur128`, which agrees with the generator's own meter).
@@ -345,6 +346,7 @@ Measured on the decoded files. "Loudest" is the loudest 400 ms in LUFS, "peak" i
 | `bell.ogg` | 2.70 | 25.2 | -27.0 | -17.6 | A small hand bell on D, the music's home note. |
 | `thud.ogg` | 0.75 | 5.3 | -26.0 | -8.2 | Two dull knocks on wood: something was refused. |
 | `knock.ogg` | 2.10 | 13.7 | -21.9 | -7.1 | Three raps on a heavy door across the room. For step 5. |
+| `door.ogg` | 1.90 | 14.3 | -29.0 | -9.1 | The same door opens a hand's width: the latch lifts, then the hinge gives a slow, low creak. In the knock's room. For step 5. |
 
 There is no lamp sound. The lamp is not an object the user acts on, and a constant flame hiss tires the ear. There is no hover sound for the same reason.
 
@@ -365,7 +367,7 @@ Name the data first. A suggested shape, in `src/sound.ts`:
 type SoundName =
   | 'seal-stamp' | 'seal-rock' | 'letter-pick' | 'letter-lay' | 'letter-open' | 'letter-close'
   | 'candle-light' | 'candle-out' | 'coffer-open' | 'coffer-close' | 'brazier-flare' | 'brazier-burn'
-  | 'quill-dip' | 'quill-scratch' | 'sheet' | 'bell' | 'thud' | 'knock';
+  | 'quill-dip' | 'quill-scratch' | 'sheet' | 'bell' | 'thud' | 'knock' | 'door';
 interface SoundSettings { muted: boolean; master: number; music: number; effects: number; scratch: boolean } // volumes are slider positions, 0 to 1
 interface Sound {
   /** Plays at once or not at all. Never throws, never returns a promise. `pan` is -1 (left) to 1 (right). */
@@ -379,7 +381,7 @@ interface Sound {
 
 **Nothing sounds before the first gesture.** Chromium does not let a page start audio before the user acts, and the app should not want to. Create the context in the first `pointerdown` or `keydown` on `window`, not before. Do not switch the rule off in Electron with `autoplay-policy`: the browser and the shell must behave the same.
 
-**Loading.** After the first frame is drawn, fetch the 21 effect files as `ArrayBuffer`s (0.2 MB). On the first gesture, create the context and decode them. Fetch and decode the music only when it will be heard (not muted, music volume above 0): decoded, it is 82 MB of memory. A sound that is asked for before it is decoded does not play. Never queue it for later: a late sound is worse than none.
+**Loading.** After the first frame is drawn, fetch the 22 effect files as `ArrayBuffer`s (0.2 MB). On the first gesture, create the context and decode them. Fetch and decode the music only when it will be heard (not muted, music volume above 0): decoded, it is 82 MB of memory. A sound that is asked for before it is decoded does not play. Never queue it for later: a late sound is worse than none.
 
 **Music.** Play the decoded buffer through an `AudioBufferSourceNode` with `loop = true`. Do not use an `<audio loop>` element: it leaves a gap at the loop point. Start the music 1.5 s after it is decoded, with a 3 s fade in. When the window is hidden (`visibilitychange`), fade the master gain out over 1 s and call `context.suspend()`. When the window shows again, call `resume()` and fade in over 1 s. A window that is visible but not focused keeps playing.
 
@@ -406,7 +408,8 @@ interface Sound {
 | The letter of introduction appears or is put aside | `sheet` |
 | An account connects for the first time | `bell` |
 | An error sentence appears (sign-in refused, no connection) | `thud`, at most once in 2 s |
-| Knock at the door (step 5), a letter burns (step 6) | `knock`, `brazier-burn`: the files exist, nothing plays them yet |
+| A letter is delivered (step 5) | `knock`, `door` and `letter-lay`, by the rows in "The delivery on the desk" in "Step 5 spec". Until step 5 is built, nothing plays the first two. |
+| A letter burns (step 6) | `brazier-burn`: the file exists, nothing plays it yet |
 
 Each object's animation state machine fires its sounds on its transitions. A sound that has started is never cut off, also when its animation is skipped.
 
@@ -434,14 +437,14 @@ Each object's animation state machine fires its sounds on its transitions. A sou
 **Reduced motion and quiet time.**
 
 - `prefers-reduced-motion` does not silence anything. Sound is not motion. Where an animation is replaced by its end state, its sound plays at activation, as the table says.
-- The candle's quiet time is about interruptions, and it does not touch the music or the sounds of the user's own actions. From step 5, the knock and the bell do not sound while the candle burns. Step 6 holds the deliveries themselves back.
+- The candle's quiet time is about interruptions, and it does not touch the music or the sounds of the user's own actions. From step 5, the knock, the door and the bell do not sound while the candle burns. Step 6 holds the deliveries themselves back.
 - There is no "reduced sound" media query. Mute is the setting, and it persists.
 
 **Dev hook.** Add `sound` to `window.scriptorium`: `state` (the context state or `'none'`), `played` (the last 50 names with times), `settings`, and `play(name)`.
 
 ### Sound acceptance checks
 
-1. `npm run build` passes. `npm run audio:check` prints 22 files, each with a length, and exits 0.
+1. `npm run build` passes. `npm run audio:check` prints 23 files, each with a length, and exits 0.
 2. A fresh load makes no `AudioContext` and no sound until the first key or click. The console shows no autoplay warning.
 3. After the first gesture the music fades in within 5 s. Left running for 8 minutes, it passes its loop point twice with no click and no gap. The owner checks this by ear.
 4. Each row of the table above plays its sound at its moment. Check with the dev hook's `played` list and by ear.
@@ -460,6 +463,7 @@ Nobody has heard these files. They were made and checked by an agent that cannot
 What nobody can vouch for until the owner listens:
 
 - Whether each effect is recognisable as what it stands for. The paper, fire and creak sounds are filtered noise, and that kind can sound like static.
+- Whether `door.ogg` sounds like a door. It was added for step 5 and is the coffer's hinge model slowed to 20 to 44 pulses a second behind the knock's low-pass filter and reverb. Seen in its spectrogram: the latch in the first 120 ms, at -24.4 dBFS, then 15 to 20 separate pulses up to 0.74 s, at -32.8 dBFS. If the owner rejects it, remove its row from the step 5 timeline: the light and the letter stand without it.
 - Whether the music is pleasant. The notes follow modal practice on paper. Whether the tunes hold up, whether the synthetic recorder is sweet or shrill, and whether the lute sounds like a lute are open.
 - Whether 3 min 33 s of one piece gets tiring over an evening. If it does, the cheap fixes are a lower default music volume or a second piece in `music.js`.
 - The balance between effects, and between effects and music, on real speakers. The numbers are in `effects.js` for this reason.
@@ -1144,7 +1148,7 @@ export type Credential = { kind: 'password'; password: string } | { kind: 'oauth
 - For `oauth`, the session calls `tokens.get()` each time it opens a connection and passes `auth: { user, accessToken }`. Measured: imapflow signs in this way.
 - imapflow picks the mechanism and has no setting for it: `OAUTHBEARER` when the server offers it, else `XOAUTH2`. Gmail offers both, so on Gmail it uses `OAUTHBEARER`, the standard form of the same exchange (RFC 7628). Both take the same access token.
 - **A refused token is retried once.** When `connect()` fails with `authenticationFailed` on an `oauth` credential, call `tokens.invalidate()` and connect once more. A second refusal goes to the caller. Measured, what imapflow throws for a bad token: `authenticationFailed: true`, `responseText: 'SASL authentication failed'`, `serverResponseCode: 'AUTHENTICATIONFAILED'`, and `oauthError`, the server's decoded answer (`{ status: '400', schemes: 'Bearer', scope: 'https://mail.google.com/' }` over XOAUTH2, `{ status: 'invalid_token' }` over OAUTHBEARER). Put `oauthError.status` after `responseText` in `detail`.
-- **Step 5, written down now.** Gmail ends an OAuth IMAP session when its token runs out, about an hour after the token was issued. A step 3a connection never lives that long. The IDLE connection of step 5 does. Step 5 must close and reopen it with a fresh token at `tokens.expiresAt()` minus 5 minutes, with a timer that is reset on every refresh. `TokenSource` already gives it both values.
+- **Step 5, written down now.** Gmail ends an OAuth IMAP session when its token runs out, about an hour after the token was issued. A step 3a connection never lives that long. The IDLE connection of step 5 does. Step 5 must close and reopen it with a fresh token at `tokens.expiresAt()` minus 5 minutes, with a timer that is reset on every refresh. `TokenSource` already gives it both values. "Step 5 spec" builds this on imapflow's `sessionExpires` and corrects one point: the time belongs to the connection and is fixed when it signs in, because a later refresh does not lengthen a session that began with the old token.
 
 **Removing an account.** For an `oauth` account, `removeAccount` first POSTs the refresh token to the revocation endpoint with a 5 s limit. A failure is logged and the removal goes on. The status line then says "Removed {address}. Google has withdrawn Scriptorium's access." or, when the revocation failed, "Removed {address}. To withdraw Scriptorium's access at Google, open myaccount.google.com/connections." The account panel says "Signed in as {address}" and then "Scriptorium signs in through Google. The sign-in is kept in the system keyring." or "The sign-in is kept until you close Scriptorium."
 
@@ -2097,6 +2101,450 @@ Not checked in the prototypes, so check first:
 - What a real server says for each row of the outcome table. The codes were measured against smtp-server. Gmail's words go in `detail` whatever they are.
 - Everything under "Not confirmed" in "Provider facts".
 
+## Step 5 spec (the knock)
+
+Goal: while Scriptorium is open, a letter that reaches the server is on the desk within seconds. Someone knocks at the door off-screen, a cold light falls across the left of the desk, and the letter comes in and lands on the pile. Nothing in it blocks a key. Read "Step 3a spec" (the contract, IMAP, letters), "Token lifecycle" in "Step 3b spec", "Papers: the contract" in "Step 4 spec" (the road from main to the page), "Desk objects" and "Sound" first.
+
+Facts marked "measured" were settled by throwaway prototypes on the owner's machine on 2026-12-14 with imapflow 2.12.4, hoodiecrow-imap 3.3.1, the Dovecot container of step 3a, Electron 45.7.0 and Node 26. The prototypes are not in the repository. Facts about imapflow marked "read" come from its source in `node_modules/imapflow/dist/esm`.
+
+Starting state: steps 1 to 4 are built. Letters are fetched at launch, after sign-in and on F5. Every IMAP client is made with `disableAutoIdle: true` and lives for one operation plus 30 s. `knock.ogg` exists and nothing plays it. Main can already send an event to the page (`onPaper`).
+
+Step 5 adds no dependency.
+
+### What step 5 leaves out
+
+- **The courier's rounds.** Every letter is delivered when it comes. Batching a few times a day is step 6.
+- **Sender types.** There is one carrier. The messenger for important contacts and the leaflets under the door are step 6.
+- **Holding letters back.** While the candle burns a letter still joins the pile, in silence. Keeping it at the door until the candle is out is step 6.
+- **Letters read or removed on another device.** The watch ignores `FLAGS` and `EXPUNGE`. The pile's count can be stale until F5. Step 6 needs `EXPUNGE` for the coffer and the brazier and takes both.
+- **Folders other than the inbox.** Only `INBOX` is watched.
+- **Watching with the window closed.** Closing the window quits the app, as now. There is no tray: see "Open decisions".
+- **A second account.** One watch per account is the design. The app still has one account.
+
+### Decisions in one place
+
+| Question | Decision | Why |
+|---|---|---|
+| Which connection idles | A second connection per account, the watch, used for nothing else | The operation connection changes folder for the Sent copy, logs out after 30 s and is closed to cancel a download. A watch that shares it inherits all three. |
+| How new mail is found | By UID, above a mark kept in main. `EXISTS` only says when to look. | A count cannot say which letters are new after a reconnect. A UID can. |
+| CONDSTORE, QRESYNC | Not used | They report changed flags. Arrival needs UIDs only. |
+| No double knock | One pure function hands out each UID once, to the watch or to an inbox fetch, whichever asks first | Two finders, one ledger. |
+| No lost letter | Every connect, push, poll, resume and F5 runs the same catch-up from the mark | A missed push costs time, never a letter. |
+| The 29 minutes of RFC 2177 | `maxIdleTime` 20 minutes. In practice imapflow leaves IDLE for a `NOOP` after every quiet minute. | Read and measured. The same `NOOP` finds a dead connection. |
+| A server without IDLE | imapflow polls with `NOOP` every 2 minutes on the same connection | Built in, measured. No second code path. |
+| Gmail's one-hour session | imapflow's `sessionExpires`, set to the expiry of the token the connection signed in with | Measured. It closes an idle connection 5 minutes before the token ends, and the watch connects again with a fresh one. |
+| Suspend, network change | `powerMonitor`, and a 15 s tick that sees a clock jump, a change of addresses and the network coming back | The tick does not depend on a desktop service. Both roads end in the same catch-up. |
+| A knock for old letters | No. A knock is for a letter that came in the last 5 minutes. | A late knock says something false. Older letters are laid on the pile with a pat. |
+| While the user types | The delivery waits for a 2 s pause, 30 s at most | Nothing moves while the user types. The pause is the moment the quill goes to rest. |
+| While the candle burns | The letter joins the pile. No knock, no light, no flight, no sentence. | "Sound" already says so. Step 6 holds the letter itself. |
+| Window hidden | No sound, no animation. One desktop notification with the sender's name. | A hidden page has no audio and draws no frame. A mail client that says nothing when minimised is not live. |
+| New art | None as a model. One more light. The letter in flight is a clone of `letter.glb`. | Rendered and measured in the preview. |
+| New sound | `door.ogg`, one effect. The landing uses `letter-lay`. | The light needs a cause that can be heard. |
+
+### The watch
+
+`src/main/watch.ts`, with no `electron` import. The clock, the online test and the listener are passed in, like the outbox's.
+
+**One connection per account, apart from the operation connection.** The watch selects `INBOX` once and stays there. It runs two commands of its own, a `FETCH` and a `STATUS`, and only after the server reports a new letter. `createSession` of step 3a is not touched: it still serves the inbox, bodies, pictures and the Sent copy, and still logs out after 30 s. An account therefore holds one connection at rest and two for 30 s after an operation. Google's limit is 15 connections for one account. That number is from memory of Google's help page and was not read again for this step.
+
+```ts
+/** Every UID below `next` has been handed out. */
+export interface Mark { uidValidity: string; next: number }
+/** Pure. The UIDs nobody has had yet, oldest first, and the mark after them. */
+export function claim(mark: Mark, uidValidity: string, uids: readonly number[]): { mark: Mark; fresh: number[] };
+
+export interface WatchTimings {
+	backoff: readonly number[];   // [1_000, 5_000, 15_000, 30_000, 60_000]: the last one repeats
+	settledMs: number;            // 60_000: a connection that lived this long clears the backoff
+	freshMs: number;              // 300_000
+	probeMs: number;              // 10_000
+	plannedGapMs: number;         // 30_000: at least this long between two planned reconnects
+}
+export interface WatchDeps {
+	server: ServerSettings;
+	credential: Credential;                 // step 3b's
+	clock: Clock;                           // the outbox's: now() and after(ms, run)
+	online(): boolean;
+	random(): number;                       // for the jitter
+	emit(event: WatchEvent): void;
+	timings?: Partial<WatchTimings>;        // the tests pass short ones
+	options?: ConnectOptions;
+	log?(line: string): void;
+}
+export type WatchEvent =
+	| { kind: 'arrived'; letters: LetterSummary[]; total: number; unseen: number; fresh: boolean }
+	| { kind: 'rebuilt' }                                            // UIDVALIDITY changed
+	| { kind: 'state'; state: WatchState; error?: unknown };
+export type WatchState = 'watching' | 'polling' | 'reconnecting' | 'offline' | 'stopped';
+export interface Watch {
+	/** Starts from this mark. Called again while running, it only moves the mark forward, or takes a mark with a new `uidValidity`. */
+	start(mark: Mark): void;
+	stop(): Promise<void>;
+	/** Something changed outside: look now. Never throws and is safe at any moment. */
+	kick(why: 'online' | 'resume' | 'network' | 'user'): void;
+	/** The computer is about to sleep: close, and wait for a kick. */
+	sleep(): void;
+	state(): WatchState;
+}
+export function createWatch(deps: WatchDeps): Watch;
+```
+
+**The client.** `ConnectOptions` in `src/main/imap.ts` gets one more field, `watch?: { expiresAt: number | null }`. With it, `createClient` makes the client below. Everything not listed is step 3a's, and without the field the client is step 3a's.
+
+```ts
+new ImapFlow({
+	/* host, port, secure, doSTARTTLS, auth, tls, logger: as step 3a */
+	disableAutoIdle: false,
+	autoIdleDelay: 1_000,          // IDLE starts 1 s after the last command
+	maxIdleTime: 20 * 60_000,      // RFC 2177 asks for less than 29 minutes
+	socketTimeout: 60_000,
+	connectionTimeout: 15_000, greetingTimeout: 10_000,
+	...(expiresAt ? { sessionExpires: expiresAt } : {}), // an OAuth account: see "The token"
+});
+```
+
+- Measured on hoodiecrow and on Dovecot: after `connect()` and `mailboxOpen('INBOX')` the client is in IDLE within `autoIdleDelay`. A letter appended by another client raises `'exists'` with `{ path, count, prevCount }`. On hoodiecrow the event came 1 to 6 ms after the append. On Dovecot the letter was fetched and announced about 540 ms after the append began.
+- Measured: the client leaves IDLE for its own `FETCH` and goes back by itself. With `maxIdleTime` 4 s it re-issued IDLE for 9 s with no error and no lost event, on both servers.
+- Read, in the `_socketTimeout` handler: when the socket has been quiet for `socketTimeout` during IDLE, imapflow sends `DONE`, runs `NOOP` and starts IDLE again. If the `NOOP` gets no answer for another `socketTimeout`, it raises `ETIMEOUT` and closes. So IDLE is re-issued after every quiet minute, far inside the 29 minutes, and a dead connection is found in 1 to 2 minutes. Measured with a proxy that stops forwarding and `socketTimeout` 2 s: `ETIMEOUT` and `'close'` after 3.8 s.
+- `maxIdleTime` covers the other case, a connection that is never quiet for a minute.
+- **A server without IDLE.** Measured on hoodiecrow started without the `IDLE` plugin: the same client polls with `NOOP` every `min(maxIdleTime, 2 minutes)`, and `'exists'` fires as with IDLE. With the interval at 1.5 s, three letters were announced 1.2 to 1.6 s after each append. The watch does nothing different. Its state is `polling` when `client.capabilities.has('IDLE')` is false, so that the account panel can say so.
+- imapflow turns TCP keepalive on with a 5 s delay (read). The kernel then finds a silent peer by itself. How fast was not measured.
+
+**The mark and the catch-up.** One routine finds letters. Everything calls it.
+
+1. Read `client.mailbox.uidValidity`. If it is not the mark's, the server rebuilt the mailbox: set the mark to `{ uidValidity, next: client.mailbox.uidNext }`, emit `rebuilt`, and stop here. Nothing is announced.
+2. Fetch everything from the mark up, by UID, with the fields `readInbox` asks for: ``client.fetch(`${mark.next}:*`, { uid: true, envelope: true, flags: true, internalDate: true, bodyStructure: true }, { uid: true })``. Measured: when nothing is new, the range `99:*` still returns the last letter. `claim` drops every UID below the mark.
+3. `client.status('INBOX', { messages: true, unseen: true })`, for the totals. Measured: `status()` can resolve `false` with no error when the connection closes under it. Treat anything without an integer `messages` as a failed catch-up.
+4. Read the mark again, call `claim`, store the new mark and emit `arrived`, in one turn of the event loop with no `await` between them.
+
+- **The mark moves only to one more than a UID that was fetched.** Never set it from a `UIDNEXT` read after the fetch. A letter that lands between the two would be skipped for good. The first prototype did exactly this.
+- A catch-up that fails at any step changes nothing. The next one fetches the same range.
+- One catch-up runs at a time. A request during a run sets a flag, and the run goes round once more.
+- `fresh` is true when the catch-up was started by `'exists'`, or when any letter's `internalDate` is less than `freshMs` old. Measured: a letter appended with a date one hour back and found on reconnect gives `fresh: false`. A wrong clock on this computer can only turn a knock into a quiet delivery.
+- The summary of a letter is built by the function `readInbox` uses. Move that mapping out of `readInbox` into one exported function. Two mappings would drift.
+- **The inbox fetch shares the mark.** `readInbox` also returns `{ uidValidity, next }`, where `next` is one more than the highest UID it fetched, or 1 for an empty inbox. The `inbox` handler passes it to `watch.start`. So a letter that F5 finds first is never announced again, and a letter that arrives after the first fetch of a launch is above the mark when the watch connects. Measured: a UID claimed first by a stand-in for F5 was not announced by the watch.
+- Nothing about the mark is written to disk. At launch the inbox fetch shows what came while the app was closed, and those letters get no knock.
+
+**Reconnecting.** The watch is one discriminated union: `stopped`, `connecting`, `watching` or `polling`, `waiting` (with the time of the next try), `offline`, `asleep`.
+
+| What happened | What the watch does |
+|---|---|
+| `start` | Connect, select, catch up. |
+| `'exists'` with `count > prevCount` | Catch up. |
+| `'close'` that the watch did not ask for | Wait, then connect. The waits are 1 s, 5 s, 15 s, 30 s, then 60 s for as long as it takes, each changed by up to 20% either way. A try costs one TCP connection. |
+| The connection lived `settledMs` or more | The next wait starts at 1 s again. |
+| `'close'` with `client.closedByClient` after `sessionExpires` | Connect at once, with no wait and no change to the backoff. Not more often than every `plannedGapMs`. |
+| `connect()` fails | The same waits. |
+| `online()` is false when a wait would start | State `offline`. No attempt until a kick. |
+| `connect()` fails with `authenticationFailed`, password account | Stop. Emit `state: 'stopped'` with the error. Never try a refused password twice: a provider locks an account for that. |
+| `authenticationFailed`, OAuth account | `tokens.invalidate()` and one more try, as step 3b does. A second refusal stops the watch. |
+| The token refresh throws `expired` | Stop, with that error. The handler does what step 3b does for `sign-in-expired`. |
+| `kick('online')` or `kick('user')` while waiting or offline | Connect now, backoff cleared. While watching, both do nothing. |
+| `kick('network')` while watching | Probe: `client.noop()` with `probeMs`. An answer is followed by a catch-up. No answer closes the connection, and the row for `'close'` applies. |
+| `sleep()` | Close the connection. State `asleep`. Connect on the next kick. |
+| `kick('resume')` | Close whatever is open and connect. A socket that slept is not trusted. |
+| `stop()` | `logout()` with a 1 s limit, then `close()`. No event after it. |
+
+- Handle `'error'` by logging its `code`. imapflow closes the client itself, and `'close'` drives the watch.
+- Measured on hoodiecrow, with the waits cut to 300 ms: the server destroyed the socket and `'close'` came 8 ms later with `closedByClient` false. Two letters appended while the watch was down were announced once, 670 ms after the drop. Five more drops in a row announced nothing. After a kick from `offline` the watch had its next letter in 370 ms.
+
+**The token.** Gmail ends an OAuth session when the access token it began with runs out. imapflow 2.12.4 has this built in, and the watch uses it in place of a timer of its own.
+
+- On each connect: `const accessToken = await tokens.get()`, then `const expiresAt = tokens.expiresAt()` with no `await` between them, and both go to `createClient`.
+- `sessionExpires` belongs to the connection, not to the account. "Token lifecycle" says the timer is "reset on every refresh". That is wrong for a session. When the outbox refreshes the token, the watch's session still ends with the old one. So the value is fixed when the connection signs in.
+- Read: from `sessionExpiryLead` before that time, 5 minutes by default, imapflow closes the connection the first time it is free, and IDLE counts as free. `'close'` then comes with `closedByClient` true.
+- Measured with the mock's `lifetime` at 303 s: the watch signed in, imapflow closed the idle connection 3.0 s later with `closedByClient` true, the watch connected again, and the mock saw exactly one refresh. A letter appended in the gap was announced once.
+- Measured: after `mock.revokeAll()` the next planned reconnect ended in `stopped`, and nothing connected again in the next 1.5 s.
+- Measured: hoodiecrow does not end a session whose token was changed on the server. With the token changed and the sockets destroyed, the watch was back in 700 ms with one refresh, through the refused-token retry.
+- `plannedGapMs` is there for a provider whose tokens live little longer than the lead. Without it the watch would reconnect in a loop.
+
+**Wiring in the app.** `src/main/handlers.ts` owns one watch per account.
+
+- The first `inbox` call that succeeds starts the watch with the mark it read. Each later one calls `start` again, which only moves the mark, and then `kick('user')`, which wakes a watch that is waiting.
+- The handler turns each `WatchEvent` into a `MailEvent` with the account's id. When the watch stops on an `expired` refresh, the handler first does what step 3b does for `sign-in-expired`: it deletes the stored secret and sets `needsSignIn`. The page then shows "Letters: sign in again", as for any operation that returns that kind.
+- `removeAccount`, a `sign-in-expired` from any operation and `before-quit` call `stop()`. Quitting does not wait for it.
+- `powerMonitor.on('suspend')` calls `sleep()`. `powerMonitor.on('resume')` calls `kick('resume')` 2 s later, so the network has a moment to come back. Measured: both subscriptions work in Electron 45.7.0 on this machine. Whether the events fire on Hyprland was not measured, and the tick below covers the case that they do not.
+- **The tick.** One `setInterval` of 15 s in main, for all watches:
+  - The wall clock moved more than 45 s since the last tick: the computer slept. `kick('resume')`.
+  - `net.isOnline()` went from false to true: `kick('online')`.
+  - The set of addresses in `os.networkInterfaces()` that are not internal changed: `kick('network')`.
+- The tick's three tests are one pure function from the last reading and this one to a list of kicks, in `src/main/tick.ts`. It has a test.
+- **An app that started offline.** The first inbox fetch failed, so no watch runs. When the tick sees the network come back and an account has no running watch, main sends `rebuilt` for that account, and the page fetches the inbox as at launch. Without this the app would stay deaf until F5.
+- Measured with a child process frozen by `SIGSTOP` for 6 s, as a stand-in for a suspend, and a 1 s tick: the first tick after `SIGCONT` saw the jump, and the two letters appended during the freeze were announced once, 365 ms after waking.
+- The log gets one line for each change of state: `watch: watching`, `watch: closed, planned`, `watch: waiting 5 s`. Never a token, an address or a subject.
+
+### The contract
+
+Changes to `src/shared/ipc.ts`:
+
+```ts
+export type WatchState = 'watching' | 'polling' | 'reconnecting' | 'offline' | 'stopped';
+export type MailEvent =
+	| { kind: 'arrived'; account: AccountId; letters: LetterSummary[]; total: number; unseen: number; fresh: boolean }
+	| { kind: 'rebuilt'; account: AccountId }                       // fetch the inbox again
+	| { kind: 'watch'; account: AccountId; state: WatchState; error?: MailError };
+
+export interface MailApi {
+	/* ... */
+	onMail(listener: (event: MailEvent) => void): void;
+	/** Shows one desktop notification for these letters, or takes it away when the list is empty. */
+	announce(id: AccountId, letters: LetterRef[]): Promise<void>;
+}
+```
+
+- `onMail` goes the way `onPaper` goes: `webContents.send` to the one window, and a wrapped `ipcRenderer.on` in the preload.
+- `reconnecting` is what the page hears for `connecting`, `waiting` and `asleep`.
+- `error` is set only with `stopped`, and only when a refused sign-in stopped the watch. It is mapped by the functions of steps 3a and 3b.
+- **`announce` takes references, never text.** Main keeps the summaries of the last 200 letters the watch announced. It builds the notification from its own copies of those the page names, and ignores a reference it does not know. Main checks the sender frame, the account and that the list holds at most 50, as for every call.
+- No event carries a body. The page fetches a body when the user opens the letter, as now.
+- The page must tolerate the same letter twice. It keys letters by `uidValidity` and `uid`.
+
+### The courier
+
+`src/courier.ts`, in the renderer. It stands between "main says a letter arrived" and "the letter is in the inbox the user sees". It is the one module step 6 rewrites.
+
+```ts
+export type Carrier = 'courier';                       // step 6 adds 'messenger' and 'leaflets'
+export type Manner = 'knock' | 'slip' | 'place' | 'silent' | 'away';
+export interface Arrival { letter: LetterSummary; fresh: boolean; at: number }  // `at`: when the page heard of it
+export interface Desk {
+	hidden: boolean;          // document.hidden
+	candle: boolean;          // the candle burns
+	lastKey: number;          // time of the last keydown anywhere in the window
+	lastKnock: number;        // time of the last 'knock' delivery
+}
+export interface Delivery { letters: LetterSummary[]; carrier: Carrier; manner: Manner }
+/** Pure. What to deliver now, and when to ask again if something waits. */
+export function plan(waiting: readonly Arrival[], desk: Desk, now: number): { deliver: Delivery | null; again: number | null };
+```
+
+- **A letter is not in the inbox until it is delivered.** The courier keeps the arrivals that wait. A delivery adds its letters to the inbox, newest first, and sets `total` and `unseen` from the newest event. This happens at once, in the same call. The ceremony only shows it.
+- An inbox fetch (launch, F5, `rebuilt`) is the truth. Any waiting arrival that the fetched inbox holds is dropped from the wait.
+- The inbox may now hold more than 30 letters. The next fetch cuts it to the newest 30 again.
+- `plan` in step 5, first match wins:
+
+| The desk | Manner | What the user gets |
+|---|---|---|
+| `hidden` | `away` | The letters join the inbox. No sound and no animation. A notification, unless the candle burns. |
+| `candle` | `silent` | The letters join the inbox and the pile is rebuilt in place. No sound, no light, no flight, no sentence, no notification. |
+| Every letter of the delivery is already read | `silent` | The same. A letter read on the phone before it got here is no news. |
+| A key was pressed less than 2 s ago, and the oldest arrival has waited less than 30 s | none yet | `again` is the earlier of "2 s after the last key" and "30 s after the oldest arrival". |
+| No arrival is `fresh` | `place` | The pile is rebuilt in place. `letter-lay`. A sentence. |
+| A key was pressed less than 2 s ago, and the wait is over | `place` | The writer did not stop. The letter is laid down with a pat and no knock. |
+| The last knock was less than 2 minutes ago | `slip` | The letters fly in with `letter-lay`. No knock, no door, no light: the door still stands open. |
+| Otherwise | `knock` | The whole ceremony. |
+
+- Everything that waits goes in one delivery. Three letters that come while the user finishes a sentence get one knock.
+- Reading a letter does not change the manner. A knock does not move the page, and the door light does not reach it (measured, below).
+- `lastKey` is any `keydown` on `window`, the rule the parallax already uses.
+- When the candle goes out or burns down, and letters came in silence while it burned, the status line adds: "2 letters came during the quiet time."
+- When the window shows again after `away` deliveries: "2 letters came while the window was hidden." The page then calls `announce` with an empty list.
+
+**Sentences**, in the status line, at the moment of delivery:
+
+| Delivery | Sentence |
+|---|---|
+| One letter, `knock`, `slip`, or `place` after a wait | "A letter from {name}." |
+| Several | "3 letters have come. The newest is from {name}." |
+| `place`, not fresh | "A letter from {name} came while Scriptorium was not connected." or "3 letters came while Scriptorium was not connected." |
+
+- The status line is the polite live region of step 2. It is how a screen reader hears the knock. A muted app shows the same sentence.
+- The label of the letters object changes with the inbox, as now.
+
+**The notification**, in main, from `announce`:
+
+- `new Notification({ title: 'Scriptorium', body })`. One letter: "A letter from {name}." More: "3 letters. The newest is from {name}."
+- The page passes every letter that came since the window was hidden, so each call replaces the text. Main closes the last notification before it shows the next. One is on screen at most.
+- A click shows and focuses the window. Nothing else.
+- The body names the sender and nothing more. A lock screen shows notifications, and a subject is part of the letter.
+- **The name is text from a stranger.** Linux notification daemons read markup in the body. Replace `<`, `>`, `&` and control characters with spaces, make each run of spaces one space, trim, and cut the name at 60 characters before it goes into the body.
+- Measured in Electron 45.7.0 on this machine: `Notification.isSupported()` is true, and a notification from main raised `'show'` while the window was hidden. After `win.hide()` the page's `visibilityState` was `hidden`, it ran no animation frame, and its timers ran once a second. IPC still arrives.
+- `plan` reaches `away` with no timer, so a throttled page still announces at once.
+
+### The delivery on the desk
+
+`src/delivery.ts` holds the ceremony as one state machine, advanced in the frame loop like every animation. The door is off-screen to the left, beyond the mat, on the side where the mail lies.
+
+**The door light.** A fourth `PointLight`, always in the scene at intensity 0, so the shader never recompiles. See "Lighting".
+
+- `PointLight(#a9c0e8, 0, 0.6, 2)` at (-0.7, 0.18, 0.3). No shadows. `layers.enableAll()`.
+- At the peak its intensity is 1.6.
+- It is cold on purpose. A warm light of the same strength reads as the lamp's own flicker, which already moves the whole desk by 20%. A cold one changes the colour of the letters and the mat, and that is seen at once.
+- Measured in the preview at 1920x1080, in mean linear luminance against the desk at rest: the mat and the pile +17.7%, the foot of the lamp +21.4%, the text area of the parchment 0.0%, the right third of the desk 0.0%. The distance of 0.6 m is what keeps it off the page. Do not raise it.
+- `tools/placeholder-art/preview-knock.png` shows the peak with a letter on its way. `--shot=name:bare&door=1.6&arrive=0.45` renders it again. See "Asset pipeline".
+- Frame time with the fourth light, by `--gpu --shot=bench:bench=200`, three runs each on the Arc 140V with other work running: 6.5 to 8.1 ms median without it, 7.1 to 8.9 ms with it. The runs overlap. No cost was resolved, and both are inside the budget.
+
+**The draught.** When the door opens the lamp flame leans away from it, and every shadow on the desk sways. This is the shadow change, and it costs nothing: it moves the one shadow light.
+
+- `Stage` gets `draught(now)`. For 600 ms the lamp light's position is pushed toward +X by `4 mm x sin(pi x t)^2`, on top of the flicker's own 1.5 mm, and the flame mesh leans by `rotation.z = -0.3 x` the same curve.
+- The flicker's level is held at 0.85 or less for the same 600 ms. It is not pushed lower: the page must not dim.
+- Not rendered: the preview draws one frame. See "Not checked".
+
+**A letter's flight.** No new model. The pile is rebuilt to its end state at the moment of delivery, and the top `n` letters of that pile are the ones that fly, with `n` the number of unread letters delivered, 3 at most. A fourth and a fifth letter are in the pile from the start.
+
+- Letter `k` rests at the slot of "Scene layout". With `t` from 0 to 1 over 650 ms and `e = 1 - (1 - t)^3`, its place is the slot plus `(-0.3 x (1 - e), 0.05 x (1 - t)^2, 0.03 x (1 - e))`, turned `rotY - 40 x (1 - e)` degrees and rolled `rotation.z = -14 x (1 - e)` degrees. It comes in over the left edge of the frame 5 cm up, turns and levels as it drops, and is home.
+- The preview renders this exact path (`arrive=t`). Looked at for `t` 0.1, 0.25, 0.45, 0.7 and 1: at 0.1 the letter is outside the frame, at 0.25 it crosses the edge, at 0.45 it is over the mat with its own shadow from the lamp under it, at 1 it lies on the pile.
+- The second letter starts 180 ms after the first, the third 180 ms later.
+- A letter in flight casts and receives shadows like the rest. It is one of the pile's own clones, so the scene never holds more than the five letters "Performance budget" already counts.
+- **The letters object keeps its box.** Compute the button's screen box and the reach from the slots, not from a letter in the air. A click on a flying letter is a click on the letters object.
+
+**The timeline of a `knock`**, from the delivery at 0 ms:
+
+| At | What happens |
+|---|---|
+| 0 ms | The letters are in the inbox. The status sentence. `knock` sounds, panned -0.6. |
+| 900 ms | `door` sounds, panned -0.6. The door light rises to 1.6 over 350 ms. The draught starts. |
+| 1150 ms | The first letter starts its flight. |
+| 1650 ms | `letter-lay`, panned at the pile, once however many letters fly. |
+| 300 ms after the last letter is home | The door light falls to 0 over 900 ms. |
+
+- One letter takes 3.0 s from the first rap to the dark. Measured on the decoded file: the three raps of `knock.ogg` start at 10, 230 and 470 ms, and the sound is 20 dB down by 1050 ms. The door opens in the tail of the knock.
+- `slip` is the flights and `letter-lay` alone, from 0 ms, with `letter-lay` at 500 ms.
+- `place` and `silent` rebuild the pile in place, as step 3a does.
+- Until the first flight starts, the pile shows the letters that do not fly. The flying ones are hidden until their own start.
+
+**Never blocking, always skippable.** The rules of "Desk objects" apply as they stand.
+
+- The inbox, the label and the sentence change at 0 ms, in the handler. A click on the pile during the knock opens the new letter.
+- Any key in the editor or the heading, Escape, or activating the letters object ends the ceremony at its end state: every letter in its slot, the door light falling to 0 over 150 ms, no draught.
+- A sound that has started plays out. If `letter-lay` has not played when the ceremony is skipped, it plays at the skip: the letter did land. A `door` that has not played is dropped.
+- A second `knock` cannot start within 2 minutes, by `plan`. A `slip` during a ceremony ends the running one at its end state and starts.
+- The camera does not move. The quill is not touched.
+
+**Reduced motion.** With `prefers-reduced-motion` there is no flight and no draught. The sounds and the light keep their times: `knock` at 0, `door` and the light at 900 ms, and at 1150 ms the letters are in their slots with `letter-lay`. A light that changes is not motion, as "Desk objects" says.
+
+**Mute.** No sound. The light, the draught, the flight and the sentence are the knock.
+
+**Hidden and unfocused.**
+
+- A window that is visible but not focused gets the whole ceremony with its sound, as "Sound in the app" already says for the music.
+- A hidden window gets `away`. Nothing is played later: a late sound is worse than none.
+- On Hyprland a window on another workspace may or may not count as hidden. Not measured. If the page is not told, the knock sounds from the other workspace and no notification shows. If it is told, the notification shows. Both are right.
+
+**Sound.** One new name, `door`, in `SoundName`. These rows join the table in "Sound in the app":
+
+| Moment | Sound |
+|---|---|
+| A delivery with a knock | `knock` at once, `door` 900 ms later, `letter-lay` when the first letter lands. Panned -0.6 for the first two. |
+| A delivery without a knock (`slip`, `place`) | `letter-lay` |
+| A delivery while the candle burns, or while the window is hidden | none |
+
+**Dev hook.** `window.scriptorium.courier`: `waiting` (how many arrivals wait), `last` (the last delivery: manner, letters and time), `watch` (the last `WatchState` heard), `knock(n = 1, fresh = true)` and `hide(seconds)`.
+
+- `knock` makes `n` invented arrivals and runs them through `plan` and the ceremony. It works with no bridge, so the ceremony can be built and checked in `npm run dev:web`. It changes the pile and never the inbox.
+- `hide` asks main, over a dev-only channel like `DEV_BLOCKED`, to call `win.hide()` and to show the window again after that many seconds. Hyprland has no minimise, and the checks need a hidden window. Measured: after `win.hide()` the page is `hidden`.
+
+**The account panel** gets one line under "Signed in as {address}", from the watch's state: "Scriptorium is watching for new letters." For `polling`: "{host} cannot announce new letters. Scriptorium looks every 2 minutes." For `reconnecting` and `offline`: "Not connected to {host}. Scriptorium tries again by itself." For `stopped` with an error: the error's sentence. No state change writes to the status line. A reconnect is not news.
+
+### What step 6 gets
+
+- **One place to change.** Step 6 rewrites `plan` and adds carriers. The watch, the mark, the contract and the ceremony's state machine stay.
+- **Batching** is `plan` returning no delivery until a round is due, with `again` at the next round. The wait list is already there. Step 6 decides whether it must survive a restart. If it must, the list of references goes in a file and the letters are fetched again by UID.
+- **Sender types** are `Carrier`. `plan` then returns one delivery for each carrier that has letters. `messenger` gets its own knock and light. `leaflets` is `slip` with its own path, low and from under the door.
+- **Holding back** is the `candle` row returning no delivery instead of `silent`, and a delivery when the candle goes out.
+- **F5 during a hold.** In step 5 an inbox fetch shows everything, also what waits. Step 6 must decide whether F5 still does that. "A letter is not in the inbox until it is delivered" is the rule to keep or to break on purpose.
+- **Flags and expunge.** The watch already hears `'flags'` and `'expunge'` and drops them. Step 6 turns them into `rebuilt`, or into finer events.
+
+### Testing
+
+**The test server.** `tools/mail-test/server.mjs` gets:
+
+- `startTestServer({ idle: false })` starts hoodiecrow without the `IDLE` plugin.
+- `server.deliver(raw, { date, flags })`, which calls hoodiecrow's `imap.appendMessage('INBOX', flags ?? [], date ?? new Date(), raw)`. Measured: an idle client gets `EXISTS` 1 ms later. The fourth argument is the message and the third is the date: the first prototype had them the wrong way round and every letter looked fresh.
+- `server.drop()`, which destroys the socket of every IMAP connection (`imap.connections`). Measured: the client sees `'close'` in 8 ms.
+- Run by hand (`npm run mail:server`) it reads lines from stdin: `drop` drops the connections, `token` changes the OAuth user's access token on the server, `revoke` calls the mock's `revokeAll()`. Two flags: `--no-idle`, and `--token-life=330`, which sets the mock's `lifetime` in seconds.
+- `tools/mail-test/knock.mjs`, with the script `mail:knock`: `npm run mail:knock -- 3` appends three letters to alice's inbox over IMAP on port 1993, from three different senders, dated now. `--old` dates them an hour back. `--seen` appends them read. `--from="<b>Eve</b> & co"` sets the sender's name.
+
+**`npm test` gains:**
+
+- `watch.test.ts`, each test against its own server, with the waits cut to 300 ms:
+  - `claim`: UIDs below the mark are dropped, the same UID twice counts once, the mark is one more than the highest fresh UID, and it does not move when nothing is fresh.
+  - A letter delivered while the watch idles is announced once, with `fresh: true`.
+  - Three letters delivered in the same tick are announced in one or two events and never twice.
+  - `drop`, then two letters, one dated an hour back: after the reconnect both are announced once. A lone old letter gives `fresh: false`.
+  - Five drops in a row with nothing new announce nothing.
+  - A mark moved by `start` before the push is handled: the watch announces nothing for that UID.
+  - `online()` false at a drop gives `offline` and no connection on the server. `kick('online')` connects and catches up.
+  - `sleep()` closes the connection. `kick('resume')` connects and announces what came in between, once.
+  - A server with `idle: false` gives `polling`, and a letter is announced within one interval.
+  - A proxy that stops forwarding, with `socketTimeout` cut to 2 s: the watch leaves `watching` within 5 s and recovers when the proxy forwards again. The proxy is 15 lines of `node:net` in the test file.
+  - A wrong password gives `stopped` with an error, and the server saw one connection from the watch, not two.
+  - A changed UIDVALIDITY (start the watch with a mark whose `uidValidity` is not the server's) gives `rebuilt` and announces nothing.
+- With the OAuth mock:
+  - `lifetime` 303: the connection closes within 5 s with `closedByClient`, the watch is back, the mock saw one refresh, and a letter delivered in between is announced once.
+  - The token changed on the server and `drop`: back with one refresh.
+  - `revokeAll` and `drop`: `stopped` with the `expired` failure, and no new connection in the next second.
+- `tick.test.ts`: the pure function gives `resume` for a 60 s jump, `online` for false to true, `network` for a changed address set, and nothing for an ordinary tick.
+- `src/main/courier.test.ts` runs `src/courier.ts`, which has no DOM: each row of the table in "The courier", the wait for a pause and its 30 s end, one delivery for everything that waits, and an arrival dropped when a fetched inbox holds it.
+- `imap.test.ts`: `readInbox` returns a mark one above its highest UID, and 1 for an empty inbox.
+
+Tests assert what a caller of `watch.ts` sees and what the server saw. None reaches into imapflow.
+
+**The realism check with Dovecot**, once by hand with the container of step 3a: sign in, run `mail:knock` against port 19993, and hear the knock. Then `podman stop` and `podman run` the container again: the account panel says not connected, then watching, and the next `mail:knock` knocks. Measured in the prototype: Dovecot pushed `EXISTS` to the idle watch, and the letter was announced about 540 ms after the append began.
+
+### Work order
+
+Suggested files. Main: `watch.ts`, `tick.ts`, and changes to `imap.ts`, `handlers.ts` and `index.ts`. Shared: `ipc.ts`. Preload: `onMail`, `announce` and the dev channel for `hide`. Renderer: `courier.ts`, `delivery.ts`, and changes to `mail.ts`, `scene.ts`, `objects.ts`, `sound.ts`, `account.ts` and `main.ts`. Tools: `tools/mail-test/server.mjs`, `tools/mail-test/knock.mjs`, and the script `mail:knock` in `package.json`.
+
+Each unit ends in something that can be run.
+
+1. `claim`, the tick's function and `plan`, with their tests. No network and no DOM.
+2. The test server's additions, then `watch.ts` with `watch.test.ts`.
+3. The contract, the handlers and the preload. The page delivers every arrival as `place`. Letters now appear by themselves, with a pat.
+4. The ceremony in `npm run dev:web`, driven by `scriptorium.courier.knock()`: the door light, the draught, the flight, the timeline, `door`, skipping and reduced motion.
+5. The courier's rules on the real page: typing, the candle, the 2 minutes, hidden and the notification.
+6. The account panel's line, `powerMonitor`, the tick, and the app that started offline.
+
+### Step 5 acceptance checks
+
+Run 2 to 19 in Electron with `SCRIPTORIUM_USER_DATA` set to an empty temporary folder, `npm run mail:server` running, and `SCRIPTORIUM_OAUTH_MOCK=http://127.0.0.1:1982 npm run dev`. Sign in as `alice@scriptorium.test`.
+
+1. `npm run build` and `npm test` pass. Every test of steps 3a to 4 still passes. `npm run audio:check` prints 23 files.
+2. With the desk at rest, `npm run mail:knock`: three raps from the left, the door, a cold light on the mat and the pile, the lamp's shadows sway once, a letter comes in over the left edge and lands with a pat, and the light goes. The status line says "A letter from ...". The label counts one more. All of it within 4 s of the command.
+3. The parchment does not change brightness during check 2. Compare two screenshots of the text area, one at rest and one at the light's peak.
+4. A key typed at any moment of check 2 appears with no delay, and ends the ceremony with the letter in its slot. So does Escape. A click on the pile during the knock opens the new letter.
+5. `npm run mail:knock -- 3`: one knock, three letters in flight one after another, one pat. "3 letters have come. The newest is from ...". The pile shows at most five.
+6. A second `mail:knock` within 2 minutes of a knock: the letter flies in with a pat, with no knock, no door and no light. After 2 minutes the next one knocks again.
+7. Type without stopping and run `mail:knock`. Nothing happens while keys arrive. 2 s after the last key the whole ceremony runs. Then type for 40 s without a pause and run it again: after 30 s the letter is on the pile with a pat and its sentence, and no knock.
+8. With a letter open on the parchment, `mail:knock`: the whole ceremony, the open letter stays, and its counter counts one more.
+9. Light the candle and run `mail:knock -- 2`: the pile grows in silence, with no light and no sentence. Snuff the candle: "The candle is out. 2 letters came during the quiet time."
+10. `mail:knock -- --old`: a pat, "... came while Scriptorium was not connected.", no knock. `mail:knock -- --seen`: the letter is in the list with no sound at all.
+11. Muted: check 2 with no sound and everything else. With `prefers-reduced-motion`: the three sounds, the light, the letter in its slot at once, no flight and no sway.
+12. `scriptorium.courier.hide(60)`, then `mail:knock -- --from="<b>Eve</b> & co"`: one desktop notification, "A letter from b Eve /b co.", with no bold text. No sound. A second `mail:knock` replaces it: "2 letters. The newest is from ...". A click on it shows the window, with both letters on the pile and "2 letters came while the window was hidden.", and the notification is gone. Once more with the candle lit: no notification shows.
+13. Type `drop` in the server's terminal: the account panel says "Not connected...", then "Scriptorium is watching..." within 3 s. `mail:knock` knocks. Do it five times: no knock without a letter, and no letter twice in the list.
+14. Stop the mail server for 2 minutes and start it again. The log shows tries at about 1, 6, 21, 51 and 111 s and no faster, and the watch is back within 75 s of the server. The server comes back with the same seeded inbox, so nothing knocks. The next `mail:knock` knocks.
+15. Press F5 at the same moment as `mail:knock`: the letter is in the list once, and at most one of `letter-lay` and the knock sounds.
+16. Start the server with `--no-idle`: the account panel says "127.0.0.1 cannot announce new letters. Scriptorium looks every 2 minutes." A `mail:knock` knocks within 2 minutes.
+17. As `alice@oauth.scriptorium.test` with the server started with `--token-life=330`: the log shows `watch: closed, planned` about every 30 s and `watch: watching` right after, the mock's log shows one refresh for each, and a `mail:knock` at any moment knocks once. Type `token` and then `drop`: the watch is back with one more refresh. Type `revoke` and then `drop`: the letters object says "Letters: sign in again", and the log shows no further connection.
+18. The suspend stand-in: find the Electron main process, the one whose command line ends in `electron .`, and `kill -STOP` it, run `mail:knock -- 2`, wait 60 s, then `kill -CONT` it. Within 20 s the log shows a resume, the watch reconnects, and the two letters are delivered once, with a knock.
+19. `scriptorium.courier.knock(2)` in `npm run dev:web`, with no bridge: the same ceremony as check 5.
+20. Steps 1 to 4 still hold: step 2's checks 3 to 10, step 3a's 7 to 14, step 4's 7 to 10, and frame time inside the budget during a ceremony. Say which GPU. Left idle for 30 minutes with DevTools open, the app shows no error and the watch is still `watching`.
+21. **The owner's check, with a real Gmail account.** Nobody else can run it. Use a normal profile, signed in with Google (step 3b) if that is set up, else with an app password.
+    1. Leave Scriptorium open and visible. From a phone or from Gmail on the web, send yourself a letter. Expect the knock within about 10 s of Gmail showing it, the light, the letter on the pile, and your name in the status line.
+    2. Open it. It is the letter you sent.
+    3. Send two more, a few seconds apart. Expect one knock for the first and a pat for the second, and both in the pile once.
+    4. Start writing a long sentence and have a letter sent while you type. Expect nothing until you pause.
+    5. Light the candle and send one. Expect silence, and the count on the pile one higher.
+    6. Move Scriptorium to another workspace and send one. Write down what happened: a knock, a notification, or neither. This settles the Hyprland question in "Not checked".
+    7. Leave Scriptorium open for 70 minutes, signed in with Google, and then send a letter. Expect the knock. In the log there is one `watch: closed, planned` near the 55 minute mark and no error. This is the only check of Gmail's session limit.
+    8. Close the laptop lid for 2 minutes, or run `systemctl suspend`. Wake it, wait 30 s, send a letter. Expect the knock. Write down whether the log shows the resume from `powerMonitor` or from the tick.
+    9. Switch Wi-Fi off for a minute and on again, then send a letter. Expect the knock within 30 s of the network being back.
+    10. Send a letter, then quit before opening it, and start again. Expect it on the pile, unread, with no knock.
+    11. Listen to `knock`, `door` and `letter-lay` in a row. Say whether the door sounds like a door. See "What was not judged by ear".
+
+Not checked in the prototypes, so check first:
+
+- Whether `powerMonitor`'s `suspend` and `resume` fire on Hyprland. Only subscribing was measured. The tick is the cover.
+- Whether a window on another Hyprland workspace has `document.hidden` true. The owner's check 21.6 says.
+- Whether mako, or whichever notification daemon runs, reads markup in a body that Electron hands it. The name is stripped either way.
+- Gmail in IDLE: that it pushes `EXISTS` within seconds, that it accepts a second connection without complaint, what it says at "too many simultaneous connections", and that closing 5 minutes before the token ends is early enough. Hoodiecrow and Dovecot stood in for it.
+- A dead connection on a real network. The proxy showed imapflow's own watchdog. The kernel's keepalive, a NAT that forgets the connection and a Wi-Fi roam were not reproduced.
+- Whether `os.networkInterfaces()` changes on this machine when the network does. If it does not, the watchdog still finds the dead connection within 2 minutes.
+- The draught and the fades in motion. The preview shows single frames: the light's peak and five moments of the flight. Whether a 4 mm push of the light sways the shadows enough to see, and whether 0.3 rad of lean suits the flame mesh, is for the builder's eye. Both are one number each.
+- Whether a fourth light costs frame time on an Iris Xe or UHD chip. On the Arc 140V the difference was inside the noise.
+- Whether rebuilding the pile causes a hitch at the moment of delivery. If it does, keep five clones in the scene from the start and show or hide them.
+- `door.ogg` by ear.
+
 ## Mail and accounts
 
 Must work with Gmail; should work with Yahoo, iCloud, Proton, Fastmail and any IMAP server. Outlook (Outlook.com and Microsoft 365) is deferred by the owner's decision of 2026-12-14: it cannot sign in until its OAuth is built, and the sheet says so. Provider facts below were checked on 2026-12-13 and they change: recheck before building step 3. The Google facts were rechecked on 2026-12-14: see "Facts about Google" in "Step 3b spec".
@@ -2167,7 +2615,7 @@ From the address the user types, in this order, stopping at the first hit:
    - 3c. Pictures in letters, printed in sepia, with the original colours one click away. Independent of 3b. See "Step 3c spec".
    - Deferred: Microsoft OAuth. The owner's decision of 2026-12-14 is to leave Outlook for now. Outlook.com and Microsoft 365 cannot connect any other way, so until this is built they cannot be used. When it is taken up, it reuses `src/main/oauth.ts`: one more row in the provider table, and the Microsoft-specific errors.
 4. Write and send over SMTP with the wax seal, for every account type from step 3: the heading on the parchment (To, Cc, Subject), reply and forward, the 10 second wait under the warm seal, letters that wait for a connection, the copy in Sent, and drafts kept on this computer. No attachments and no Bcc yet. Needs 3b for Google accounts that sign in through the browser, and 3c only for its fixtures. See "Step 4 spec".
-5. Knock and delivery on new mail (IMAP IDLE), including token refresh on long-lived connections: see "Token lifecycle" in "Step 3b spec" for what Gmail needs.
+5. Knock and delivery on new mail: a second IMAP connection per account that idles on the inbox, reconnects by itself after a drop, a suspend or the end of Gmail's one-hour OAuth session, and never announces a letter twice. On the desk: the knock, the door, a cold light from the left, the letter coming in onto the pile. A delivery waits for a pause in typing, is silent while the candle burns, and becomes a desktop notification while the window is hidden. One new sound, `door.ogg`, and one new light. See "Step 5 spec".
 6. Batching, sender types, the coffer and brazier acting on real letters, the candle's length setting, end sound and holding back deliveries.
 
 ## Open decisions
@@ -2190,6 +2638,15 @@ From the address the user types, in this order, stopping at the first hit:
 - Bcc and attachments. Both are left out of step 4. Recommendation: attachments next, with the coffer in step 6 or as their own step, since reading already lists them. Bcc only if the owner misses it.
 - A sound for a letter that has gone. Step 4 is silent on success: the stamp and the folding are the sounds of sending. Recommendation: wait for the owner's ear. If a confirmation is missed, make one effect in `tools/audio/` (a door closing across the room) with the knock of step 5.
 - The HTML part. Step 4 sends each letter as plain text and as an HTML part that only says which way each line runs. Recommendation: keep it, and let the owner's check with Hebrew at another provider say whether it earns its place.
+- A knock for every letter. Until step 6 gives the courier rounds, a busy inbox knocks all day. Step 5 softens it three ways: one knock in 2 minutes at most, one knock for everything that came together, and none while the candle burns. Recommendation: build step 5 as specified and go straight on to step 6. If the owner uses step 5 for long, the cheap stopgap is the one number in `plan`: 2 minutes becomes 15.
+- The desktop notification. With the window hidden, Scriptorium shows one notification that names the sender and nothing else. It has no setting, and Mute does not silence it, because Mute is for sound. Recommendation: keep it without a setting in step 5. Step 6 adds the courier's schedule, and one place for "how Scriptorium tells me" belongs there. A user who wants none can switch off Scriptorium's notifications in the desktop's own settings.
+- A tray icon, and watching with the window closed. Not built: closing the window quits the app. A tray keeps a mail watcher running with no desk on screen, which is the always-on client Scriptorium is not, and Hyprland shows a tray only when the bar is set up for one. Recommendation: do not build it.
+- The knock while typing. A delivery waits for a 2 s pause and gives up after 30 s with a pat and no knock. Recommendation: keep both numbers until the owner has written through a few deliveries. If the pat is missed, lengthen the 30 s. If the knock startles, there is nothing to change: it already waits.
+- The cold door light. It is the only light on the desk that is not warm, for 3 s at a time, and it was chosen because a warm one is lost in the lamp's flicker (measured in the preview: a warm light of intensity 1.0 raised the mat by 7.7%, inside the lamp's own 20% swing). Recommendation: keep it cold. If the owner finds it too blue, change the colour toward `#c8d0e0` before lowering the intensity.
+- The door's sound. `door.ogg` is new and unheard. Recommendation: the owner listens to `knock`, `door` and `letter-lay` in a row in step 5's check 21. If the door is wrong, drop it from the timeline rather than tune it twice.
+- Letters read or removed on another device. Step 5 ignores them, so the pile can show a letter as unread after it was read on a phone, until F5. Recommendation: leave it to step 6, which must handle removal for the coffer and the brazier and can take the flags with it.
+- No knock at launch. Letters that came while Scriptorium was closed are on the pile at the start, unread and unannounced. The other choice is one knock at launch when anything is new. Recommendation: keep the silence. A knock for a letter that came hours ago says something false, and the pile is in view.
+- Two IMAP connections per account. The watch has its own. Recommendation: keep it. If a provider turns out to allow only one connection, give that provider's row a flag that runs the watch's catch-up on a 2 minute timer over the operation connection.
 - Yahoo OAuth. It needs a signed commercial agreement with Yahoo. Recommendation: do not pursue; app passwords work.
 - Sound by ear. Every effect and the music were made and measured by an agent that cannot listen. Recommendation: the owner listens once before or right after the step 3a build and names what is wrong; each fix is a number or a function in `tools/audio/` and a rebuild. See "What was not judged by ear".
 - Whether the quill scratch is on by default. It is on, at -38 LUFS and at most nine a second. Recommendation: keep it on unless the owner finds it tiring in the first evening of use.

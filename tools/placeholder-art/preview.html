@@ -7,7 +7,7 @@
   by CSS3DRenderer and the quill posed at the caret. generate.mjs screenshots this page.
   Query: w, h (frame size) · state=active (candle lit, coffer open, seal pressed, brazier flaring,
   seal hovered) · state=hover (seal hovered only) · bench=N (time N frames; run with --gpu)
-  · exp, li, fill, env (try other light numbers) · ltr (caret after the English line) · bare (no text, quill at rest)
+  · exp, li, fill, env (try other light numbers) · door, arrive (step 5: the door light and letters on their way in) · ltr (caret after the English line) · bare (no text, quill at rest)
   · cam=x,y (parallax offset, each -1..1).
 -->
 <link rel="stylesheet" href="/node_modules/@fontsource/caveat/500.css">
@@ -162,6 +162,35 @@ if (HOVER) {
   hoverLight.position.set(model.seal.position.x - 0.03, 0.14, model.seal.position.z + 0.05);
   hoverLight.layers.enableAll();
   scene.add(hoverLight);
+  scene.updateMatrixWorld(true);
+}
+
+// step 5, the knock (see "Step 5 spec"): door=I[,hex[,x,y,z[,distance,decay]]] adds the door light, which casts no
+// shadow and stops short of the parchment; arrive=t[,n] shows n more letters t of the way in from the left edge
+// (1 = landed, each next letter 0.3 behind). The defaults are the spec's numbers.
+if (q.has('door')) {
+  const d = q.get('door').split(',');
+  const doorLight = new THREE.PointLight(parseInt(d[1] || 'a9c0e8', 16), +d[0], +(d[5] || 0.6), +(d[6] || 2));
+  doorLight.position.set(+(d[2] || -0.7), +(d[3] || 0.18), +(d[4] || 0.3));
+  doorLight.layers.enableAll();
+  scene.add(doorLight);
+}
+if (q.has('arrive')) {
+  const [t, n = 1] = q.get('arrive').split(',').map(Number);
+  const ease = (x) => 1 - (1 - x) ** 3;
+  for (let i = 0; i < n; i++) {
+    const k = letters.children.length;
+    if (k >= LETTERS.pile.length) break; // the pile shows five at most
+    const [dx, dz, rotY] = LETTERS.pile[k];
+    const ti = Math.max(0, Math.min(1, t - i * 0.3)), e = ease(ti);
+    const one = letterModel.clone();
+    // from beyond the left frame edge, 5 cm up, turning and levelling as it comes down onto its place
+    one.position.set(dx - 0.3 * (1 - e), k * LETTERS.rise + 0.05 * (1 - ti) ** 2, dz + 0.03 * (1 - e));
+    one.rotation.y = deg(rotY - 40 * (1 - e));
+    one.rotation.z = deg(-14 * (1 - e));
+    shadows(one);
+    letters.add(one);
+  }
   scene.updateMatrixWorld(true);
 }
 
