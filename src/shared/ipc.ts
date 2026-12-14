@@ -20,7 +20,15 @@ export type MailErrorKind =
   | 'sign-in-expired'
   | 'not-a-picture'
   | 'picture-too-large'
-  | 'picture-unreachable';
+  | 'picture-unreachable'
+  | 'bad-letter'
+  | 'no-outgoing-server'
+  | 'recipient-refused'
+  | 'send-refused'
+  | 'too-large'
+  | 'sending-limit'
+  | 'too-many'
+  | 'not-sent';
 /** `sentence` is what the user reads. `detail` is the server's own words, shown small under it. */
 export interface MailError {
   kind: MailErrorKind;
@@ -57,6 +65,8 @@ export interface AccountSummary {
   remembered: boolean;
   /** No password or refresh token in hand: the sheet must ask again. */
   needsSignIn: boolean;
+  /** The name the account's letters go out under; '' for none. */
+  name: string;
 }
 export interface KeyringState {
   usable: boolean;
@@ -104,6 +114,15 @@ export interface Picture {
   data: Uint8Array<ArrayBuffer>;
 }
 
+/** What a reply or a forward needs from the letter it answers. */
+export interface LetterHeading {
+  messageId: string | null;
+  references: string[];
+  replyTo: Correspondent[];
+  to: Correspondent[];
+  cc: Correspondent[];
+}
+
 export interface LetterBody {
   ref: LetterRef;
   /** `html` is exactly what the server sent. The renderer must sanitise it before it touches the DOM. */
@@ -111,7 +130,42 @@ export interface LetterBody {
   truncated: boolean;
   attachments: Attachment[];
   pictures: PicturePart[];
+  heading: LetterHeading;
 }
+
+export type PaperId = string & { readonly __brand: 'PaperId' };
+/** What ties a reply or a forward to the letter it answers. */
+export interface Thread {
+  kind: 'reply' | 'forward';
+  inReplyTo: string | null;
+  references: string[];
+}
+/** What the user wrote, as typed. `to` and `cc` are the lines' own text: main parses them again. */
+export interface PaperContent {
+  to: string;
+  cc: string;
+  subject: string;
+  text: string;
+  thread: Thread | null;
+}
+export type PaperStatus =
+  | { kind: 'draft' }
+  | { kind: 'sealed'; leavesAt: string } // the wax is warm
+  | { kind: 'waiting'; since: string; nextTry: string | null; error: MailError | null } // will be tried again
+  | { kind: 'sending' }
+  | { kind: 'returned'; error: MailError }; // needs the user
+export interface Paper {
+  id: PaperId;
+  account: AccountId;
+  content: PaperContent;
+  status: PaperStatus;
+  changed: string;
+}
+export type SentCopy = 'provider' | 'filed' | 'later' | 'none';
+export type PaperEvent =
+  | { kind: 'changed'; paper: Paper }
+  | { kind: 'sent'; id: PaperId; to: Correspondent[]; refused: Correspondent[]; copy: SentCopy };
+export type OutgoingServer = Omit<ServerSettings, 'username'>;
 
 export interface MailApi {
   accounts(): Promise<{ accounts: AccountSummary[]; keyring: KeyringState }>;
@@ -130,6 +184,22 @@ export interface MailApi {
   remotePicture(url: string, request: RequestId): Promise<Result<Picture>>;
   cancel(request: RequestId): Promise<void>;
   openLink(url: string): Promise<void>;
+  papers(): Promise<Paper[]>;
+  /** Makes a draft, or changes one. A sealed or returned paper becomes a draft again. Refused while it is waiting or sending. */
+  savePaper(input: { id: PaperId | null; account: AccountId; content: PaperContent }): Promise<Result<Paper>>;
+  discardPaper(id: PaperId): Promise<Result<null>>;
+  /** Checks the letter and marks it sealed. Sends nothing. */
+  seal(id: PaperId, leavesAt: string): Promise<Result<Paper>>;
+  /** A sealed or waiting paper becomes a draft. Refused while it is sending. */
+  takeBack(id: PaperId): Promise<Result<Paper>>;
+  /** A sealed or waiting paper goes now. Resolves when it is queued. What happens next comes through `onPaper`. */
+  send(id: PaperId): Promise<Result<null>>;
+  onPaper(listener: (event: PaperEvent) => void): void;
+  /** The outgoing server, or what to put in the form when none is known. */
+  outgoing(id: AccountId): Promise<Result<{ server: ServerSettings | null; suggestion: OutgoingServer | null; searching: boolean }>>;
+  /** Signs in to the outgoing server once, then keeps it. */
+  saveOutgoing(id: AccountId, server: OutgoingServer, request: RequestId): Promise<Result<null>>;
+  setName(id: AccountId, name: string): Promise<Result<AccountSummary>>;
 }
 
 export const CHANNEL = {
@@ -146,6 +216,16 @@ export const CHANNEL = {
   remotePicture: 'mail:remote-picture',
   cancel: 'mail:cancel',
   openLink: 'mail:open-link',
+  papers: 'mail:papers',
+  savePaper: 'mail:save-paper',
+  discardPaper: 'mail:discard-paper',
+  seal: 'mail:seal',
+  takeBack: 'mail:take-back',
+  send: 'mail:send',
+  onPaper: 'mail:paper',
+  outgoing: 'mail:outgoing',
+  saveOutgoing: 'mail:save-outgoing',
+  setName: 'mail:set-name',
 } as const satisfies Record<keyof MailApi, `mail:${string}`>;
 
 /** Dev builds only: how many requests the filter in main has cancelled. */

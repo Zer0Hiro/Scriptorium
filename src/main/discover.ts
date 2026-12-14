@@ -28,7 +28,11 @@ function fromProvider(table: ProviderTable, address: string, provider: Provider,
 const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '' });
 
 /** The first IMAP server in an autoconfig document (Thunderbird's format), or null. */
-export function parseAutoconfig(xml: string, address: string): ServerSettings | null {
+export const parseAutoconfig = (xml: string, address: string) => serverIn(xml, address, 'incomingServer', 'imap');
+/** The first SMTP server in an autoconfig document, or null. */
+export const parseOutgoing = (xml: string, address: string) => serverIn(xml, address, 'outgoingServer', 'smtp');
+
+function serverIn(xml: string, address: string, kind: 'incomingServer' | 'outgoingServer', type: 'imap' | 'smtp'): ServerSettings | null {
   let doc: unknown;
   try {
     doc = parser.parse(xml);
@@ -36,11 +40,11 @@ export function parseAutoconfig(xml: string, address: string): ServerSettings | 
     return null;
   }
   const provider = (doc as { clientConfig?: { emailProvider?: unknown } })?.clientConfig?.emailProvider;
-  const raw = (provider as { incomingServer?: unknown } | undefined)?.incomingServer;
+  const raw = (provider as Record<string, unknown> | undefined)?.[kind];
   const servers = (Array.isArray(raw) ? raw : raw ? [raw] : []) as Record<string, unknown>[];
   const local = address.slice(0, address.lastIndexOf('@'));
   for (const s of servers) {
-    if (s['type'] !== 'imap') continue;
+    if (s['type'] !== type) continue;
     const security: Security | null = s['socketType'] === 'SSL' ? 'tls' : s['socketType'] === 'STARTTLS' ? 'starttls' : null;
     const port = Number(s['port']);
     const host = typeof s['hostname'] === 'string' ? s['hostname'].trim().toLowerCase() : '';
@@ -63,14 +67,16 @@ async function step<T>(signal: AbortSignal, work: (signal: AbortSignal) => Promi
   }
 }
 
-async function autoconfigAt(net: Network, url: string, address: string, signal: AbortSignal): Promise<ServerSettings | null> {
+type Parse = (xml: string, address: string) => ServerSettings | null;
+
+async function autoconfigAt(net: Network, url: string, address: string, signal: AbortSignal, parse: Parse = parseAutoconfig): Promise<ServerSettings | null> {
   const response = await net.fetch(url, { signal });
-  return response.ok ? parseAutoconfig(await response.text(), address) : null;
+  return response.ok ? parse(await response.text(), address) : null;
 }
 
-const ispdb = (net: Network, domain: string, address: string, signal: AbortSignal) =>
+const ispdb = (net: Network, domain: string, address: string, signal: AbortSignal, parse: Parse = parseAutoconfig) =>
   // the domain only, never the address
-  autoconfigAt(net, `https://autoconfig.thunderbird.net/v1.1/${encodeURIComponent(domain)}`, address, signal);
+  autoconfigAt(net, `https://autoconfig.thunderbird.net/v1.1/${encodeURIComponent(domain)}`, address, signal, parse);
 
 /** The registrable part of an MX host, near enough for the ISPDB: mx1.mail.example.co -> example.co. */
 const mxDomain = (host: string) => host.replace(/\.$/, '').split('.').slice(-2).join('.');
@@ -134,4 +140,48 @@ export async function discover(
 
   if (cancel.aborted) throw new MailFailure('cancelled');
   return nothing;
+}
+
+/**
+ * The outgoing server for an address whose IMAP host is in no table row: autoconfig, then the MX
+ * host, then SRV, in the same 12 s. Null when nothing names one: a host is never guessed.
+ */
+export async function discoverOutgoing(
+  address: string,
+  net: Network,
+  cancel: AbortSignal,
+  table: ProviderTable = providerTable(null),
+): Promise<ServerSettings | null> {
+  const domain = domainOf(address);
+  if (RESERVED.test(domain)) return null;
+  const signal = AbortSignal.any([cancel, AbortSignal.timeout(TOTAL_MS)]);
+  const attempt = <T>(work: (s: AbortSignal) => Promise<T | null>) => (signal.aborted ? Promise.resolve(null) : step(signal, work));
+  const tableSmtp = (p: Provider): ServerSettings | null => (p.smtp ? { ...p.smtp, username: address } : null);
+
+  for (const url of [
+    `https://autoconfig.thunderbird.net/v1.1/${encodeURIComponent(domain)}`,
+    `https://autoconfig.${domain}/mail/config-v1.1.xml`,
+    `https://${domain}/.well-known/autoconfig/mail/config-v1.1.xml`,
+  ]) {
+    const found = await attempt((s) => autoconfigAt(net, url, address, s, parseOutgoing));
+    if (found) return found;
+  }
+  const mx = await attempt(async () => (await net.resolveMx(domain)).sort((a, b) => a.priority - b.priority)[0]?.exchange ?? null);
+  if (mx) {
+    const hosted = table.forMx(mx);
+    if (hosted) return tableSmtp(hosted);
+    const viaMx = await attempt((s) => ispdb(net, mxDomain(mx), address, s, parseOutgoing));
+    if (viaMx) return viaMx;
+  }
+  for (const [name, security] of [
+    [`_submissions._tcp.${domain}`, 'tls'],
+    [`_submission._tcp.${domain}`, 'starttls'],
+  ] as const) {
+    const srv = await attempt(async () => {
+      const best = (await net.resolveSrv(name)).sort((a, b) => a.priority - b.priority || b.weight - a.weight)[0];
+      return best && best.name !== '.' ? { host: best.name.toLowerCase(), port: best.port, security, username: address } : null;
+    });
+    if (srv) return srv;
+  }
+  return null;
 }

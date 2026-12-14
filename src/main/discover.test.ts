@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { discover, parseAutoconfig, type Network } from './discover.ts';
+import { discover, discoverOutgoing, parseAutoconfig, parseOutgoing, type Network } from './discover.ts';
 
 /** A network that records every call and answers from tables. */
 function fakeNetwork(answers: { pages?: Record<string, string>; mx?: Record<string, string> } = {}) {
@@ -88,5 +88,36 @@ describe('discovery', () => {
     const controller = new AbortController();
     controller.abort();
     await assert.rejects(discover('me@nowhere.org', net, controller.signal), { kind: 'cancelled' });
+  });
+});
+
+const OUT = `<?xml version="1.0"?>
+<clientConfig version="1.1"><emailProvider id="example.net">
+  <incomingServer type="imap"><hostname>imap.example.net</hostname><port>993</port><socketType>SSL</socketType></incomingServer>
+  <outgoingServer type="smtp"><hostname>Smtp.Example.net</hostname><port>587</port><socketType>STARTTLS</socketType><username>%EMAILADDRESS%</username></outgoingServer>
+</emailProvider></clientConfig>`;
+
+describe('finding the outgoing server', () => {
+  it('parses the first SMTP server of an autoconfig document', () => {
+    assert.deepEqual(parseOutgoing(OUT, 'jo@example.net'), { host: 'smtp.example.net', port: 587, security: 'starttls', username: 'jo@example.net' });
+    assert.equal(parseOutgoing(XML, 'jo@example.net'), null);
+  });
+
+  it('a reserved domain sends nothing and finds nothing', async () => {
+    const { net, calls } = fakeNetwork();
+    assert.equal(await discoverOutgoing('alice@scriptorium.test', net, never), null);
+    assert.deepEqual(calls, []);
+  });
+
+  it('autoconfig first; then an MX in the table gives its row; then SRV; never a guess', async () => {
+    const auto = fakeNetwork({ pages: { 'https://autoconfig.example.net/mail/config-v1.1.xml': OUT } });
+    assert.equal((await discoverOutgoing('jo@example.net', auto.net, never))?.host, 'smtp.example.net');
+    const mx = fakeNetwork({ mx: { 'firm.org': 'aspmx.l.google.com' } });
+    assert.deepEqual(await discoverOutgoing('jo@firm.org', mx.net, never), { host: 'smtp.gmail.com', port: 465, security: 'tls', username: 'jo@firm.org' });
+    const none = fakeNetwork();
+    assert.equal(await discoverOutgoing('jo@nowhere.org', none.net, never), null);
+    assert.ok(none.calls.includes('srv:_submissions._tcp.nowhere.org'));
+    assert.ok(none.calls.includes('srv:_submission._tcp.nowhere.org'));
+    assert.ok(none.calls.every((c) => !c.includes('smtp.nowhere')));
   });
 });

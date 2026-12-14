@@ -1,4 +1,6 @@
-// The accounts file: { version: 1, accounts: [{ id, address, server, oauth?, secret? }] } in userData.
+// The accounts file: { version: 1, accounts: [{ id, address, server, oauth?, secret?, smtp?, name? }] }
+// in userData. `smtp` is the outgoing server, stored once a send through it worked or the user typed
+// it; `name` is what goes before the address on a letter.
 // `secret` is the password, or for an `oauth: 'google'` account the refresh token, encrypted by the
 // system keyring, in base64. With no usable keyring it is never written: it lives in memory until
 // the app closes. An entry without `oauth` is a password account, so step 3a files read unchanged.
@@ -24,6 +26,8 @@ export interface Account {
   /** The stored password or refresh token, decrypted; null when none was stored or it would not decrypt. */
   readonly secret: string | null;
   readonly remembered: boolean;
+  readonly smtp: ServerSettings | null;
+  readonly name: string;
 }
 
 interface StoredAccount {
@@ -32,6 +36,8 @@ interface StoredAccount {
   server: ServerSettings;
   oauth?: 'google';
   secret?: string;
+  smtp?: ServerSettings;
+  name?: string;
 }
 
 export interface AccountStore {
@@ -40,6 +46,8 @@ export interface AccountStore {
   save(address: string, server: ServerSettings, secret: string, how: SignInKind): Account;
   /** Keeps the account but drops its stored secret: the sign-in is over and must be done again. */
   forgetSecret(id: AccountId): void;
+  setSmtp(id: AccountId, smtp: ServerSettings): void;
+  setName(id: AccountId, name: string): void;
   remove(id: AccountId): boolean;
 }
 
@@ -64,7 +72,9 @@ const isStored = (a: unknown): a is StoredAccount => {
     typeof v['address'] === 'string' &&
     isServer(v['server']) &&
     (v['oauth'] === undefined || v['oauth'] === 'google') &&
-    (v['secret'] === undefined || typeof v['secret'] === 'string')
+    (v['secret'] === undefined || typeof v['secret'] === 'string') &&
+    (v['smtp'] === undefined || isServer(v['smtp'])) &&
+    (v['name'] === undefined || typeof v['name'] === 'string')
   );
 };
 
@@ -101,23 +111,53 @@ export function createAccountStore(file: string, cipher: Cipher): AccountStore {
         secret = null; // another machine, or a reset keyring: as if none was stored
       }
     }
-    return { id: a.id as AccountId, address: a.address, server: a.server, how: a.oauth ?? 'password', secret, remembered: secret !== null };
+    return {
+      id: a.id as AccountId,
+      address: a.address,
+      server: a.server,
+      how: a.oauth ?? 'password',
+      secret,
+      remembered: secret !== null,
+      smtp: a.smtp ?? null,
+      name: a.name ?? '',
+    };
   };
 
   return {
     list: () => stored.map(open),
     save: (address, server, secret, how) => {
       const existing = stored.find((a) => a.address === address);
-      const entry: StoredAccount = { id: existing?.id ?? randomUUID(), address, server, ...(how === 'google' ? { oauth: how } : {}) };
+      const entry: StoredAccount = {
+        id: existing?.id ?? randomUUID(),
+        address,
+        server,
+        ...(how === 'google' ? { oauth: how } : {}),
+        // signing in again keeps what was learned and named
+        ...(existing?.smtp ? { smtp: existing.smtp } : {}),
+        ...(existing?.name ? { name: existing.name } : {}),
+      };
       if (cipher.usable()) entry.secret = cipher.encrypt(secret).toString('base64');
       stored = existing ? stored.map((a) => (a === existing ? entry : a)) : [...stored, entry];
       write();
-      return { id: entry.id as AccountId, address, server, how, secret, remembered: entry.secret !== undefined };
+      return { ...open(entry), secret, remembered: entry.secret !== undefined };
     },
     forgetSecret: (id) => {
       const entry = stored.find((a) => a.id === id);
       if (!entry || entry.secret === undefined) return;
       delete entry.secret;
+      write();
+    },
+    setSmtp: (id, smtp) => {
+      const entry = stored.find((a) => a.id === id);
+      if (!entry) return;
+      entry.smtp = smtp;
+      write();
+    },
+    setName: (id, name) => {
+      const entry = stored.find((a) => a.id === id);
+      if (!entry) return;
+      if (name) entry.name = name;
+      else delete entry.name;
       write();
     },
     remove: (id) => {

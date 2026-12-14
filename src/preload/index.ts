@@ -1,7 +1,7 @@
 // The bridge: one object on `window.mail`, one ipcRenderer.invoke per method.
 // Built into one self-contained CommonJS file: a sandboxed preload can require only `electron`.
 import { contextBridge, ipcRenderer } from 'electron';
-import { CHANNEL, DEV_BLOCKED, DEV_FLAG, DEV_REMOTE_FETCHES, type MailApi } from '../shared/ipc.ts';
+import { CHANNEL, DEV_BLOCKED, DEV_FLAG, DEV_REMOTE_FETCHES, type MailApi, type PaperEvent } from '../shared/ipc.ts';
 
 const mail: MailApi = {
   accounts: () => ipcRenderer.invoke(CHANNEL.accounts),
@@ -17,6 +17,17 @@ const mail: MailApi = {
   remotePicture: (url, request) => ipcRenderer.invoke(CHANNEL.remotePicture, url, request),
   cancel: (request) => ipcRenderer.invoke(CHANNEL.cancel, request),
   openLink: (url) => ipcRenderer.invoke(CHANNEL.openLink, url),
+  papers: () => ipcRenderer.invoke(CHANNEL.papers),
+  savePaper: (input) => ipcRenderer.invoke(CHANNEL.savePaper, input),
+  discardPaper: (id) => ipcRenderer.invoke(CHANNEL.discardPaper, id),
+  seal: (id, leavesAt) => ipcRenderer.invoke(CHANNEL.seal, id, leavesAt),
+  takeBack: (id) => ipcRenderer.invoke(CHANNEL.takeBack, id),
+  send: (id) => ipcRenderer.invoke(CHANNEL.send, id),
+  // the page gets the event only, never ipcRenderer's own event object
+  onPaper: (listener) => void ipcRenderer.on(CHANNEL.onPaper, (_event, paper: PaperEvent) => listener(paper)),
+  outgoing: (id) => ipcRenderer.invoke(CHANNEL.outgoing, id),
+  saveOutgoing: (id, server, request) => ipcRenderer.invoke(CHANNEL.saveOutgoing, id, server, request),
+  setName: (id, name) => ipcRenderer.invoke(CHANNEL.setName, id, name),
 };
 
 contextBridge.exposeInMainWorld('mail', mail);

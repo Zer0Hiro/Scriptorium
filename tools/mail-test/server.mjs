@@ -3,7 +3,8 @@
 // server that counts every request. Nothing in the app may ever reach it.
 //
 //   npm run mail:server   listens on 127.0.0.1:1993 (IMAP over TLS), canary on 1980, mock Google on 1982,
-//                         picture server on 1981
+//                         picture server on 1981, SMTP on 1465 (TLS) and 1587 (STARTTLS)
+//   npm run mail:server -- --files-sent   the SMTP side also files a copy of every letter in Sent
 //   node tools/mail-test/server.mjs --seed 19993   seeds another server there (the Dovecot check)
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -13,16 +14,17 @@ import { fileURLToPath } from 'node:url';
 import hoodiecrow from 'hoodiecrow-imap';
 import { ImapFlow } from 'imapflow';
 import { startOAuthMock } from './oauth.mjs';
+import { startSmtpServer } from './smtp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SAMPLES = path.resolve(HERE, '../picture-samples/source');
 const HOST = '127.0.0.1';
-export const USER = { address: 'alice@scriptorium.test', username: 'alice', password: 's3cret' };
-/** Signs in with an access token only. Hoodiecrow keeps one set of mailboxes, so it reads alice's inbox. */
-export const OAUTH_USER = 'alice@oauth.scriptorium.test';
+import { OAUTH_USER, USER } from './users.mjs';
+export { OAUTH_USER, USER };
 
 /** Oldest first. `seen` letters go in with \Seen. */
 const FIXTURES = [
+  'thread', // first: the newest letters stay as steps 3a to 3c knew them
   'plain-english',
   'russian-koi8r',
   'hebrew-1255',
@@ -201,7 +203,16 @@ export async function seed({ port, canary, pictures = 1981, host = HOST, usernam
  * `plaintext: true` starts a second, cleartext IMAP server without STARTTLS, for the error tests.
  * `oauth` names the SASL mechanisms for access tokens that the TLS server offers.
  */
-export async function startTestServer({ port = 0, canaryPort = 0, picturePort = 0, plaintext = false, oauth = ['XOAUTH2', 'OAUTHBEARER'] } = {}) {
+export async function startTestServer({
+  port = 0,
+  canaryPort = 0,
+  picturePort = 0,
+  smtpPort = 0,
+  smtpStarttlsPort = 0,
+  filesSent = false,
+  plaintext = false,
+  oauth = ['XOAUTH2', 'OAUTHBEARER'],
+} = {}) {
   let hits = 0;
   const canary = createServer((_req, res) => {
     hits++;
@@ -268,6 +279,9 @@ export async function startTestServer({ port = 0, canaryPort = 0, picturePort = 
     plainAt = await listen(plain, 0);
   }
   await seed({ port: imapAt, canary: canaryAt, pictures: picturesAt });
+  // SMTP: TLS from the first byte, and STARTTLS; a letter to alice lands in her inbox
+  const smtp = await startSmtpServer({ port: smtpPort, secure: true, imap, filesSent });
+  const smtpStarttls = await startSmtpServer({ port: smtpStarttlsPort, secure: false, imap, filesSent });
 
   return {
     host: HOST,
@@ -279,13 +293,22 @@ export async function startTestServer({ port = 0, canaryPort = 0, picturePort = 
     pictureHits: () => pictureRequests.length,
     /** The headers of each request the picture server saw, in order, with its path. */
     pictureHeaders: () => pictureRequests.map((r) => ({ ...r })),
-    /** The one access token the IMAP server accepts for this user from now on. */
+    smtpPort: smtp.port,
+    smtpStarttlsPort: smtpStarttls.port,
+    /** What the two SMTP servers took, in order. */
+    smtpMessages: () => [...smtp.messages, ...smtpStarttls.messages],
+    /** The hoodiecrow server, for a test that looks at its folders. */
+    imap,
+    /** The one access token the IMAP and SMTP servers accept for this user from now on. */
     setToken: (user, accessToken) => {
       if (imap.users[user]?.xoauth2) imap.users[user].xoauth2.accessToken = accessToken;
+      if (user === OAUTH_USER) for (const s of [smtp, smtpStarttls]) s.setToken(accessToken);
     },
     close: () =>
       Promise.all([
         new Promise((r) => imap.close(r)),
+        smtp.close(),
+        smtpStarttls.close(),
         plain ? new Promise((r) => plain.close(r)) : null,
         new Promise((r) => {
           canary.closeAllConnections();
@@ -305,16 +328,18 @@ if (runDirectly && process.argv[2] === '--seed') {
   await seed({ port, canary: 1980, pictures: 1981 });
   console.log(`Seeded ${FIXTURES.length + FILLERS + PICTURE_LETTERS} letters into ${HOST} port ${port} as ${USER.username}.`);
 } else if (runDirectly) {
-  const server = await startTestServer({ port: 1993, canaryPort: 1980, picturePort: 1981 });
+  const filesSent = process.argv.includes('--files-sent');
+  const server = await startTestServer({ port: 1993, canaryPort: 1980, picturePort: 1981, smtpPort: 1465, smtpStarttlsPort: 1587, filesSent });
   const mock = await startOAuthMock({ port: 1982, onToken: (email, token) => server.setToken(email, token) });
   console.log(`Scriptorium test mail server on ${server.host} port ${server.port}, TLS (self-signed).`);
   console.log(`Sign in as ${USER.address}: user name ${USER.username}, password ${USER.password}.`);
   console.log(`Mock Google on ${mock.url}. Sign in with Google as ${OAUTH_USER} after starting the app with:`);
   console.log(`  SCRIPTORIUM_OAUTH_MOCK=${mock.url} npm run dev`);
   console.log(`Pictures on port ${server.picturePort}: start the app with SCRIPTORIUM_PICTURE_TEST_ORIGIN=http://${server.host}:${server.picturePort} to fetch from it.`);
+  console.log(`SMTP on port ${server.smtpPort} (TLS) and ${server.smtpStarttlsPort} (STARTTLS)${filesSent ? ', filing a copy of each letter in Sent' : ''}.`);
   console.log(`Canary on port ${server.canaryPort}. Ctrl+C stops them all.`);
   const stop = async () => {
-    console.log(`Canary hits: ${server.canaryHits()}. Picture server hits: ${server.pictureHits()}.`);
+    console.log(`Canary hits: ${server.canaryHits()}. Picture server hits: ${server.pictureHits()}. Letters taken by SMTP: ${server.smtpMessages().length}.`);
     await Promise.all([server.close(), mock.close()]);
     process.exit(0);
   };

@@ -26,6 +26,10 @@ export interface Provider {
   /** Custom domains hosted by the provider are recognised by their MX host. */
   readonly mxSuffix?: string;
   readonly imap: Omit<ServerSettings, 'username'>;
+  /** The outgoing server. Proton has none: Bridge's port is the user's to copy. */
+  readonly smtp?: Omit<ServerSettings, 'username'>;
+  /** `provider`: the provider files the sent copy itself. `check`: look in Sent and append when it is missing. */
+  readonly sentCopy: 'provider' | 'check';
   readonly signIn: SignIn;
   /** Signs in through the browser when a client ID for this provider is configured. */
   readonly oauth?: 'google';
@@ -64,6 +68,8 @@ export const PROVIDERS: readonly Provider[] = [
     domains: oneOf('gmail.com', 'googlemail.com'),
     mxSuffix: 'google.com',
     imap: { host: 'imap.gmail.com', port: 993, security: 'tls' },
+    smtp: { host: 'smtp.gmail.com', port: 465, security: 'tls' },
+    sentCopy: 'provider',
     signIn: { how: 'app-password', provider: 'Gmail', helpUrl: 'https://myaccount.google.com/apppasswords', note: GMAIL_NOTE },
     oauth: 'google',
   },
@@ -72,6 +78,8 @@ export const PROVIDERS: readonly Provider[] = [
     name: 'Apple',
     domains: oneOf('icloud.com', 'me.com', 'mac.com'),
     imap: { host: 'imap.mail.me.com', port: 993, security: 'tls' },
+    smtp: { host: 'smtp.mail.me.com', port: 587, security: 'starttls' },
+    sentCopy: 'check',
     signIn: {
       how: 'app-password',
       provider: 'iCloud',
@@ -85,6 +93,8 @@ export const PROVIDERS: readonly Provider[] = [
     domains: oneOf('fastmail.com', 'fastmail.fm'),
     mxSuffix: 'messagingengine.com',
     imap: { host: 'imap.fastmail.com', port: 993, security: 'tls' },
+    smtp: { host: 'smtp.fastmail.com', port: 465, security: 'tls' },
+    sentCopy: 'check',
     signIn: {
       how: 'app-password',
       provider: 'Fastmail',
@@ -98,6 +108,8 @@ export const PROVIDERS: readonly Provider[] = [
     // yahoo.com and its country domains: yahoo.fr, yahoo.co.uk, yahoo.com.au
     domains: (domain) => /^yahoo\.(?:com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$/.test(domain),
     imap: { host: 'imap.mail.yahoo.com', port: 993, security: 'tls' },
+    smtp: { host: 'smtp.mail.yahoo.com', port: 465, security: 'tls' },
+    sentCopy: 'check',
     signIn: YAHOO,
   },
   {
@@ -105,6 +117,8 @@ export const PROVIDERS: readonly Provider[] = [
     name: 'AOL',
     domains: oneOf('aol.com'),
     imap: { host: 'imap.aol.com', port: 993, security: 'tls' },
+    smtp: { host: 'smtp.aol.com', port: 465, security: 'tls' },
+    sentCopy: 'check',
     signIn: YAHOO,
   },
   {
@@ -112,6 +126,7 @@ export const PROVIDERS: readonly Provider[] = [
     name: 'Proton',
     domains: oneOf('proton.me', 'protonmail.com', 'pm.me'),
     imap: { host: '127.0.0.1', port: 1143, security: 'starttls' },
+    sentCopy: 'check',
     signIn: {
       how: 'bridge',
       note: 'Proton needs Proton Mail Bridge running on this computer. Copy the host, port, user name and password that Bridge shows.',
@@ -123,6 +138,8 @@ export const PROVIDERS: readonly Provider[] = [
     domains: oneOf('outlook.com', 'hotmail.com', 'live.com', 'msn.com'),
     mxSuffix: 'outlook.com',
     imap: { host: 'outlook.office365.com', port: 993, security: 'tls' },
+    smtp: { host: 'smtp.office365.com', port: 587, security: 'starttls' },
+    sentCopy: 'check',
     signIn: { how: 'not-yet', note: 'Microsoft accounts sign in through the browser. Scriptorium cannot do that yet.' },
   },
 ];
@@ -138,10 +155,10 @@ export function providerForMx(mxHost: string): Provider | undefined {
   return PROVIDERS.find((p) => p.mxSuffix !== undefined && endsWithDomain(host, p.mxSuffix));
 }
 
-/** The provider whose IMAP server this is: for the sign-in sentence and Gmail's app-password spaces. */
+/** The provider whose IMAP or SMTP server this is: for the sign-in sentence and Gmail's app-password spaces. */
 export function providerForHost(host: string): Provider | undefined {
   const h = host.toLowerCase();
-  return PROVIDERS.find((p) => p.id !== 'proton' && p.imap.host === h);
+  return PROVIDERS.find((p) => p.id !== 'proton' && (p.imap.host === h || p.smtp?.host === h));
 }
 
 /**
@@ -165,6 +182,8 @@ function mockRow(): Provider {
     name: 'Google',
     domains: oneOf(MOCK_DOMAIN),
     imap: { host: '127.0.0.1', port: 1993, security: 'tls' },
+    smtp: { host: '127.0.0.1', port: 1465, security: 'tls' },
+    sentCopy: 'provider',
     signIn: { how: 'app-password', provider: 'Gmail', helpUrl: 'https://myaccount.google.com/apppasswords', note: GMAIL_NOTE },
     oauth: 'google',
   };

@@ -1,6 +1,7 @@
 // The IPC handlers behind window.mail. Main trusts nothing from the renderer: every call is checked
 // for where it comes from and what it carries, and no handler throws across the bridge.
-import { app, ipcMain, net, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, net, safeStorage, shell } from 'electron';
+import { randomUUID } from 'node:crypto';
 import { promises as dns } from 'node:dns';
 import path from 'node:path';
 import {
@@ -10,15 +11,23 @@ import {
   type KeyringState,
   type LetterRef,
   type MailError,
+  type OutgoingServer,
+  type PaperContent,
+  type PaperId,
   type Picture,
+  type Thread,
   type RequestId,
   type Result,
   type ServerSettings,
 } from '../shared/ipc.ts';
 import { createAccountStore, type Account, type Cipher } from './accounts.ts';
-import { discover } from './discover.ts';
-import { CANCELLED, imapRefusedToken, mapError } from './errors.ts';
-import { createSession, markSeen, readBody, readInbox, readPicture, specialUse, type Credential, type Session, type SpecialUse } from './imap.ts';
+import { cleanName } from '../shared/address.ts';
+import { domainOf, discover, discoverOutgoing, type Network } from './discover.ts';
+import { CANCELLED, imapRefusedToken, mapError, mapSmtpError } from './errors.ts';
+import { createSession, fileSentCopy, markSeen, readBody, readInbox, readPicture, specialUse, type Credential, type Session, type SpecialUse } from './imap.ts';
+import { createOutbox, type Connection } from './outbox.ts';
+import { createPaperStore } from './papers.ts';
+import { sendRaw, verifyServer } from './smtp.ts';
 import { createLimiter, fetchRemote } from './pictures.ts';
 import { authorize, createTokenSource, OAuthFailure, revoke, type OAuthDeps, type TokenSource } from './oauth.ts';
 import { googleOAuth, providerForHost, providerTable, type OAuthProvider } from './providers.ts';
@@ -29,6 +38,8 @@ const BAD_CALL: MailError = { kind: 'unknown', sentence: 'Something went wrong i
 const LINK_SCHEMES = new Set(['https:', 'http:', 'mailto:']);
 const BROWSER_WAIT_MS = 10 * 60_000;
 const PART_NUMBER = /^\d{1,3}(\.\d{1,3}){0,9}$/;
+const QUIT_HOLD_MS = 10_000;
+const MESSAGE_ID_ARG = /^<[^\s<>@]{1,200}@[^\s<>@]{1,200}>$/;
 const refusedByServer = (err: unknown) =>
   typeof err === 'object' && err !== null && (err as { authenticationFailed?: unknown }).authenticationFailed === true;
 
@@ -52,6 +63,34 @@ const server = (v: unknown): ServerSettings | undefined => {
   if (s['security'] !== 'tls' && s['security'] !== 'starttls') return undefined;
   if (!username) return undefined;
   return { host, port, security: s['security'], username };
+};
+const paperId = (v: unknown) => (text(v, 64) && /^[\w-]+$/.test(v as string) ? (v as PaperId) : undefined);
+const isoTime = (v: unknown) => (text(v, 40) && !Number.isNaN(Date.parse(v as string)) ? (v as string) : undefined);
+const thread = (v: unknown): Thread | null | undefined => {
+  if (v === null) return null;
+  if (typeof v !== 'object') return undefined;
+  const t = v as Record<string, unknown>;
+  const inReplyTo = t['inReplyTo'] === null ? null : text(t['inReplyTo'], 500);
+  const refs = t['references'];
+  if ((t['kind'] !== 'reply' && t['kind'] !== 'forward') || inReplyTo === undefined) return undefined;
+  if (!Array.isArray(refs) || refs.length > 100 || !refs.every((r) => typeof r === 'string' && MESSAGE_ID_ARG.test(r))) return undefined;
+  return { kind: t['kind'], inReplyTo, references: refs as string[] };
+};
+const paperContent = (v: unknown): PaperContent | undefined => {
+  if (typeof v !== 'object' || v === null) return undefined;
+  const c = v as Record<string, unknown>;
+  const to = text(c['to'], 20_000, 0);
+  const cc = text(c['cc'], 20_000, 0);
+  const subject = text(c['subject'], 2_000, 0);
+  const body = text(c['text'], 2_000_000, 0); // compose refuses over its own limit, with a sentence
+  const t = thread(c['thread']);
+  return to === undefined || cc === undefined || subject === undefined || body === undefined || t === undefined
+    ? undefined
+    : { to, cc, subject, text: body, thread: t };
+};
+const outgoingServer = (v: unknown): OutgoingServer | undefined => {
+  const parsed = server({ ...(typeof v === 'object' && v !== null ? v : {}), username: '-' });
+  return parsed && { host: parsed.host, port: parsed.port, security: parsed.security };
 };
 const letterRef = (v: unknown): LetterRef | undefined => {
   if (typeof v !== 'object' || v === null) return undefined;
@@ -104,6 +143,11 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
   let browserSignIn: RequestId | null = null;
 
   const clientFor = (a: Account): OAuthProvider | undefined => table.oauthFor(a.server.host)?.client;
+  const network: Network = {
+    fetch: (url, init) => (url.startsWith('https://') ? fetch(url, { ...init, redirect: 'error' }) : Promise.reject(new Error('HTTPS only'))),
+    resolveMx: (d) => dns.resolveMx(d),
+    resolveSrv: (n) => dns.resolveSrv(n),
+  };
 
   const summary = (a: Account): AccountSummary => ({
     id: a.id,
@@ -112,6 +156,7 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
     how: a.how,
     remembered: a.remembered,
     needsSignIn: !secrets.has(a.id) || (a.how === 'google' && !clientFor(a)),
+    name: a.name,
   });
 
   const track = (request: RequestId) => {
@@ -197,6 +242,7 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
     async () => {
       const accounts = store.list();
       for (const a of accounts) if (a.secret !== null && !secrets.has(a.id)) secrets.set(a.id, a.secret);
+      outbox.kick();
       return { accounts: accounts.map(summary), keyring };
     },
     { accounts: [], keyring },
@@ -208,12 +254,6 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
     async (addr, request): Promise<Result<Awaited<ReturnType<typeof discover>>>> => {
       const { signal, done } = track(request);
       try {
-        const network = {
-          fetch: (url: string, init: { signal: AbortSignal }) =>
-            url.startsWith('https://') ? fetch(url, { ...init, redirect: 'error' }) : Promise.reject(new Error('HTTPS only')),
-          resolveMx: (d: string) => dns.resolveMx(d),
-          resolveSrv: (n: string) => dns.resolveSrv(n),
-        };
         return { ok: true, value: await discover(addr, network, signal, table) };
       } catch (err) {
         return { ok: false, error: signal.aborted ? CANCELLED : mapError(err, { server: { host: addr, port: 0 }, online: net.isOnline() }) };
@@ -230,6 +270,7 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
     sessions.set(account.id, session);
     secrets.set(account.id, secret);
     folders.set(account.id, found);
+    outbox.kick(account.id);
     return summary(account);
   };
 
@@ -331,6 +372,8 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
       await disconnect(id);
       secrets.delete(id);
       folders.delete(id);
+      outgoingSearch.delete(id);
+      outbox.removeAccount(id);
       let revoked: boolean | null = null;
       if (account?.how === 'google') {
         revoked = client && secret ? await revoke(client, secret, oauthDeps) : false;
@@ -349,7 +392,9 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
     const tracked = request ? track(request) : null;
     const { account } = found;
     try {
-      return { ok: true, value: (await found.session.run(op, tracked?.signal)) as T };
+      const value = (await found.session.run(op, tracked?.signal)) as T;
+      outbox.fileLater(id);
+      return { ok: true, value };
     } catch (err) {
       if (err instanceof OAuthFailure && err.kind === 'expired') {
         // the sign-in is over: keep the account, drop what no longer works
@@ -364,7 +409,16 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
     }
   };
 
-  handle(CHANNEL.inbox, ([id, r]) => all(accountId(id), requestId(r)), (id, request) => operate(id, request, readInbox), refused);
+  handle(
+    CHANNEL.inbox,
+    ([id, r]) => all(accountId(id), requestId(r)),
+    async (id, request) => {
+      const result = await operate(id, request, readInbox);
+      if (result.ok) searchOutgoing(id); // in the background, so the first letter does not wait for it
+      return result;
+    },
+    refused,
+  );
   handle(
     CHANNEL.body,
     ([id, ref, r]) => all(accountId(id), letterRef(ref), requestId(r)),
@@ -436,7 +490,186 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
     undefined,
   );
 
-  app.on('before-quit', () => {
+  // ---- sending
+  /** Discovery's answer per account, kept until a send through it works and it is stored. */
+  const outgoingSearch = new Map<AccountId, Promise<ServerSettings | null>>();
+  const accountOf = (id: AccountId) => store.list().find((a) => a.id === id);
+  const noServer = (a: Account): MailError => ({
+    kind: 'no-outgoing-server',
+    sentence: `Scriptorium does not know the outgoing mail server of ${domainOf(a.address)}.`,
+  });
+
+  /** Where the account's letters go without asking anyone: stored, or its provider's row. */
+  const knownOutgoing = (a: Account): { server: ServerSettings; stored: boolean } | null => {
+    // an OAuth account sends through the table's host only: never a token to a discovered or typed server
+    const row = a.how === 'google' ? table.oauthFor(a.server.host)?.provider : providerForHost(a.server.host);
+    if (a.how === 'google') return row?.smtp ? { server: { ...row.smtp, username: a.server.username }, stored: false } : null;
+    if (a.smtp) return { server: a.smtp, stored: true };
+    return row?.smtp ? { server: { ...row.smtp, username: a.server.username }, stored: false } : null;
+  };
+  const searchOutgoing = (id: AccountId) => {
+    const a = accountOf(id);
+    if (!a || knownOutgoing(a) || outgoingSearch.has(id)) return;
+    const search = discoverOutgoing(a.address, network, new AbortController().signal, table)
+      .then((found) => (found ? { ...found, username: a.server.username } : null))
+      .catch(() => null);
+    outgoingSearch.set(id, search);
+  };
+  const credentialOf = (a: Account): Credential | undefined => {
+    const secret = secrets.get(a.id) ?? a.secret ?? undefined;
+    return secret === undefined ? undefined : credentialFor(a, secret);
+  };
+
+  const outbox = createOutbox({
+    store: createPaperStore(path.join(app.getPath('userData'), 'papers.json')),
+    clock: {
+      now: Date.now,
+      after: (ms, run) => {
+        const timer = setTimeout(run, ms);
+        return () => clearTimeout(timer);
+      },
+    },
+    online: () => net.isOnline(),
+    notify: (event) => {
+      for (const w of BrowserWindow.getAllWindows()) if (fromOurPage(w.webContents.getURL())) w.webContents.send(CHANNEL.onPaper, event);
+    },
+    account: (id) => {
+      const a = accountOf(id);
+      return a && { address: a.address, name: a.name };
+    },
+    connect: async (id) => {
+      const a = accountOf(id);
+      if (!a) return { ok: false, error: BAD_CALL, wait: false };
+      const credential = credentialOf(a);
+      if (!credential) {
+        return { ok: false, wait: false, error: { kind: 'sign-in-refused', sentence: 'Scriptorium needs the password for this account again. The letter is kept.' } };
+      }
+      const oauth = a.how === 'google' ? { address: a.address, testing: clientFor(a)?.testing ?? false } : undefined;
+      let at = knownOutgoing(a)?.server ?? null;
+      if (!at && a.how === 'password') {
+        searchOutgoing(id);
+        at = (await outgoingSearch.get(id)) ?? null;
+      }
+      if (!at) return { ok: false, error: noServer(a), wait: false };
+      return { ok: true, value: { server: at, credential, ...(oauth ? { oauth } : {}) } satisfies Connection };
+    },
+    deliver: (connection, message) => sendRaw(connection.server, connection.credential, message),
+    worked: (id, connection) => {
+      const a = accountOf(id);
+      if (a && a.how === 'password' && !a.smtp) store.setSmtp(id, connection.server);
+      outgoingSearch.delete(id);
+    },
+    sentCopy: (id) => {
+      const a = accountOf(id);
+      const row = a && (a.how === 'google' ? table.oauthFor(a.server.host)?.provider : providerForHost(a.server.host));
+      // the row's word holds only for the row's own server
+      return row?.sentCopy === 'provider' && a && knownOutgoing(a)?.server.host === row.smtp?.host ? 'provider' : 'check';
+    },
+    file: async (job) => {
+      const found = sessionFor(job.account);
+      if (!found) throw new Error('no session');
+      return found.session.run(async (client) => {
+        let use = folders.get(job.account);
+        if (!use) folders.set(job.account, (use = await specialUse(client)));
+        if (!use.sent) return 'none';
+        return fileSentCopy(client, use.sent, job.messageId, Buffer.from(job.raw, 'base64'), new Date(job.date));
+      });
+    },
+    uuid: randomUUID,
+  });
+  outbox.start();
+
+  handle(CHANNEL.papers, () => [] as [], async () => outbox.papers(), []);
+  handle(
+    CHANNEL.savePaper,
+    ([input]) => {
+      const i = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
+      const id = i['id'] === null ? null : paperId(i['id']);
+      const parsed = all(accountId(i['account']), paperContent(i['content']));
+      return parsed && id !== undefined ? ([{ id, account: parsed[0], content: parsed[1] }] as const) : undefined;
+    },
+    async (input) => (accountOf(input.account) ? outbox.save(input) : refused),
+    refused,
+  );
+  handle(CHANNEL.discardPaper, ([id]) => all(paperId(id)), async (id) => outbox.discard(id), refused);
+  handle(CHANNEL.seal, ([id, at]) => all(paperId(id), isoTime(at)), async (id, at) => outbox.seal(id, at), refused);
+  handle(CHANNEL.takeBack, ([id]) => all(paperId(id)), async (id) => outbox.takeBack(id), refused);
+  handle(CHANNEL.send, ([id]) => all(paperId(id)), (id) => outbox.send(id), refused);
+
+  handle(
+    CHANNEL.outgoing,
+    ([id]) => all(accountId(id)),
+    async (id): Promise<Result<{ server: ServerSettings | null; suggestion: OutgoingServer | null; searching: boolean }>> => {
+      const a = accountOf(id);
+      if (!a) return refused;
+      const known = knownOutgoing(a)?.server ?? null;
+      const search = outgoingSearch.get(id);
+      // a search that has ended is answered at once; one still running says so
+      const settled = search ? await Promise.race([search, new Promise<'running'>((r) => setTimeout(() => r('running'), 0))]) : null;
+      const server = known ?? (settled === 'running' ? null : settled);
+      const loopback = /^(127\.|localhost$|\[?::1\]?$)/.test(a.server.host);
+      const suggestion: OutgoingServer | null =
+        server || a.how === 'google'
+          ? null
+          : loopback
+            ? { host: a.server.host, port: 1025, security: 'starttls' }
+            : a.server.host.startsWith('imap.')
+              ? { host: `smtp.${a.server.host.slice(5)}`, port: 465, security: 'tls' }
+              : null;
+      return { ok: true, value: { server, suggestion, searching: settled === 'running' } };
+    },
+    refused,
+  );
+
+  handle(
+    CHANNEL.saveOutgoing,
+    ([id, srv, r]) => all(accountId(id), outgoingServer(srv), requestId(r)),
+    async (id, typed, request): Promise<Result<null>> => {
+      const a = accountOf(id);
+      if (!a) return refused;
+      // never a token to a typed server
+      if (a.how === 'google') return { ok: false, error: { kind: 'unknown', sentence: 'This account sends through its provider only.' } };
+      const credential = credentialOf(a);
+      if (!credential) return { ok: false, error: { kind: 'sign-in-refused', sentence: 'Scriptorium needs the password for this account again.' } };
+      const settings: ServerSettings = { ...typed, username: a.server.username };
+      const { signal, done } = track(request);
+      try {
+        await verifyServer(settings, credential, {}, signal);
+        store.setSmtp(id, settings);
+        outgoingSearch.delete(id);
+        outbox.kick(id);
+        return { ok: true, value: null };
+      } catch (err) {
+        if (signal.aborted) return { ok: false, error: CANCELLED };
+        return { ok: false, error: mapSmtpError(err, { server: settings, online: net.isOnline(), recipients: '' }).error };
+      } finally {
+        done();
+      }
+    },
+    refused,
+  );
+
+  handle(
+    CHANNEL.setName,
+    ([id, n]) => all(accountId(id), text(n, 400, 0)),
+    async (id, name): Promise<Result<AccountSummary>> => {
+      store.setName(id, cleanName(name));
+      const a = accountOf(id);
+      return a ? { ok: true, value: summary(a) } : refused;
+    },
+    refused,
+  );
+
+  // A letter on its way holds the quit for up to 10 s; a waiting one does not.
+  let quitting = false;
+  app.on('before-quit', (event) => {
+    if (!quitting && outbox.papers().some((p) => p.status.kind === 'sending')) {
+      quitting = true;
+      event.preventDefault();
+      void Promise.race([outbox.idle(), new Promise((r) => setTimeout(r, QUIT_HOLD_MS))]).then(() => app.quit());
+      return;
+    }
+    outbox.stop();
     for (const session of sessions.values()) void session.close().catch(() => undefined);
   });
   return { remoteFetches: () => remoteFetches };

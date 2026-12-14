@@ -100,3 +100,29 @@ describe('the accounts file', () => {
     assert.equal(readFileSync(path.join(path.dirname(file), aside[0]!), 'utf8'), '{ not json');
   });
 });
+
+describe('the outgoing server and the name', () => {
+  it('are stored, read back, and kept when the account signs in again', () => {
+    const file = fresh();
+    const store = createAccountStore(file, working);
+    const { id } = store.save('alice@scriptorium.test', SERVER, PASSWORD, 'password');
+    const smtp: ServerSettings = { host: '127.0.0.1', port: 1587, security: 'starttls', username: 'alice' };
+    store.setSmtp(id, smtp);
+    store.setName(id, 'Alice Liddell');
+    const again = createAccountStore(file, working);
+    again.save('alice@scriptorium.test', SERVER, 'new-password', 'password');
+    const [account] = createAccountStore(file, working).list();
+    assert.equal(account?.id, id);
+    assert.deepEqual(account?.smtp, smtp);
+    assert.equal(account?.name, 'Alice Liddell');
+    assert.equal(account?.secret, 'new-password');
+  });
+
+  it('a step 3a file without them reads as none and an empty name', () => {
+    const file = fresh();
+    writeFileSync(file, JSON.stringify({ version: 1, accounts: [{ id: 'x', address: 'a@b.test', server: SERVER }] }));
+    const [account] = createAccountStore(file, working).list();
+    assert.equal(account?.smtp, null);
+    assert.equal(account?.name, '');
+  });
+});

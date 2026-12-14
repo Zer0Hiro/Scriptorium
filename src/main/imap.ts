@@ -1,6 +1,7 @@
 // IMAP in the main process. No electron imports, so node --test runs it against a local server.
 import { ImapFlow, type MessageStructureObject } from 'imapflow';
-import type { Attachment, Correspondent, Inbox, LetterBody, LetterRef, LetterSummary, Picture, PicturePart, ServerSettings } from '../shared/ipc.ts';
+import type { Attachment, Correspondent, Inbox, LetterBody, LetterHeading, LetterRef, LetterSummary, Picture, PicturePart, ServerSettings } from '../shared/ipc.ts';
+import { MESSAGE_ID } from './compose.ts';
 import { isLoopback, MailFailure } from './errors.ts';
 import { isPicturePart, PART_BYTES_MAX, PictureFailure, pictureName, toPicture } from './pictures.ts';
 import type { TokenSource } from './oauth.ts';
@@ -144,6 +145,27 @@ function textParts(node: MessageStructureObject, parts: TextParts = { plain: nul
   return parts;
 }
 
+const REFERENCES_MAX = 30;
+const people = (list: { name?: string; address?: string }[] | undefined): Correspondent[] =>
+  (list ?? []).filter((p) => p.address).map(correspondent);
+
+/** What a reply or a forward needs. Only ids that pass the strict expression are kept. */
+function headingOf(
+  envelope: { messageId?: string; replyTo?: { name?: string; address?: string }[]; to?: { name?: string; address?: string }[]; cc?: { name?: string; address?: string }[] } | undefined,
+  headers: Buffer | undefined,
+): LetterHeading {
+  const messageId = envelope?.messageId?.trim() ?? '';
+  // the raw References lines, unfolded; each id between angle brackets
+  const references = (headers?.toString('latin1').match(/<[^<>\s]+>/g) ?? []).filter((id) => MESSAGE_ID.test(id));
+  return {
+    messageId: MESSAGE_ID.test(messageId) ? messageId : null,
+    references: references.length > REFERENCES_MAX ? [references[0]!, ...references.slice(-(REFERENCES_MAX - 1))] : references,
+    replyTo: people(envelope?.replyTo),
+    to: people(envelope?.to),
+    cc: people(envelope?.cc),
+  };
+}
+
 /** imapflow has already converted the part to UTF-8. A cut may land inside a character. */
 async function downloadText(client: ImapFlow, uid: number, part: string): Promise<{ text: string; truncated: boolean }> {
   const { content } = await client.download(String(uid), part, { uid: true, maxBytes: BODY_MAX });
@@ -162,10 +184,10 @@ async function downloadText(client: ImapFlow, uid: number, part: string): Promis
 export async function readBody(client: ImapFlow, ref: LetterRef): Promise<LetterBody> {
   return withInbox(client, async () => {
     if (String(client.mailbox && client.mailbox.uidValidity) !== ref.uidValidity) throw new MailFailure('letter-gone');
-    const message = await client.fetchOne(String(ref.uid), { uid: true, bodyStructure: true }, { uid: true });
+    const message = await client.fetchOne(String(ref.uid), { uid: true, bodyStructure: true, envelope: true, headers: ['references'] }, { uid: true });
     if (!message || !message.bodyStructure) throw new MailFailure('letter-gone');
     const parts = textParts(message.bodyStructure);
-    const base = { ref, attachments: parts.attachments, pictures: parts.pictures };
+    const base = { ref, attachments: parts.attachments, pictures: parts.pictures, heading: headingOf(message.envelope, message.headers) };
     if (parts.plain !== null) {
       const plain = await downloadText(client, ref.uid, parts.plain);
       if (/\S/.test(plain.text)) return { ...base, content: { kind: 'text', text: plain.text }, truncated: plain.truncated };
@@ -190,6 +212,22 @@ export async function readPicture(client: ImapFlow, ref: LetterRef, part: string
     if (bytes.length > PART_BYTES_MAX) throw new PictureFailure('picture-too-large');
     return toPicture(bytes);
   });
+}
+
+/**
+ * The copy of a sent letter in Sent, unless the provider filed it already: the server answers the
+ * question each time, so running this twice leaves one copy.
+ */
+export async function fileSentCopy(client: ImapFlow, sent: string, messageId: string, raw: Buffer, date: Date): Promise<'filed' | 'found'> {
+  const lock = await client.getMailboxLock(sent);
+  try {
+    const found = await client.search({ header: { 'message-id': messageId } }, { uid: true });
+    if (found && found.length > 0) return 'found';
+    await client.append(sent, raw, ['\\Seen'], date);
+    return 'filed';
+  } finally {
+    lock.release();
+  }
 }
 
 export async function markSeen(client: ImapFlow, ref: LetterRef): Promise<void> {

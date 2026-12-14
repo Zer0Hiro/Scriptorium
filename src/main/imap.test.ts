@@ -48,14 +48,14 @@ describe('the inbox', () => {
     inbox = await using(createSession(t.settings(), { kind: 'password', password: USER.password }), (s) => s.run(readInbox));
   });
 
-  it('holds the newest 30 of 56, newest first, with the totals', () => {
+  it('holds the newest 30 of 57, newest first, with the totals', () => {
     assert.equal(inbox.letters.length, 30);
-    assert.equal(inbox.total, 56);
-    assert.equal(inbox.unseen, 55);
+    assert.equal(inbox.total, 57);
+    assert.equal(inbox.unseen, 56);
     assert.equal(inbox.letters[0]!.subject, 'You have read this one');
     const uids = inbox.letters.map((l) => l.uid);
     assert.deepEqual(uids, [...uids].sort((a, b) => b - a));
-    assert.equal(inbox.letters.at(-1)!.subject, 'Short note 27');
+    assert.equal(inbox.letters.at(-1)!.subject, 'Short note 28');
   });
 
   it('decodes Russian and Hebrew subjects and names', () => {
@@ -84,6 +84,18 @@ describe('letter bodies', () => {
   });
   after(() => session.close());
   const body = (subject: string) => session.run((c) => readBody(c, bySubject(inbox, subject)));
+
+  it('gives the heading a reply needs', async () => {
+    const { heading } = await body('Friday supper');
+    assert.equal(heading.messageId, '<thread-3@scriptorium.test>');
+    assert.deepEqual(heading.references, ['<thread-1@scriptorium.test>', '<thread-2@scriptorium.test>']);
+    assert.deepEqual(heading.replyTo, [{ name: 'Levy Household', address: 'household@scriptorium.test' }]);
+    assert.deepEqual(heading.to.map((p) => p.address), ['alice@scriptorium.test', 'miriam@scriptorium.test']);
+    assert.deepEqual(heading.cc.map((p) => p.address), ['ruth@scriptorium.test', 'alice@scriptorium.test']);
+    const plain = await body('(no subject)');
+    assert.equal(plain.heading.messageId, '<no-subject@scriptorium.test>'); // the fixture has one
+    assert.deepEqual(plain.heading.references, []);
+  });
 
   it('gives plain text, converted to UTF-8 whatever the charset', async () => {
     const ru = await body('Письмо из Новгорода');
