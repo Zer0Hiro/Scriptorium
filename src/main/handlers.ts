@@ -242,7 +242,6 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
     async () => {
       const accounts = store.list();
       for (const a of accounts) if (a.secret !== null && !secrets.has(a.id)) secrets.set(a.id, a.secret);
-      outbox.kick();
       return { accounts: accounts.map(summary), keyring };
     },
     { accounts: [], keyring },
@@ -414,7 +413,11 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
     ([id, r]) => all(accountId(id), requestId(r)),
     async (id, request) => {
       const result = await operate(id, request, readInbox);
-      if (result.ok) searchOutgoing(id); // in the background, so the first letter does not wait for it
+      if (result.ok) {
+        searchOutgoing(id); // in the background, so the first letter does not wait for it
+        // waiting letters go once the inbox shows the credential works, after the page has said they wait
+        outbox.kick(id);
+      }
       return result;
     },
     refused,
