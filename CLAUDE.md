@@ -94,8 +94,8 @@ No single handwriting font covers all three scripts, so the stack is per script:
 - **Moving parts** are their own nodes with the pivot where the motion needs it (`seal_stamp`, `coffer_lid`, `candle_wax`, `candle_top`). Everything that never moves is merged into one mesh per material, coloured by vertex colour (`COLOR_0`), to save draw calls.
 - **Cut-out edges** use `alphaMode: MASK` (three's `alphaTest` 0.5) with the outline in the base colour's alpha: parchment, quill vane, mat, papers. Their shadows follow the cut.
 - **Budget per asset:** see "Performance budget".
-- **Placeholders (now):** built procedurally in `tools/placeholder-art/` (three.js geometry, canvas-painted textures, seeded, original): `lib.js` (noise, brushes, geometry helpers), `models.js` (writing set), `props.js` (interactive objects), `clutter.js`, `layout.js` (positions, shared with the preview). `npm run art` rebuilds every file and re-renders `preview.png` (the desk at rest), `preview-active.png` (every interactive object active, the seal hovered) and `preview-knock.png` (the door light at its peak and a letter on its way in, for step 5). Each run prints draw calls, triangles, texture memory and how close each interactive object comes to the frame edge. It needs `chromium` on PATH (or `CHROMIUM=/path`).
-  - `node tools/placeholder-art/generate.mjs --only=lamp,desk` rebuilds a subset. `--no-build` only renders. `--shot=name:query:WxH` renders `preview-name.png` with a preview query (`bare`, `ltr`, `state=hover`, `cam=1,-1`, `li=`, `fill=`, `env=`, `exp=`, and for step 5 `door=1.6` and `arrive=0.45`).
+- **Placeholders (now):** built procedurally in `tools/placeholder-art/` (three.js geometry, canvas-painted textures, seeded, original): `lib.js` (noise, brushes, geometry helpers), `models.js` (writing set), `props.js` (interactive objects), `clutter.js`, `layout.js` (positions, shared with the preview). `npm run art` rebuilds every file and re-renders `preview.png` (the desk at rest), `preview-active.png` (every interactive object active, the seal hovered) `preview-knock.png` (the door light at its peak and a letter on its way in, for step 5), `preview-sorts.png` (letters, leaflets and a ribboned letter in the pile, for step 6b) and `preview-keep.png` (a letter in the open coffer and one leaning on the brazier, for step 6a). Each run prints draw calls, triangles, texture memory and how close each interactive object comes to the frame edge. It needs `chromium` on PATH (or `CHROMIUM=/path`).
+  - `node tools/placeholder-art/generate.mjs --only=lamp,desk` rebuilds a subset. `--no-build` only renders. `--shot=name:query:WxH` renders `preview-name.png` with a preview query (`bare`, `ltr`, `state=hover`, `cam=1,-1`, `li=`, `fill=`, `env=`, `exp=`, for step 5 `door=1.6` and `arrive=0.45`, and for step 6 `pile=lflfr` (the kinds in the pile, bottom to top: `l` letter, `r` ribboned letter, `f` leaflet), `keep` and `burn`).
   - `--gpu --shot=bench:bench=200` times 200 whole frames on the machine's real GPU.
 - **Final art (later):** modelled in Blender, exported under the same file names with the same origin, axes, anchor names and rough size. Then replacing the file is the whole swap. Blender sources go in `art-src/`, outside `public/`. When the final files land, delete `tools/placeholder-art/`.
 
@@ -123,6 +123,8 @@ Interactive objects:
 | `brazier.glb` | radius 0.056 (0.072 with handles), 0.052 tall | centre, on the desk | `brazier_bowl`, `brazier_embers` (base colour plus emissive map; raise `emissiveIntensity` to flare). Anchor `embers`. |
 | `candle.glb` | pan radius 0.047, 0.13 to the flame tip | centre of the pan, on the desk | `candle_holder`; `candle_wax` (origin at its own base, `userData.height` 0.088); group `candle_top` holding `candle_wick`, `candle_flame` and anchor `light`. |
 | `letter.glb` | 0.115 x 0.078, 0.004 thick | centre of its underside | `letter_paper`: one folded, sealed letter. The app clones it for the pile. |
+| `letter-ribboned.glb` | as `letter.glb` | centre of its underside | `letter_ribboned_paper`: the same packet tied crosswise with a blue-green silk ribbon under its seal. An important sender's letter. It takes a letter's place in the pile. 29 kB, 164 triangles. See "Step 6b spec". |
+| `leaflet.glb` | 0.075 x 0.11, 0.002 thick | centre of its underside; top of the print toward -Z | `leaflet_sheet`: a printed handbill with a heading, a small woodcut, two columns of print and one fold across the middle. No seal. A newsletter. 35 kB, 12 triangles, texture 300 x 440. See "Step 6b spec". |
 
 Clutter (never interactive):
 
@@ -174,7 +176,7 @@ World position of each object's origin, and its turn about Y in degrees. No scal
 | papers | (0.45, 0, 0.27) | -17 |
 | lens | (0.385, 0.004, 0.232) | -35 |
 
-Letter k of the pile (k = 0 at the bottom) lies at the group's origin plus (dx, k * 0.0042, dz), turned rotY: (0, 0, 12), (0.012, -0.008, -9), (-0.006, 0.006, 24), (0.008, 0.01, -3), (-0.01, -0.004, 15). Show five at most.
+Letter k of the pile (k = 0 at the bottom) lies at the group's origin plus (dx, k * 0.0042, dz), turned rotY: (0, 0, 12), (0.012, -0.008, -9), (-0.006, 0.006, 24), (0.008, 0.01, -3), (-0.01, -0.004, 15). Show five at most. From step 6b each place takes `letter.glb`, `letter-ribboned.glb` or `leaflet.glb`, by what the letter is.
 
 Why things stand where they do:
 
@@ -291,12 +293,12 @@ Must work correctly with Hebrew, Russian, and English: typing, paste, selection,
 
 Target: 60 fps at 1920x1080 on an integrated GPU (Intel UHD / Iris Xe class), in Chromium on Linux.
 
-- Whole scene under 60k triangles and 40 draw calls in the main pass. The budget stands after step 2's art. Measured in the preview (`renderer.info`): 35.5k triangles and 33 draw calls at rest with three letters; 36.3k and 36 with the candle lit and the seal pressed; two more calls with five letters. Next savings if a later step needs room: draw the letters as one `InstancedMesh`, then merge the brass clutter.
+- Whole scene under 60k triangles and 40 draw calls in the main pass. The budget stands after step 2's art. Measured in the preview (`renderer.info`): 35.5k triangles and 33 draw calls at rest with three letters; 36.3k and 36 with the candle lit and the seal pressed; two more calls with five letters. With a pile of five mixed kinds (two letters, two leaflets, a ribboned letter): 35.6k and 35 at rest. With a letter in the open coffer and one leaning on the brazier, over two letters on the pile: 35.7k and 34. The fullest desk step 6 allows is five on the pile, the candle lit, the seal pressed and one travelling letter: 39 calls, counted from these and not measured. Next savings if a later step needs room: draw the letters as one `InstancedMesh`, then merge the brass clutter.
 - The shadow pass adds about 58 draw calls and 97k triangles a frame on top (measured: 91 calls and 133k triangles for a whole frame).
 - Frame time, measured with `--gpu --shot=bench:bench=200`: 9.7 ms median, 11.8 ms at the 95th percentile, three runs within 0.2 ms, at 1920x1080 on an Intel Arc 140V (Lunar Lake, Mesa, ANGLE on Vulkan). At 2880x1620, the 1.5 pixel-ratio case, 12.2 ms. Each frame is what the app draws: quill pass, copy to the 2D canvas, shadow pass, main pass. The Arc 140V is faster than the Iris Xe and UHD chips the target names. Nothing here was measured on those.
 - One shadow-casting light. Its cube shadow map costs six more passes over the scene, which is why the scene stays small. Map size 1024; drop to 512 if frame time slips.
 - No post-processing passes: no depth of field, bloom or SSAO. Glow is a sprite.
-- Textures at most 2048 px on a side, under 64 MB on the GPU in total. Per asset: desk and parchment up to 2048, props up to 1024. Now about 50 MB by the preview's estimate (33 textures, RGBA8 with mipmaps). The models and textures are 5.4 MB on disk.
+- Textures at most 2048 px on a side, under 64 MB on the GPU in total. Per asset: desk and parchment up to 2048, props up to 1024. Now about 50 MB by the preview's estimate (33 textures, RGBA8 with mipmaps), and 51.8 MB (35 textures) with a ribboned letter and a leaflet on the pile. The models and textures are 5.5 MB on disk.
 - Pixel ratio capped: `renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5))`.
 - Render loop on `requestAnimationFrame`; stop it while the window is hidden.
 - Pictures in a letter are baked once, off the main thread, into plates of at most 1060 x 1300 px. The 3D layer never holds an original photograph and never runs a CSS filter. See "Step 3c spec".
@@ -314,8 +316,8 @@ The desk has sound effects for every object the user can act on, and one piece o
   - The run writes spectrograms and waveforms to `tools/audio/preview/`: `sfx.png` and `sfx-wave.png` (every effect in file order, 0.25 s apart), `music.png`, `music-wave.png`, and `music-seam.png` (the last 4 s followed by the first 4 s).
 - `npm run audio:check` decodes every file in headless Chromium, the engine the app runs on. It prints each decoded length, plays the music loop across its seam in an `OfflineAudioContext`, and compares the step at the seam with the steps around it. It needs `chromium` on PATH (or `CHROMIUM=/path`).
 - Files: `lib.js` (noise, filters, reverb, the BS.1770 loudness meter, WAV writer), `effects.js` (one function and one loudness per effect), `music.js` (the score, the instruments, the mix), `generate.mjs`, `check-browser.mjs`.
-- **Format: Ogg Opus, 48 kHz, for everything.** Chromium decodes it without a plugin, and `decodeAudioData` drops the encoder's padding, so a decoded file has exactly the samples that went in (checked for all 23 files, in ffmpeg and in Chromium). That exact length is what makes the music loop. MP3 pads both ends and cannot loop cleanly. WAV would make the music 82 MB. Effects are mono at 64 kbit/s, the music is stereo at 80 kbit/s, both variable bitrate.
-- **Layout:** `public/audio/sfx/<name>.ogg` and `public/audio/music/<name>.ogg`, kebab-case. All of it is 2.9 MB on disk: the music 2.7 MB, the 22 effects 0.2 MB.
+- **Format: Ogg Opus, 48 kHz, for everything.** Chromium decodes it without a plugin, and `decodeAudioData` drops the encoder's padding, so a decoded file has exactly the samples that went in (checked for all 26 files, in ffmpeg and in Chromium). That exact length is what makes the music loop. MP3 pads both ends and cannot loop cleanly. WAV would make the music 82 MB. Effects are mono at 64 kbit/s, the music is stereo at 80 kbit/s, both variable bitrate.
+- **Layout:** `public/audio/sfx/<name>.ogg` and `public/audio/music/<name>.ogg`, kebab-case. All of it is 3.0 MB on disk: the music 2.7 MB, the 25 effects 0.3 MB.
 - **Loudness.** The mix is in the files. The app plays every effect at the same gain, and the number in `effects.js` decides how loud each one is.
   - Effects are measured by their loudest 400 ms (BS.1770 momentary), because most are too short for an integrated reading. Targets run from -21 LUFS (seal, knock) down to -38 LUFS (quill scratch). No effect peaks above -1.5 dBFS.
   - Music: -23 LUFS integrated, loudness range 4.8 LU, true peak -5.5 dBFS (ffmpeg `ebur128`, which agrees with the generator's own meter).
@@ -347,6 +349,9 @@ Measured on the decoded files. "Loudest" is the loudest 400 ms in LUFS, "peak" i
 | `thud.ogg` | 0.75 | 5.3 | -26.0 | -8.2 | Two dull knocks on wood: something was refused. |
 | `knock.ogg` | 2.10 | 13.7 | -21.9 | -7.1 | Three raps on a heavy door across the room. For step 5. |
 | `door.ogg` | 1.90 | 14.3 | -29.0 | -9.1 | The same door opens a hand's width: the latch lifts, then the hinge gives a slow, low creak. In the knock's room. For step 5. |
+| `knock-ring.ogg` | 2.10 | 15.0 | -22.0 | -6.0 | The messenger: two strokes of the iron ring on the same door, 0.36 s apart. The wood answers low and the ring sings over it at 612, 1466 and 2381 Hz. For step 6b. |
+| `leaflet.ogg` | 1.80 | 12.1 | -30.0 | -16.0 | A printed leaf pushed under the door: it scrapes the sill, slides and stops 0.8 s in. For step 6b. |
+| `candle-end.ogg` | 4.34 | 36.8 | -27.0 | -15.4 | The quiet time is over: two strokes of a small bell, A and then D a fifth below, 0.62 s apart, ringing out over 3.5 s. For step 6b. |
 
 There is no lamp sound. The lamp is not an object the user acts on, and a constant flame hiss tires the ear. There is no hover sound for the same reason.
 
@@ -367,7 +372,7 @@ Name the data first. A suggested shape, in `src/sound.ts`:
 type SoundName =
   | 'seal-stamp' | 'seal-rock' | 'letter-pick' | 'letter-lay' | 'letter-open' | 'letter-close'
   | 'candle-light' | 'candle-out' | 'coffer-open' | 'coffer-close' | 'brazier-flare' | 'brazier-burn'
-  | 'quill-dip' | 'quill-scratch' | 'sheet' | 'bell' | 'thud' | 'knock' | 'door';
+  | 'quill-dip' | 'quill-scratch' | 'sheet' | 'bell' | 'thud' | 'knock' | 'door' | 'knock-ring' | 'leaflet' | 'candle-end';
 interface SoundSettings { muted: boolean; master: number; music: number; effects: number; scratch: boolean } // volumes are slider positions, 0 to 1
 interface Sound {
   /** Plays at once or not at all. Never throws, never returns a promise. `pan` is -1 (left) to 1 (right). */
@@ -381,7 +386,7 @@ interface Sound {
 
 **Nothing sounds before the first gesture.** Chromium does not let a page start audio before the user acts, and the app should not want to. Create the context in the first `pointerdown` or `keydown` on `window`, not before. Do not switch the rule off in Electron with `autoplay-policy`: the browser and the shell must behave the same.
 
-**Loading.** After the first frame is drawn, fetch the 22 effect files as `ArrayBuffer`s (0.2 MB). On the first gesture, create the context and decode them. Fetch and decode the music only when it will be heard (not muted, music volume above 0): decoded, it is 82 MB of memory. A sound that is asked for before it is decoded does not play. Never queue it for later: a late sound is worse than none.
+**Loading.** After the first frame is drawn, fetch the 25 effect files as `ArrayBuffer`s (0.3 MB). On the first gesture, create the context and decode them. Fetch and decode the music only when it will be heard (not muted, music volume above 0): decoded, it is 82 MB of memory. A sound that is asked for before it is decoded does not play. Never queue it for later: a late sound is worse than none.
 
 **Music.** Play the decoded buffer through an `AudioBufferSourceNode` with `loop = true`. Do not use an `<audio loop>` element: it leaves a gap at the loop point. Start the music 1.5 s after it is decoded, with a 3 s fade in. When the window is hidden (`visibilitychange`), fade the master gain out over 1 s and call `context.suspend()`. When the window shows again, call `resume()` and fade in over 1 s. A window that is visible but not focused keeps playing.
 
@@ -409,7 +414,8 @@ interface Sound {
 | An account connects for the first time | `bell` |
 | An error sentence appears (sign-in refused, no connection) | `thud`, at most once in 2 s |
 | A letter is delivered (step 5) | `knock`, `door` and `letter-lay`, by the rows in "The delivery on the desk" in "Step 5 spec". Until step 5 is built, nothing plays the first two. |
-| A letter burns (step 6) | `brazier-burn`: the file exists, nothing plays it yet |
+| A letter is kept, burned, taken back or put back (step 6a) | By the rows in "The coffer and the brazier on the desk" in "Step 6a spec". They replace the two rows above for the coffer and the brazier when a letter is open. `brazier-burn` plays when a letter burns. |
+| A messenger, leaflets, the candle's end (step 6b) | `knock-ring`, `leaflet` and `candle-end`, by the rows in "The delivery on the desk" in "Step 6b spec". Until step 6b is built, nothing plays them. |
 
 Each object's animation state machine fires its sounds on its transitions. A sound that has started is never cut off, also when its animation is skipped.
 
@@ -444,7 +450,7 @@ Each object's animation state machine fires its sounds on its transitions. A sou
 
 ### Sound acceptance checks
 
-1. `npm run build` passes. `npm run audio:check` prints 23 files, each with a length, and exits 0.
+1. `npm run build` passes. `npm run audio:check` prints 26 files, each with a length, and exits 0.
 2. A fresh load makes no `AudioContext` and no sound until the first key or click. The console shows no autoplay warning.
 3. After the first gesture the music fades in within 5 s. Left running for 8 minutes, it passes its loop point twice with no click and no gap. The owner checks this by ear.
 4. Each row of the table above plays its sound at its moment. Check with the dev hook's `played` list and by ear.
@@ -463,6 +469,7 @@ Nobody has heard these files. They were made and checked by an agent that cannot
 What nobody can vouch for until the owner listens:
 
 - Whether each effect is recognisable as what it stands for. The paper, fire and creak sounds are filtered noise, and that kind can sound like static.
+- Whether the three sounds of step 6b do what they are for. `knock-ring.ogg` is the knock's wood with four ringing partials over it, faint beside the wood in its spectrogram: whether the ring is heard at all, and whether it tells the messenger from the courier, is open. `leaflet.ogg` is the paper noise of the other effects, longer and further away: it may be static. `candle-end.ogg` is the hand bell's model struck twice, a fourth lower and then an octave lower: whether it is a pleasant end to a quiet hour or a clock is open. Each is one function in `effects.js`.
 - Whether `door.ogg` sounds like a door. It was added for step 5 and is the coffer's hinge model slowed to 20 to 44 pulses a second behind the knock's low-pass filter and reverb. Seen in its spectrogram: the latch in the first 120 ms, at -24.4 dBFS, then 15 to 20 separate pulses up to 0.74 s, at -32.8 dBFS. If the owner rejects it, remove its row from the step 5 timeline: the light and the letter stand without it.
 - Whether the music is pleasant. The notes follow modal practice on paper. Whether the tunes hold up, whether the synthetic recorder is sweet or shrill, and whether the lute sounds like a lute are open.
 - Whether 3 min 33 s of one piece gets tiring over an evening. If it does, the cheap fixes are a lower default music volume or a second piece in `music.js`.
@@ -2145,7 +2152,7 @@ Step 5 adds no dependency.
 
 `src/main/watch.ts`, with no `electron` import. The clock, the online test and the listener are passed in, like the outbox's.
 
-**One connection per account, apart from the operation connection.** The watch selects `INBOX` once and stays there. It runs two commands of its own, a `FETCH` and a `STATUS`, and only after the server reports a new letter. `createSession` of step 3a is not touched: it still serves the inbox, bodies, pictures and the Sent copy, and still logs out after 30 s. An account therefore holds one connection at rest and two for 30 s after an operation. Google's limit is 15 connections for one account. That number is from memory of Google's help page and was not read again for this step.
+**One connection per account, apart from the operation connection.** The watch selects `INBOX` once and stays there. It runs two commands of its own, a `FETCH` and a `STATUS`, and only after the server reports a new letter. `createSession` of step 3a is not touched: it still serves the inbox, bodies, pictures and the Sent copy, and still logs out after 30 s. An account therefore holds one connection at rest and two for 30 s after an operation. Google's limit is 15 for one account. Read on 2026-12-15: "You can add Gmail to up to 15 email clients at a time per account."
 
 ```ts
 /** Every UID below `next` has been handed out. */
@@ -2220,7 +2227,7 @@ new ImapFlow({
 - **The mark moves only to one more than a UID that was fetched.** Never set it from a `UIDNEXT` read after the fetch. A letter that lands between the two would be skipped for good. The first prototype did exactly this.
 - A catch-up that fails at any step changes nothing. The next one fetches the same range.
 - One catch-up runs at a time. A request during a run sets a flag, and the run goes round once more.
-- `fresh` is true when the catch-up was started by `'exists'`, or when any letter's `internalDate` is less than `freshMs` old. Measured: a letter appended with a date one hour back and found on reconnect gives `fresh: false`. A wrong clock on this computer can only turn a knock into a quiet delivery.
+- `fresh` is true when any letter's `internalDate` is less than `freshMs` old. A letter with no `internalDate` counts as fresh when the catch-up was started by `'exists'`. So an hour-old letter that a push finds, one moved into the inbox by another client for example, gets a pat and not a knock. The first text of this spec made every pushed letter fresh. See "What the build changed". Measured: a letter appended with a date one hour back and found on reconnect gives `fresh: false`. A wrong clock on this computer can only turn a knock into a quiet delivery.
 - The summary of a letter is built by the function `readInbox` uses. Move that mapping out of `readInbox` into one exported function. Two mappings would drift.
 - **The inbox fetch shares the mark.** `readInbox` also returns `{ uidValidity, next }`, where `next` is one more than the highest UID it fetched, or 1 for an empty inbox. The `inbox` handler passes it to `watch.start`. So a letter that F5 finds first is never announced again, and a letter that arrives after the first fetch of a launch is above the mark when the watch connects. Measured: a UID claimed first by a stand-in for F5 was not announced by the watch.
 - Nothing about the mark is written to disk. At launch the inbox fetch shows what came while the app was closed, and those letters get no knock.
@@ -2436,7 +2443,21 @@ export function plan(waiting: readonly Arrival[], desk: Desk, now: number): { de
 
 **The account panel** gets one line under "Signed in as {address}", from the watch's state: "Scriptorium is watching for new letters." For `polling`: "{host} cannot announce new letters. Scriptorium looks every 2 minutes." For `reconnecting` and `offline`: "Not connected to {host}. Scriptorium tries again by itself." For `stopped` with an error: the error's sentence. No state change writes to the status line. A reconnect is not news.
 
+### What the build changed
+
+Step 5 is built. The builder departed from this spec in four places, and an independent verifier accepted each. Where the text above says otherwise, these win.
+
+1. **A slip that arrives before a knock's first flight joins that knock.** One `mail:knock -- 3` reaches the page in two announcements, a moment apart. By the table in "The courier" the second would be a `slip` on top of the running ceremony. Instead its letters join the flight of the knock that is still at the door, and the status sentence is said again with the full count. After the first flight has started, 1150 ms in, a `slip` is a `slip` as written.
+2. **Nothing is delivered before the first inbox fetch.** The courier keeps what main announces and decides nothing until the page has an inbox to compare with. Otherwise a reload could knock for a letter and then lay the same letter with the fetch.
+3. **An offline watch reconnects on any tick that finds the network up.** The tick was to kick `online` when two readings in a row showed the network going from down to up. An outage shorter than the 15 s between readings fell between them, and the watch stayed offline until F5. Now every tick that finds the network up wakes the watches that wait for it, and leaves alone a watch that is connected or counting down to a try of its own.
+4. **The test server's `revoke` also changes the IMAP user's token.** Google ends the access tokens with the refresh tokens. The mock ended only the refresh tokens, so the app's access token still opened the mailbox and check 17 could not show the watch stopping.
+
+One more, in the same build: **freshness is the letter's own date.** `internalDate` decides when the server gives one, and the push decides only when it gives none. See "The mark and the catch-up".
+
 ### What step 6 gets
+
+Step 6 is specified: "Step 6a spec" and "Step 6b spec". The list below is what step 5 handed over, kept as the record. Each question is answered there.
+
 
 - **One place to change.** Step 6 rewrites `plan` and adds carriers. The watch, the mark, the contract and the ceremony's state machine stay.
 - **Batching** is `plan` returning no delivery until a round is due, with `again` at the next round. The wait list is already there. Step 6 decides whether it must survive a restart. If it must, the list of references goes in a file and the letters are fetched again by UID.
@@ -2545,6 +2566,741 @@ Not checked in the prototypes, so check first:
 - Whether rebuilding the pile causes a hitch at the moment of delivery. If it does, keep five clones in the scene from the start and show or hide them.
 - `door.ogg` by ear.
 
+## Step 6 in two builds
+
+Step 6 is split, as step 3 was.
+
+- **6a, the coffer and the brazier.** Letters are kept and burned for real. It changes what main does to the server: it moves letters between folders. It adds the folder views, the older letters, and what another device did to the inbox.
+- **6b, the courier's rounds.** Letters come a few times a day, a messenger brings the important ones, and newsletters come as leaflets. The candle holds everything back, has a length setting and rings at its end. It is page-side timing, art and sound, and one header read in main.
+
+Why two: 6a is the one step that removes a letter from the inbox, and it needs its own checks before anything else rides on it. 6b changes when a letter is seen and never touches the server. Neither needs the other. Build 6a first: a delivery in 6b lays a mixed pile, and 6a is what takes letters off it.
+
+## Step 6a spec (the coffer and the brazier)
+
+Goal: the coffer keeps the open letter and the brazier burns it, on the server, with a few seconds in which the letter can be taken back. Each object is also the way into its folder: the coffer shows the kept letters and the brazier the burned ones, and a letter can be put back on the pile from either. The list reaches letters older than the newest 30. A letter read or removed on another device changes on the desk without F5. Read "Step 3a spec" (the contract, IMAP, letters), "The watch" in "Step 5 spec", "Desk objects" and "Sound" first.
+
+Facts marked "measured" were settled by throwaway prototypes on the owner's machine on 2026-12-15 with imapflow 2.12.4, hoodiecrow-imap 3.3.1, the Dovecot container of step 3a and Node 26. The prototypes are not in the repository. Facts marked "read" come from imapflow's source in `node_modules/imapflow/dist/esm`, or from Google's pages read on the same day through a tool that summarises pages, so a word may differ. "Not confirmed" marks what neither gave.
+
+Starting state: steps 1 to 5 are built. The coffer and the brazier play their step 2 stubs. `specialUse` finds the Archive and Trash paths at sign-in and keeps them in memory, and nothing uses them. A letter's reference is `{ uidValidity, uid }` and means the inbox. The watch hears `'flags'` and `'expunge'` and drops them. The inbox is the newest 30 letters.
+
+Step 6a adds no dependency, no model and no sound file.
+
+### What step 6a leaves out
+
+- **More than one letter at a time.** No selection in the list. One letter is kept or burned, the open one.
+- **Conversations.** Keeping a letter keeps that letter, not its thread.
+- **Deleting for good.** Scriptorium never empties the burned letters and never expunges one. The server does that in its own time.
+- **Folders other than the inbox, the kept and the burned.** No Sent view, no Junk view, no labels, no search.
+- **Mark as unread.**
+- **Drafts in the server's Drafts folder.** Decided against: see "Decisions in one place".
+- **A queue of moves.** A letter that cannot be moved now is not moved later.
+
+### Facts
+
+| Fact | Value | Source |
+|---|---|---|
+| A move on a server with MOVE and UIDPLUS | `client.messageMove('4', 'Archive', { uid: true })` resolved in 44 ms on hoodiecrow and 42 ms on Dovecot with `{ path, destination, uidValidity, uidMap }`. `uidValidity` is the destination's, and `uidMap` maps the old UID to the new one. | Measured |
+| A move without MOVE | imapflow copies the letter, flags it `\Deleted` and expunges. With UIDPLUS it sends `UID EXPUNGE` for that UID, and only that letter went. | Read, and measured on hoodiecrow |
+| A move with neither MOVE nor UIDPLUS | imapflow sends a plain `EXPUNGE`. It removed a second letter that another client had flagged `\Deleted` and left in the inbox. | Measured |
+| A move of a UID that is not there | Resolves with `{ path, destination }` and no `uidMap`. No error. | Measured on both servers |
+| A move to a folder that is not there | Resolves `false`. No error is thrown. | Measured on both servers |
+| What an idle second connection hears when a letter is moved out | `'expunge'` with `{ path, seq }` on hoodiecrow. `'expunge'` with `{ path, uid, vanished: true }` on Dovecot, which has QRESYNC. A sequence number alone does not say which letter went. | Measured |
+| What it hears when a letter is read elsewhere | `'flags'` with `{ path, seq, uid, flags }` on both servers. | Measured |
+| When it hears | Hoodiecrow told the idle connection at once. Dovecot told it about 500 ms after the move, with the flag change and both removals together. | Measured |
+| A letter moved into the inbox | The idle connection hears `'exists'`, as for a new letter. On hoodiecrow the event came 40 ms before the move resolved on the other connection. On Dovecot it came 490 ms after. The letter keeps its `internalDate` (hoodiecrow). | Measured |
+| The sequence number of a UID | `client.fetchOne('25', { uid: true }, { uid: true })` gives `seq`. With one earlier letter expunged, UID 25 had `seq` 24, and the sequence range `14:23` gave the ten letters before it. For a UID that is gone it resolves `false`. | Measured |
+| `client.mailboxCreate('Archive')` | `{ path: 'Archive', created: true }`. For a folder that exists: `created: false`, on both servers, with no error. | Measured |
+| **imapflow guesses special-use folders by name** | `client.list()` gives `specialUse` to a folder with no flag from the server when its name is in imapflow's own list of names in many languages, and marks it `specialUseSource: 'name'`. A flag from the server is `'extension'`. A folder named `Archive` made on hoodiecrow came back as `\Archive`. So step 3a's `specialUse` has matched by name all along, against its own rule. | Read, and measured |
+| Gmail, deleting from an IMAP folder | "You can find messages you delete from an IMAP folder in your "All Mail" label in Gmail." The setting behind it: "The action that will be executed on a message when it is marked as deleted and expunged from the last visible IMAP folder", with the values archive, trash and deleteForever. | Read: support.google.com/mail/answer/78892, and the Gmail API's `ImapSettings` page |
+| Gmail's Trash | "After 30 days: The message is permanently deleted." Before that: "You can recover the message from your trash and move it back to your inbox." | Read: support.google.com/mail/answer/7401 |
+| Gmail's special folders | `[Gmail]/All Mail` is flagged `\All` and `[Gmail]/Trash` is flagged `\Trash`. "Gmail treats labels as folders for the purposes of IMAP". | Read: Google's IMAP extensions page |
+| Gmail's connection limit | "You can add Gmail to up to 15 email clients at a time per account." Step 5 gave this number from memory. | Read: support.google.com/mail/answer/7126229 |
+
+Not confirmed, so the owner's check records them:
+
+- That moving a letter from `INBOX` to `[Gmail]/All Mail` takes the Inbox label off and does nothing else. Google's pages describe the delete and the labels, not this move. It follows from them: the letter is already in All Mail, so the move is a copy that changes nothing and a removal from the inbox, which Gmail archives.
+- That moving a letter to `[Gmail]/Trash` puts it in Gmail's Trash whatever the account's IMAP settings say. The settings are about a delete, and this is a move.
+- Whether Gmail answers a move with a `uidMap`. The design works without one.
+- Whether Gmail has QRESYNC. It does not matter: see "What another device did".
+- What iCloud, Fastmail and Yahoo flag as their archive. A server with no flagged archive is asked about once: see "The folders".
+
+### Decisions in one place
+
+| Question | Decision | Why |
+|---|---|---|
+| What the coffer does | Moves the open letter to the folder flagged `\Archive`, or `\All` on Gmail | "Mail and accounts" said so. On Gmail that is archiving. |
+| What the brazier does | Moves the open letter to the folder flagged `\Trash`. Never an expunge. | The letter can be got back, and the server decides when it goes for good. |
+| Undo | The server is not touched for 5 seconds. Z, or "Take it back", ends it. The object pressed again does it at once. | It is the seal's wait again. It fails safe: if Scriptorium closes in those seconds, the letter is where it was. An undo after the move would need the letter's new UID, which not every server gives. |
+| What shows the wait | The coffer's lid stands open with the letter in it. The letter leans on the brazier's rim and the coals rise. | The open lid and the unburnt letter are the countdown. No number ticks. |
+| A server with neither MOVE nor UIDPLUS | Nothing is kept or burned there, and the sentence says why | Measured: the only way left is a plain `EXPUNGE`, and it removed a letter Scriptorium was not asked about. |
+| A folder found by its name, or not found | Scriptorium asks once, then remembers the path | Step 3a's rule was "never match by name", and imapflow matched by name anyway. A guess is fine as a suggestion and wrong as a destination for a delete. |
+| A move that fails | The letter comes back to its list with one sentence. It is not tried again. | A delete that happens an hour later, when the connection is back, is a surprise. A letter still in the inbox is not. |
+| Where a kept letter can be seen | The coffer, with no letter open, shows the kept letters. The brazier shows the burned ones. | The object is the door to its folder. No new control. |
+| Putting a letter back | "Put back on the pile" in the reading bar, for a kept or a burned letter | A burn with no way back inside the app is too hard. It is one more move. |
+| A letter's reference | `{ box, uidValidity, uid }`, with `box` one of `inbox`, `kept`, `burned` | A UID means nothing without its folder. Main turns the box into a path. The page never names a folder. |
+| Letters beyond the newest 30 | "Older letters" at the foot of each list fetches 30 more | Step 3a left it for this step. One call serves the three boxes. |
+| Read or removed on another device | The watch reports a read flag by UID, and reports a removal as "fetch again" | Measured: the flag event names its letter on both servers, and the removal names it on one. |
+| A letter put back on the pile | The watch is hushed for the move, so it is not announced | Measured: the idle connection hears the letter as new, before or after the move resolves. |
+| Drafts in the server's Drafts folder | Not built, and not planned | Step 4 left it for the folder views. They are here, and they do not change the cost: an append and a delete for every save, and a rule for a draft changed in two places. A draft made in another client is often HTML, which the plain editor cannot open as it was written. |
+
+### The contract
+
+Changes to `src/shared/ipc.ts`:
+
+```ts
+/** The three places a letter can be. Main turns each into a folder path. */
+export type Box = 'inbox' | 'kept' | 'burned';
+export interface LetterRef { box: Box; uidValidity: string; uid: number }
+export interface LetterSummary extends LetterRef { /* as before, and: */
+	/** The first recipient, for a row whose sender is the account itself. */
+	to: Correspondent | null;
+}
+/** Thirty letters of a box, newest first. `older`: the box holds letters before these. */
+export interface Page { box: Box; letters: LetterSummary[]; total: number; older: boolean }
+
+/** Whether a box has its folder. `ask`: the user must agree to `path` first, a folder that exists or one to make. */
+export type FolderState = { state: 'ready' } | { state: 'ask'; path: string; exists: boolean };
+export interface AccountSummary { /* as before, and: */
+	folders: { kept: FolderState; burned: FolderState; canMove: boolean };
+}
+
+export type MailErrorKind = /* ... */ | 'cannot-move' | 'no-folder' | 'too-many-moves';
+
+export type MailEvent = /* the step 5 kinds */
+	| { kind: 'read'; account: AccountId; letters: { ref: LetterRef; seen: boolean }[] } // read or unread elsewhere
+	| { kind: 'changed'; account: AccountId };                                          // removed elsewhere: fetch the inbox quietly
+
+export interface MailApi {
+	/* ... */
+	/** The newest 30 of a box, or the 30 before `before`. */
+	letters(id: AccountId, box: Box, before: LetterRef | null, request: RequestId): Promise<Result<Page>>;
+	/** Moves one letter. `moved` is its reference in `to`, when the server told. */
+	move(id: AccountId, ref: LetterRef, to: Box, request: RequestId): Promise<Result<{ moved: LetterRef | null }>>;
+	/** The user agreed to the folder that `folders` asked about: use it, or make it. */
+	confirmFolder(id: AccountId, box: 'kept' | 'burned', request: RequestId): Promise<Result<AccountSummary>>;
+}
+```
+
+- `box` is new in every reference, so `body`, `markSeen`, `picture` and `announce` take it with no change to their own shape. The page's `key` becomes `box:uidValidity:uid`. Every reference the inbox, the watch and the notification make has `box: 'inbox'`.
+- `inbox` stays as it is. It is the pile's fetch and it gives the watch its mark. `letters(id, 'inbox', before, ...)` is for the older pages only.
+- Main checks `box` and `to` against the three names, as it checks every argument. No folder path ever crosses the bridge toward main. The one path that crosses toward the page is the `path` in `ask`, to be shown as text.
+- `move` refuses `to` equal to `ref.box`.
+- No event carries a body, as before.
+
+### Moving in the main process
+
+`src/main/imap.ts` gets three functions. `withInbox` becomes `withBox(client, path, work)`, and `readBody`, `readPicture` and `markSeen` take the path of the reference's box.
+
+```ts
+/** What the server offers for moving one letter alone. */
+export function canMove(client: ImapFlow): boolean; // MOVE or UIDPLUS
+export async function moveLetter(client: ImapFlow, from: string, ref: LetterRef, to: string, toBox: Box): Promise<LetterRef | null>;
+export async function readPage(client: ImapFlow, path: string, box: Box, before: LetterRef | null): Promise<Page>;
+```
+
+**`moveLetter`**, under the lock of `from`:
+
+1. Compare `client.mailbox.uidValidity` with the reference. A difference is `letter-gone`.
+2. `client.fetchOne(String(uid), { uid: true }, { uid: true })`. `false` is `letter-gone`. This is the one way to know the letter is there: a move of a missing UID resolves like a move that worked (measured).
+3. `client.messageMove(String(uid), to, { uid: true })`. `false` is `no-folder`: the destination went. An object is success.
+4. With a `uidMap`, return `{ box: toBox, uidValidity, uid }` from it. Without one, return `null`.
+
+- Never call `messageDelete`, and never set `\Deleted`. The one expunge in the app is the `UID EXPUNGE` inside imapflow's own fallback, on a server with UIDPLUS and no MOVE.
+- `canMove` is read once, when the folders are read, and kept with them. With it false, `move` returns `cannot-move` and sends nothing.
+- A move is not retried. Whatever fails goes back through step 3a's error table.
+- **Rate limit**, in memory in main: 60 moves in any minute for one account. The 61st returns `too-many-moves`. A person never meets it. A hostile page that got through all of step 3a could put 60 letters a minute in Trash, where they stay for the server's 30 days. It could not expunge one.
+
+**`readPage`**, under the lock of the folder:
+
+- `before` null: the newest 30 by sequence, as `readInbox` does.
+- `before` set: find its sequence number with `fetchOne`, then fetch the range of the 30 before it. If that UID is gone, `client.search({ uid: '1:' + (before.uid - 1) }, { uid: true })` and take the last 30.
+- `older` is whether the lowest sequence number fetched is above 1. `total` is `client.mailbox.exists`.
+- The summaries are made by `summarise`, with the box. `to` is the first address of the envelope's `to`.
+- An empty folder gives an empty page.
+
+**The folders.** `specialUse` keeps `specialUseSource` with each path. A box is `ready` when its folder was flagged by the server (`'extension'`), or the user has agreed to it before.
+
+- Kept: `\Archive`, else `\All`. Burned: `\Trash`.
+- Found by name only: `{ state: 'ask', path, exists: true }`.
+- Not found: `{ state: 'ask', path: 'Archive', exists: false }`, or `'Trash'`. The name is the plain English one. The user is shown it before anything is made.
+- `confirmFolder` calls `client.mailboxCreate(path)` when the folder does not exist, which is safe to repeat (measured: `created: false` the second time), then stores the path. `accounts.json` gets one more optional field per account, `folders: { kept?: string; burned?: string }`, and its version stays 1. `save` must keep it when an account signs in again.
+- A stored path that the server no longer has is `ask` again.
+- The page asks in the object's own words: see "The coffer and the brazier on the desk".
+
+**The watch.** `src/main/watch.ts` gets two events and one method.
+
+```ts
+export type WatchEvent = /* ... */
+	| { kind: 'read'; letters: { uid: number; seen: boolean }[] }
+	| { kind: 'changed' };
+export interface Watch { /* ... */
+	/** A letter is about to be moved into the inbox by this app: announce nothing until `release`. */
+	hush(): { release(mark: Mark | null): void };
+}
+```
+
+- `'flags'` with a `uid`: collect `{ uid, seen }` for 300 ms and emit one `read`. Without a `uid`: treat it as an expunge.
+- `'expunge'`, with a UID or without: emit `changed` 1 s after the last one, and at most once in 5 s. The page then fetches the inbox, which is the one way that works on every server.
+- The app's own `markSeen` comes back as a `read` for a letter the page already shows as read. The app's own move out of the inbox comes back as a `changed`, and the fetch it causes shows what the page already shows. Both are harmless and are not filtered.
+- **`hush`.** The `move` handler calls it before a move whose `to` is `inbox`. While hushed, `'exists'` only sets the flag that a catch-up is wanted. After the move the handler calls `release` with a mark one above the new UID, or with `null` when the server gave no `uidMap`. With `null` the watch reads `client.mailbox.uidNext` on its own connection and takes that as the mark. Then the catch-up runs if it was wanted. A hush ends by itself after 10 s.
+- A real letter that arrives inside a hush with a UID below the new mark is not announced. It is in the inbox at the fetch that follows the move. This is the one case where a letter gets no knock, and it needs a letter to arrive in the same second as a put-back.
+
+**Handlers.** `letters`, `move` and `confirmFolder` run on the operation session, one at a time with everything else. `move` answers `no-folder` when the destination's box is `ask`. After a move into the inbox, the page fetches the inbox, which passes the mark to the watch as every inbox fetch does.
+
+### Errors as plain sentences
+
+| Kind | Sentence |
+|---|---|
+| `cannot-move` | "{host} cannot move one letter without disturbing others. Scriptorium does not keep or burn letters on this server." |
+| `no-folder` | "The folder for {kept / burned} letters is gone from {host}. Press the {coffer / brazier} again to choose one." |
+| `too-many-moves` | "Scriptorium moves 60 letters a minute at most. Wait a moment." |
+| `letter-gone`, for a move | "This letter is no longer where it was. Another device moved or deleted it." The page fetches the list again. |
+| `offline`, for a move | "No connection. The letter from {name} was not {kept / burned}." |
+| any other | Step 3a's sentence, then "The letter from {name} was not {kept / burned}." |
+
+### The coffer and the brazier on the desk
+
+`src/moving.ts` holds the wait as one discriminated union, as `src/papers.ts` holds the seal's.
+
+```ts
+type Moving =
+	| { kind: 'idle' }
+	| { kind: 'held'; letter: LetterSummary; to: 'kept' | 'burned'; until: number } // the server has not been asked
+	| { kind: 'going'; letter: LetterSummary; to: 'kept' | 'burned' };              // main is moving it
+```
+
+**What each object does.** The label says what a press would do now.
+
+| The page shows | Coffer: label, and on activation | Brazier: label, and on activation |
+|---|---|---|
+| The draft, the sheet, or a list | "Coffer: kept letters". Shows the kept letters. | "Brazier: burned letters". Shows the burned letters. |
+| A letter from the pile | "Coffer: keep this letter". Keeps it. | "Brazier: burn this letter". Burns it. |
+| A kept letter | "Coffer: kept letters". Shows the list. | "Brazier: burn this letter". Burns it. |
+| A burned letter | "Coffer: keep this letter". Keeps it. | "Brazier: burned letters". Shows the list. |
+| Its own letter is held | "Coffer: keep it now". Moves it at once. | "Brazier: burn it now". Moves it at once. |
+| No bridge, or no account | Step 2's stub and sentence. | Step 2's stub and sentence. |
+| The box is `ask` | See below. | See below. |
+| `canMove` is false | `thud`, the `cannot-move` sentence. The lists still open. | The same. |
+
+- Keys, while `#letter` or the reading bar has focus, by `event.code`: E keeps, Delete burns, Z takes back. Ctrl+Z takes back too. They do what the objects do.
+- **Asking for a folder.** The first activation says, and holds for 5 s: "{host} marks no folder for kept letters. Press the coffer again to use the folder {path}." With `exists` false: "to make one named {path}." For the brazier: "for burned letters", "Press the brazier again". A second activation within 5 s calls `confirmFolder`, and then does what was asked. It is the two-step of "Remove this account". `seal-rock` plays on the first.
+
+**Keeping or burning.** Everything in this list happens inside the click or key handler.
+
+1. A letter already held is moved at once: one letter waits at a time.
+2. The letter leaves the list of its box on the page. If it was unread in the inbox, the count and the pile change. The page shows the list it came from.
+3. The status line says, and holds it for the wait: "The letter from {name} is in the coffer. Z takes it out again." Or: "The letter from {name} is at the coals. It burns in 5 seconds. Z takes it back."
+4. A strip `#held`, plain DOM at the bottom centre above the status line, like the seal's strip, shows one button: "Take it out" or "Take it back".
+5. The state is `held`, with `until` 5 s away by the clock (`Date.now()`), and a `setTimeout` for the end.
+
+**The end of the wait**, or the same object pressed again 600 ms or more after the first press: the state is `going`, `move` is called, and the commit animation plays. The status line says "The letter from {name} is kept." or "The letter from {name} is burned."
+
+- When `move` answers with an error: the letter is back in its list, the sentence shows with `thud`, held 10 s. The travelling letter is taken off the desk with no animation.
+- When it answers well and the box was the inbox, nothing more happens. The watch will send `changed`, and the fetch agrees with the page.
+- Opening a letter or writing does not stop the wait. The strip stays.
+- If Scriptorium closes in the wait, nothing was moved, and nothing says so at the next launch: the letter is in its list.
+- With the window hidden the wait ends on time and the letter is moved. The user asked for it.
+
+**Taking it back:** the letter is in its list again, where it was, read or unread as it was. `letter-pick` plays. The status line says "The letter from {name} is back." The state is `idle`.
+
+**The travelling letter.** One more clone of `letter.glb`, in the scene only while a letter is held or going. It casts and receives like the rest.
+
+- It starts at its box's object and ends at the other's. The inbox is the top of the pile, one rise above the top slot. Kept is inside the coffer: coffer-local (0, 0.034, 0.004), turned -9 degrees about X and 6 about Y. Burned is the brazier's rim: brazier-local (0.01, 0.026, 0.083), rotation order YXZ, 42 degrees about X and -12 about Y. There its far edge rests on the near rim and its near edge on the desk.
+- `tools/placeholder-art/preview-keep.png` shows both rest places in one frame. On the coals themselves the letter hid them and left the frame (reach 1.02). On the rim the brazier's reach stays 0.957 and the coffer's is 0.921 with the lid open.
+- The flight takes 550 ms with the ease of step 5's flight. Between the pile and the brazier it bends to the right of the lamp, through (-0.19, 0.12, 0.02): the straight line cuts the lamp's font. Between the pile or the brazier and the coffer it crosses the page at 0.1 m up.
+- **Over the page it is drawn above the text.** The text layer is above the WebGL canvas, so a letter in the main pass alone would pass under the ink. While its x is between -0.19 and 0.19, enable layer 1 on it, the quill's layer. The quill pass then draws it on the top canvas, as it draws the quill.
+- The letters object, the coffer and the brazier keep their boxes: compute each button's box without the travelling letter, as step 5 does for a letter in the air.
+
+**The coffer's timeline**, from the press at 0 ms:
+
+| At | What happens |
+|---|---|
+| 0 ms | `coffer-open`. The lid goes to -35 degrees in 300 ms. The letter starts its flight. |
+| 550 ms | The letter is in the coffer. `letter-lay`. |
+| the wait | The lid stands open. |
+| the commit | `coffer-close`. The lid closes in 300 ms. The letter is taken away when it is shut. |
+| taken back | `letter-pick`. The letter flies back in 450 ms. Then the lid closes, with `coffer-close`. |
+
+**The brazier's timeline:**
+
+| At | What happens |
+|---|---|
+| 0 ms | The letter starts its flight. |
+| 550 ms | The letter leans on the rim. `brazier-flare`. The coals rise: `emissiveIntensity` to 1.6, the glow sprite to 0.26 m and opacity 0.45, over 400 ms, and stay there. |
+| the commit | `brazier-burn`. The letter tips onto the `embers` anchor in 300 ms. Then, over 1.5 s, on a material of its own: its colour goes to `#140b06`, its `emissive` `#ff5a1e` rises to 1.2 and falls to 0, and it shrinks to 0.35 of its size. Then it is taken away. The coals flare as in step 2 and fall back to rest over 1.2 s. |
+| taken back | `letter-pick`. The letter flies back in 450 ms. The coals fall to rest over 800 ms. |
+
+- A burning letter is on the coals for 1.8 s, shrinking, and its far edge may leave the frame for a moment. That is accepted: it is not a control.
+- Any key in the editor, Escape, or the same object activated again ends the running animation at its end state, by the rule of "Desk objects". It does not end the wait. A sound that has started plays out.
+- With `prefers-reduced-motion`: no flight, no lid swing and no shrinking. The letter is at its rest place at once, the lid is open at once, and at the commit the letter is gone at once. The coals still rise and fall. The sounds play at the same moments, by the rule of "Sound".
+
+**Sound.** No new file. These rows join the table in "Sound in the app":
+
+| Moment | Sound |
+|---|---|
+| A letter is kept | `coffer-open` at once, `letter-lay` when it lands, `coffer-close` at the commit |
+| A letter is put at the coals | `brazier-flare` when it reaches the rim |
+| A letter burns | `brazier-burn`, at the commit |
+| A letter is taken back, or put back on the pile | `letter-pick`. From the coffer, `coffer-close` after it. |
+| A press that is refused, or asks for a folder | `seal-rock` for the question, `thud` for an error sentence |
+| The coffer or the brazier opens its list | `coffer-open`, or `brazier-flare`, with step 2's animation |
+
+### The lists
+
+`#letter` shows one of three lists. The inbox list is step 3a's.
+
+- Headings: "30 of 412 letters", "Kept letters: 30 of 2,140", "Burned letters: 12". Under the burned heading, at 40 px: "The mail server throws these away for good after a while. Gmail does it after 30 days."
+- The inbox list keeps "Look for new letters". The other two have "Look again".
+- At the foot of each, while `older` is true: a button "Older letters". It appends the next 30 and keeps the scroll place. The counter of the reading bar counts what is loaded: "31 of 60".
+- F5 and "Look for new letters" bring the inbox list back to the newest 30.
+- A row whose sender is the account's own address reads "You, to {name}" in place of the sender. On Gmail the kept letters are All Mail, which holds every letter of the account, sent ones and the inbox's too.
+- An unread row has its dot in all three.
+- The lists of kept and burned letters are fetched when shown and kept in memory for the session. A move changes them on the page at once.
+- The pile is the inbox only.
+
+**A kept or burned letter on the page** is read like any letter: body, pictures, reply, forward. Opening it marks it read. The reading bar gets one more button, after "Forward" and only for these two boxes: "Put back on the pile" (P, by `event.code`). It moves the letter to the inbox at once, with no wait, since nothing is lost by it: `letter-pick`, a travelling letter from the object to the pile, "The letter from {name} is back on the pile.", and the inbox is fetched.
+
+"Newer" and "Older" leaf through the loaded letters of the box the letter is in.
+
+### What another device did
+
+- `read`: the page sets `seen` on the letters it holds, in any list. The count and the pile follow. No sound and no sentence.
+- `changed`: the page fetches the inbox as F5 does, with no sound and no sentence whatever it finds. A letter that is open stays open. Its body is in memory. A press on the coffer or the brazier for a letter that went answers `letter-gone`.
+- Both are ignored for an account that is not the one shown.
+- Until step 6b, a `changed` fetch also brings in what the courier holds, by step 5's rule that a fetch is the truth. The hold is 30 s at most there, so nothing is seen of it. Step 6b changes the rule.
+
+### Security
+
+- Main moves letters between three folders it found itself. The renderer names a box, never a path.
+- The one new destructive power is the move to Trash, at 60 a minute. Nothing in the app can empty Trash or expunge a letter.
+- A folder is made only after the user saw its name and pressed again.
+- `detail` strings and the `path` in `ask` come from a server. Show them as text.
+- Logs get the kind of move, the box names and the error's `code`. Never a subject, an address or a folder's name.
+
+### Testing
+
+**The test server.** `tools/mail-test/server.mjs` gets:
+
+- `MOVE` in hoodiecrow's plugins. It has been absent, so every move so far would have gone by imapflow's fallback.
+- `startTestServer({ move: false })` and `({ uidplus: false })` leave each out. `({ folders: 'named' })` makes Archive and Trash with no special-use flag, and `({ folders: 'none' })` makes neither.
+- Run by hand: `--no-move`, `--no-uidplus`, `--folders=named`, `--folders=none`.
+- `server.readElsewhere(uid)` and `server.removeElsewhere(uid)` do to the inbox what another client would: set `\Seen`, and expunge. They use a client of their own.
+- `tools/mail-test/knock.mjs`: `--read-newest` marks the newest unread letter read, and `--remove-newest` expunges the newest letter, both over IMAP as another device.
+
+**`npm test` gains:**
+
+- `imap.test.ts`:
+  - `moveLetter` from the inbox to Archive: the inbox no longer has the letter, Archive has it with its text, and the reference returned opens it there.
+  - The same with `move: false`: it works, and a second letter flagged `\Deleted` by another client is still in the inbox.
+  - With `move: false` and `uidplus: false`: `canMove` is false.
+  - A UID that is not there, and a wrong `uidValidity`: `letter-gone`, and the folders are as they were.
+  - A destination deleted behind the app's back: `no-folder`, and the letter is still in the inbox.
+  - `readPage`: the newest 30 of the inbox equal `readInbox`'s letters. The page before the oldest of them holds the next 30 and `older` true. The last page has `older` false. A page before a UID that was expunged still comes. An empty folder gives no letters.
+  - `specialUse` with `folders: 'named'` gives `ask` with `exists` true for both boxes. With `'none'`, `ask` with `exists` false. `confirmFolder` twice makes one folder.
+  - `readBody`, `markSeen` and `readPicture` on a kept letter.
+- `watch.test.ts`:
+  - `readElsewhere` gives one `read` event with that UID and `seen` true, and no `arrived`.
+  - `removeElsewhere` on three letters in a row gives one `changed`.
+  - A letter moved from Archive to the inbox inside a `hush` is not announced, with a `uidMap` and with `uidplus: false`. A letter delivered after the release is announced.
+  - A hush that is never released ends after its limit (cut to 300 ms).
+- `accounts.test.ts`: `folders` reads back, and survives a second sign-in.
+- `errors.test.ts`: the new sentences.
+- `src/main/moving.test.ts` runs the pure part of `src/moving.ts`: a second keep moves the first at once; taking back returns to `idle` with nothing sent; the second press sooner than 600 ms does nothing.
+
+Tests assert what a caller sees and what the server holds afterwards. None reaches into imapflow.
+
+**The realism check with Dovecot**, once by hand with the container of step 3a: keep a letter, burn a letter, put one back, and run `--read-newest` and `--remove-newest` against port 19993. Dovecot has QRESYNC, so it is the server where removals come with a UID.
+
+**Dev hook.** `window.scriptorium.moving`: `state`, `wait(ms)` (the length of the wait for this session), and `folders` (the account's). `window.scriptorium.mail` gains `move(uid, to)` and `page(box)`.
+
+### Work order
+
+Suggested files. Main: changes to `imap.ts`, `watch.ts`, `accounts.ts`, `errors.ts` and `handlers.ts`. Shared: `ipc.ts`. Preload: the three channels. Renderer: `moving.ts`, and changes to `objects.ts`, `reading.ts`, `mail.ts`, `scene.ts`, `main.ts`, `index.html` and `style.css`. Tools: `tools/mail-test/server.mjs` and `knock.mjs`.
+
+Each unit ends in something that can be run.
+
+1. `box` in the reference, through the contract, main and the page. Nothing new shows. Every test of steps 3a to 5 passes.
+2. The test server's additions, then `moveLetter`, `canMove`, `readPage` and the folders, with their tests.
+3. The watch's `read`, `changed` and `hush`, with their tests. The page takes `read` and `changed`.
+4. The handlers and the preload. A letter can be moved from the dev hook.
+5. The three lists, "Older letters" and "Put back on the pile".
+6. The wait: `moving.ts`, the two objects, the strip, the keys, the sentences.
+7. The travelling letter and the two timelines, in motion and with reduced motion.
+8. Asking for a folder.
+
+### Step 6a acceptance checks
+
+Run 2 to 17 in Electron with `SCRIPTORIUM_USER_DATA` set to an empty temporary folder, `npm run mail:server` running, and `npm run dev`. Sign in as `alice@scriptorium.test`.
+
+1. `npm run build` and `npm test` pass. Every test of steps 3a to 5 still passes.
+2. With the draft on the page, the coffer's label is "Coffer: kept letters" and a press shows an empty list of kept letters. The brazier shows the burned ones.
+3. Open a letter and press the coffer: the lid opens, a letter flies from the pile across the page, above the text, and lies in the coffer. The list shows without that letter, the count is one lower, the status line names the sender, and "Take it out" shows. After 5 s the lid closes. The server's Archive holds the letter and its inbox does not.
+4. Open a letter and press the brazier: the letter flies round the lamp and leans on the rim, as in `preview-keep.png`, and the coals rise. After 5 s it tips in, burns and is gone, with `brazier-burn`. The server's Trash holds it.
+5. In each wait, Z brings the letter back to its place in the list, unread if it was unread, and the server's log shows no move. So does the button. A second press on the object after one second moves it at once. A double click does not.
+6. A key typed at any moment of checks 3 and 4 appears with no delay. With `prefers-reduced-motion` nothing travels or swings, and the sounds, the sentences and the server's state are the same.
+7. Quit during a wait. At the next launch the letter is in the inbox.
+8. Keep one letter, and burn another within the first one's wait: the first is moved at once, and both are where they belong.
+9. The coffer with no letter open lists the kept letter. Opened, it reads as it did, with its pictures. "Put back on the pile" returns it: the inbox holds it, no knock sounds, and the status line says it is back. The same from the burned list.
+10. E, Delete, Z and P do what the objects and buttons do, with the keyboard layout set to Russian and to Hebrew. They do nothing while the draft has focus.
+11. "All letters" ends in "Older letters". Two presses give 90 rows, the newest first, with no row twice. The counter of an open letter counts them. F5 brings the list back to 30.
+12. `npm run mail:knock -- --read-newest`: the newest unread row loses its dot and the count falls, with no sound, within 3 s. `-- --remove-newest`: the row goes, within 3 s, with no sound and no sentence.
+13. Stop the mail server, then keep a letter: after the wait the letter is back in the list with "No connection. The letter from ... was not kept." and `thud`.
+14. With the server started with `--folders=named`: the coffer asks to use the folder Archive, and a second press keeps the letter. After a restart of the app it does not ask again. With `--folders=none`: it asks to make one, and the server then has it.
+15. With `--no-move`: checks 3 and 4 pass. With `--no-move --no-uidplus`: the coffer and the brazier say that the server cannot move one letter, and nothing is moved. The lists still open.
+16. `renderer.info` with a letter held and five on the pile, the candle lit and the seal pressed: under 40 draw calls. Frame time inside the budget during both timelines. Say which GPU.
+17. Steps 1 to 5 still hold: step 2's checks 3 to 10, step 3a's 7 to 14, step 4's 16 and 17, step 5's 2 to 8.
+18. The Dovecot check, as "Testing" says.
+19. **The owner's check, with a real Gmail account.** Nobody else can run it. Use a normal profile. Have Gmail open on the web beside it.
+    1. Open a letter you can lose and press the coffer. Wait for the lid. In Gmail the letter is out of the inbox and in All Mail, with its labels as they were. Write down anything else that changed.
+    2. Press the coffer with no letter open. The list is All Mail: say whether seeing your sent letters there, as "You, to ...", is right or a nuisance.
+    3. Open the kept letter and choose "Put back on the pile". In Gmail it is in the inbox again. No knock sounded.
+    4. Open another letter and press the brazier. In Gmail it is in Trash, and not in All Mail.
+    5. Press the brazier with no letter open, open that letter, and put it back. In Gmail it is in the inbox.
+    6. Burn a letter and press Z while it leans on the rim. Nothing changed in Gmail.
+    7. On the phone, read a letter and archive another. Within a few seconds the desk shows the first as read and loses the second, in silence.
+    8. In "All letters", press "Older letters" three times. Say how long each took.
+    9. If you have an iCloud, Fastmail or Yahoo account: press the coffer and the brazier once each, and write down whether either asked for a folder and which name it showed.
+
+Not checked in the prototypes, so check first:
+
+- Everything under "Not confirmed" in "Facts".
+- The two timelines in motion. `preview-keep.png` shows the two rest places and nothing moving. Whether the bend round the lamp clears its chimney, whether 0.1 m is high enough over the page, and how the shrinking letter looks on the coals are for the builder's eye. Each is one number.
+- Whether a letter on the quill's layer is drawn over the text cleanly at the page's edge, where it changes layers. If it pops, keep it on both layers for the whole flight to or from the coffer and accept that it is drawn over the coffer's front wall for its last 100 ms.
+- A material of its own for the burning letter: that cloning the material once costs no hitch. If it does, make the clone when the letter starts its flight.
+- Draw calls with everything on the desk at once. Counted from the preview's numbers it is 39. See "Performance budget".
+- Whether a `changed` fetch every time the app itself moves a letter is seen as a flicker in the list. If it is, skip the next `changed` that follows a move of the app's own within 3 s.
+- How long `readPage` takes on a Gmail All Mail folder with a hundred thousand letters. It asks for 30 by sequence number, which should not depend on the size.
+- What a real server says when a folder is full or over quota. It goes through `unknown` with the server's words.
+
+## Step 6b spec (the courier's rounds)
+
+Goal: letters come to the desk a few times a day, in one delivery, not one by one. A letter from a sender the user called important comes at once, by a messenger with a knock of his own. A newsletter comes as a leaflet under the door, with no knock at all. While the candle burns nothing comes. The candle has a length the user chooses, and a bell at its end. Read "The courier" and "The delivery on the desk" in "Step 5 spec" first: this step rewrites `src/courier.ts` and adds to the ceremony. Then "Sound" and "Desk objects".
+
+Facts marked "measured" were settled on the owner's machine on 2026-12-15, with the tools of this repository. The header facts were read in the RFCs and on Google's page on the same day, through a tool that summarises pages.
+
+Starting state: step 5 is built, with or without step 6a. Every letter is delivered when it comes. A burning candle lets letters join the pile in silence. The candle burns 25 minutes and goes out with `candle-out`. One carrier, one letter model. Nothing about deliveries is stored.
+
+Step 6b adds no dependency. It adds two models and three sounds, which are in `public/` already.
+
+### What step 6b leaves out
+
+- **Round times of the user's own.** Three choices, no clock to set.
+- **Rules.** No "important when the subject says" and no list of muted senders. One list of important addresses.
+- **Gmail's own sorting.** Its Important mark and its categories are not read. One rule for every provider.
+- **A leaflet rack.** Leaflets lie in the pile with the letters.
+- **Unsubscribing.** The `List-Unsubscribe` address is read as a sign and never followed.
+- **A sound at the start of a round with nothing in it.** A courier with no letters does not knock.
+
+### How a newsletter is told
+
+| Header | What its standard says | Use |
+|---|---|---|
+| `List-Unsubscribe` | Google asks bulk senders for it: "Marketing messages and subscribed messages" from anyone who sends more than 5,000 messages a day to Gmail must carry `List-Unsubscribe` and `List-Unsubscribe-Post`. | A leaflet |
+| `List-Id` | RFC 2919: "This field MUST only be generated by mailing list software, not end users." | A leaflet |
+| `Precedence` | RFC 3834: "Precedence is not a standard header field, and its use and interpretation vary widely in the wild". Its example treats the value `list` as a sign of a mailing list. | A leaflet when it is `bulk`, `list` or `junk` |
+| `Auto-Submitted` | RFC 3834: `auto-generated` "SHOULD be used on messages generated by automatic (often periodic) processes". | Not used. A receipt, an alarm and a sign-in code are generated too, and they are letters the user waits for. |
+
+- Measured on hoodiecrow and Dovecot: adding `headers: ['list-unsubscribe', 'list-id', 'precedence']` to the fetch of the summaries gives each letter a `headers` buffer with only those lines, and an empty line for a letter with none. For 30 letters on the local server the fetch took 62 ms with the headers and 53 ms without.
+- **A leaflet is a letter with a non-empty `List-Unsubscribe`, a non-empty `List-Id`, or a `Precedence` of `bulk`, `list` or `junk`.** Nothing else is looked at: not the sender's name, not the words, not the HTML.
+- A post to a discussion list is a leaflet too. It was not written to the user alone.
+- The rule is one pure function, `sortOf(headers: Buffer | undefined): Sort`, in `src/main/sort.ts`. It unfolds continuation lines, matches names without regard to case, and never throws.
+
+**An important sender** is an address on a list the user keeps. Nothing is guessed.
+
+- Not "everyone I have written to": it needs the Sent folder read and kept, and it would make a shop that got one complaint important.
+- Not Gmail's Important mark: it is one provider's guess.
+- The match is on the address of the From line, in lower case. A From line can be forged. What a forger gains is an early knock.
+- An important sender's letter is the messenger's also when it has list headers.
+- 200 addresses at most.
+
+### Decisions in one place
+
+| Question | Decision | Why |
+|---|---|---|
+| When letters come | At rounds: 8, 12, 16 and 20 o'clock by default. Two other choices: 9 and 17 o'clock, or as letters come. | The owner's concept: "a courier arrives a few times a day rather than on every email". Step 5's behaviour stays as the third choice. |
+| Where the hold is kept | In the page: a mark per account, kept in `localStorage`. Every UID below it has been delivered. | One number survives a restart. A list of waiting letters would have to be kept in step with the server. |
+| Does the wait list survive a restart | Yes, as the mark. The letters are found again by the launch fetch. | Step 5 asked. A restart must not be a way to see held mail, and must not lose it. |
+| F5 during a hold | F5, Ctrl+R and "Look for new letters" call the courier in: everything that waits is delivered now, with a pat and no knock, also while the candle burns | Step 5 asked. The user asked for the mail in so many words. A sign-in code must not wait for 16 o'clock. This breaks "a letter is not in the inbox until it is delivered" on purpose, for the one case where the user says so. |
+| Every other fetch | Shows only what has been delivered | A fetch caused by the launch or by another device is not the user asking. |
+| At launch | A round that passed while Scriptorium was closed is delivered in place, in silence. What came after it waits. | Step 5's "no knock at launch" stands. |
+| Important senders | Bypass the rounds, with a knock of their own and a ribboned letter. They do not bypass the candle. | That is what important means. The candle is the user's own word that nothing is to interrupt. |
+| Newsletters | Come with the round, or as they come in that mode, with a slide and no knock, door or light | A leaflet under the door does not need the door opened. |
+| While the candle burns | Nothing is delivered, and nothing is counted on the pile. It comes when the candle is out. | "Holding back deliveries" from the build order. Step 5 let letters in silently, which still changed the count in view. |
+| How many wait | Shown in the settings panel only, one click away | A number in view is the itch the rounds exist to remove. No number at all feels like lost mail. |
+| The candle's length | 15, 25, 45, 60 or 90 minutes, chosen in the settings panel. 25 is the default. | Five choices cover a short task and a long evening. A free number needs a field and its validation. |
+| The candle's end | `candle-out`, then a bell of two strokes, `candle-end`. Snuffing by hand gives no bell. | The bell says the time is over. A user who snuffs the candle knows. |
+| The end with the window hidden | No notification. The status line says when it burned down, when the window shows. | A hidden page has no sound. A second kind of notification would fight the letters' one. |
+| The settings | One plain panel, "Settings", in the corner: deliveries, the desktop notification, the candle, the important senders | Step 5 promised one place for "how Scriptorium tells me". |
+| Where the settings are kept | `localStorage`, as the sound settings are | The candle must work with no bridge. Losing the mark only delivers held letters early. |
+
+### The contract
+
+Changes to `src/shared/ipc.ts`. There is no new method.
+
+```ts
+/** What kind of mail a letter is, by its list headers. */
+export type Sort = 'letter' | 'leaflet';
+export interface LetterSummary extends LetterRef { /* as before, and: */ sort: Sort }
+```
+
+- `SUMMARY_FIELDS` in `src/main/imap.ts` gets `headers: ['list-unsubscribe', 'list-id', 'precedence']`, and `summarise` calls `sortOf`. The inbox and the watch both use it, so every summary has its sort.
+- Main knows nothing of rounds, of the candle or of important senders. The notification is still asked for by the page, with references.
+- `notificationBody` in `src/main/notify.ts` is not changed. The page does not pass leaflets to `announce`.
+
+### The settings
+
+`src/customs.ts`, in the renderer, holds what the user chose and what the courier must remember. Two keys, each JSON with a `v: 1` field, parsed at the boundary: a missing or malformed value gives the defaults.
+
+```ts
+export type RoundsChoice = 'four' | 'two' | 'as-they-come';
+export const ROUNDS: Record<RoundsChoice, readonly number[] | null> = { four: [8, 12, 16, 20], two: [9, 17], 'as-they-come': null };
+export const CANDLE_MINUTES = [15, 25, 45, 60, 90] as const;
+/** `scriptorium.customs` */
+export interface Customs { rounds: RoundsChoice; notify: boolean; candleMinutes: (typeof CANDLE_MINUTES)[number]; important: string[] }
+/** `scriptorium.courier`, one per account id. Every UID below `next` is delivered, and so are those in `early`. */
+export interface Delivered { uidValidity: string; next: number; early: number[]; roundDone: number }
+```
+
+- Defaults: `four`, `notify` true, 25 minutes, no important senders.
+- The hours are local wall-clock hours. `lastRound(hours, now)` and `nextRound(hours, now)` are pure functions that build their times with `new Date(year, month, day, hour)`, so a change of the clocks in spring and autumn needs no rule.
+- `early` holds the UIDs a messenger brought ahead of their round. It is emptied when `next` passes them, and holds 200 at most.
+- Removing an account removes its `Delivered`.
+
+**The panel.** `<div id="settings" role="group" aria-label="Settings">` in `#corner`, after `#account` and before `#sound`, built like the account control: a button "Settings" with `aria-expanded`, and a panel above it. Plain type. Escape closes it and returns focus to the editor. A click outside closes it. With no bridge it shows the candle's part alone.
+
+| Part | Controls |
+|---|---|
+| Deliveries | Three radio buttons: "Four rounds a day, at 8, 12, 16 and 20 o'clock", "Two rounds a day, at 9 and 17 o'clock", "As letters come". Under them one line: "The courier comes next at 16:00. 2 letters wait at the door." or "Nothing waits at the door." Then a button "Call the courier now". |
+| When the window is hidden | A checkbox: "Tell me on the desktop when letters come". |
+| Candle | Five radio buttons: "15 minutes" to "90 minutes". |
+| Important senders | A list of the addresses, each with a button "Remove". With none: "None yet. Open a letter and choose Important sender." |
+
+- Times are formatted with `Intl.DateTimeFormat(undefined, { timeStyle: 'short' })`.
+- A change is saved at once and takes effect at once. A change of rounds makes the courier think again. A change of the candle's length is for the next candle.
+- "Call the courier now" does what F5 does.
+- **Marking a sender.** The reading bar gets a button "Important sender" with `aria-pressed`, after "Forward" (I, by `event.code`). It adds or removes the open letter's From address. The status line says "A messenger will bring letters from {address}." or "Letters from {address} come with the courier again." It does not show for a letter from the account's own address.
+
+### The courier
+
+`src/courier.ts` is rewritten. It stays pure.
+
+```ts
+export type Carrier = 'messenger' | 'courier' | 'leaflets';
+export type Manner = 'knock' | 'slip' | 'slide' | 'place' | 'silent' | 'away';
+export interface Arrival { letter: LetterSummary; important: boolean; fresh: boolean; at: number }
+export interface Desk {
+	hidden: boolean;
+	candle: boolean;
+	lastKey: number;
+	lastKnock: number;
+	/** The hours of the rounds, or null for "as letters come". */
+	rounds: readonly number[] | null;
+	/** The time of the last round that was made. */
+	roundDone: number;
+	/** The user asked for the mail: F5, or "Call the courier now". */
+	asked: boolean;
+	/** The first fetch of this launch. */
+	launch: boolean;
+	/** When what is due now first became due, or null. The caller keeps it. */
+	dueSince: number | null;
+}
+export interface Delivery { letters: LetterSummary[]; carrier: Carrier; manner: Manner; fresh: boolean; round: number | null }
+/** Which of the waiting may come in now. */
+export function due(waiting: readonly Arrival[], desk: Desk, now: number): Arrival[];
+export function plan(waiting: readonly Arrival[], desk: Desk, now: number): { deliver: Delivery | null; again: number | null };
+/** Which fetched letters are delivered already, and which wait. */
+export function sortFetched(letters: readonly LetterSummary[], delivered: Delivered | null): { shown: LetterSummary[]; held: LetterSummary[] };
+```
+
+**What is due**, first match wins:
+
+| The desk | Due |
+|---|---|
+| `asked` | Everything. |
+| `candle` | Nothing. |
+| `rounds` is null | Everything. |
+| `lastRound(rounds, now)` is later than `roundDone` | Everything. A round is open. |
+| Otherwise | The important senders' letters only. |
+
+**The carrier** is the messenger when any due letter is an important sender's, else the courier when any is a `letter`, else the leaflets. One delivery takes everything that is due. What is not due stays.
+
+**The manner**, first match wins:
+
+| The desk and the delivery | Manner | What the user gets |
+|---|---|---|
+| `launch` | `silent` | The letters are in the inbox and on the pile. Nothing else. |
+| `hidden` | `away` | As step 5. A notification for the letters that are not leaflets, when `notify` is on. |
+| Every due letter is already read | `silent` | |
+| `asked` | `place` | The pile is rebuilt in place. `letter-lay`. A sentence. |
+| A key was pressed less than 2 s ago, and less than 30 s have passed since `dueSince` | none yet | `again` as in step 5. |
+| A key was pressed less than 2 s ago, and the 30 s are over | `place` | |
+| The carrier is the leaflets | `slide` | The leaflets slide in. `leaflet`. No knock, no door, no light. |
+| The carrier is the messenger, and a letter of his is fresh | `knock` | The whole ceremony, with `knock-ring`. The 2 minutes do not apply. |
+| The carrier is the messenger, and none is fresh | `place` | He came while Scriptorium was not connected. |
+| A round is open | `knock` | The courier's round, with `knock`. Freshness and the 2 minutes do not apply: the knock says the courier is here, not that a letter was just written. |
+| `rounds` is null | Step 5's rows | Not fresh: `place`. A knock in the last 2 minutes: `slip`. Else `knock`. |
+
+- `again`, when something waits that is not due: the next round, `nextRound(rounds, now)`. While the candle burns, `again` is null: the candle's end makes the courier think again.
+- `Delivery.round` is the time of the open round, or null. The caller stores it as `roundDone`. A round with nothing due is marked done too, the first time the courier thinks after it opens. So a letter that comes at one minute past 16 waits for 20 o'clock.
+- After a delivery the caller moves the mark: `next` goes to one above the highest delivered UID when nothing below it still waits, and otherwise the delivered UIDs go to `early`.
+- A delivery that the candle held starts 2 s after the candle goes out, so the bell and the knock do not fall together.
+
+**Fetches and the mark.** `src/arrivals.ts` changes with the courier.
+
+- Every inbox fetch goes through `sortFetched`. `shown` is the inbox the user sees. `held` joins the wait list, with `fresh` false and `at` the time of the fetch, unless it waits there already.
+- With no stored mark, or a `uidValidity` that is not the stored one: everything is shown and the mark is set from the fetch. So the first launch, a new account and a rebuilt mailbox deliver all there is, in silence.
+- The first fetch of a launch sets `launch`. F5, Ctrl+R, "Look for new letters" and "Call the courier now" set `asked` for the one time the courier thinks after their fetch.
+- Step 5's `dropHeld` goes: a fetch no longer takes letters out of the wait.
+- **The counts.** The label of the letters object counts the unread letters that are shown: the server's `unseen` less the unread ones that wait. The pile follows the same number.
+- In a mode with rounds the label ends with the next round: "Letters: 3 unread. The courier comes at 16:00."
+- A `read` event of step 6a for a letter that waits sets it read there. A letter read on the phone before its round comes in silence.
+- A letter that waits and is gone from the server at its round is dropped: the round fetches the inbox first when step 6a's `changed` came since the last fetch.
+- The wait list is in memory, 500 letters at most. Beyond that the oldest are forgotten, and the next fetch finds the newest 30 of them again.
+
+**Sentences**, in the status line at the moment of delivery:
+
+| Delivery | Sentence |
+|---|---|
+| The courier's round, one letter | "The courier has come with a letter from {name}." |
+| The courier's round, more | "The courier has come with 3 letters. The newest is from {name}." With leaflets: "with 2 letters and 3 leaflets. The newest letter is from {name}." |
+| The messenger | "A messenger has come with a letter from {name}." More: "with 2 letters. The newest is from {name}." |
+| The messenger, not fresh | "A messenger came with a letter from {name} while Scriptorium was not connected." |
+| Leaflets alone | "A leaflet from {name} came under the door." More: "3 leaflets came under the door." |
+| `asked`, something waited | "2 letters were waiting at the door." With one: "A letter from {name} was waiting at the door." Leaflets are counted as letters here. |
+| `asked`, nothing waited | "No new letters." |
+| As letters come | Step 5's sentences. |
+
+- Step 5's "came during the quiet time" goes: what the candle held is delivered with its own sentence when the candle is out.
+- "came while the window was hidden" stays.
+
+### The candle
+
+- Lighting it reads `candleMinutes`. The status line says "The candle is lit. 45 minutes." The wax burns by that length: `scale.y = 0.15 + 0.85 x (time left / length)`.
+- The unlit label is "Candle: quiet time, 45 minutes".
+- **While it burns, the courier delivers nothing** unless the user asks. No knock, no slide, no notification, and no change to the pile or the count.
+- **When it burns down:** flame, light and glow off, `candle-out` at once, `candle-end` 500 ms later, and the status line says "The candle has burned down." Then the courier thinks again, and what is due comes 2 s later.
+- **When it is snuffed:** `candle-out` alone, "The candle is out.", and the courier thinks again in the same way.
+- **With the window hidden** at the end: no sound, as for everything on a hidden page. When the window shows, the status line says "The candle burned down at 14:32." What was due was delivered `away` at the end, with its notification.
+- `candle-end` is two strokes of a small bell, A and then D a fifth below, the music's home note. It is not `bell`, which is the one stroke of an account that connects.
+
+### The delivery on the desk
+
+**The pile shows what the letters are.** Each of its five places takes the model of its letter: `letter-ribboned.glb` for an important sender's, `leaflet.glb` for a leaflet, `letter.glb` for the rest. The pile is the newest unread letters that are shown, the newest on top, five at most. With every letter read it is one plain letter, as now.
+
+- `tools/placeholder-art/preview-sorts.png` shows a pile of two letters, two leaflets and a ribboned letter on top. The ribbon reads at the pile's size, and the leaflets read as print.
+- The slots of "Scene layout" are used as they are. A leaflet is narrower and longer than a letter and 2 mm thick, so a letter's wax under it does not show through.
+- Measured with that pile: reach 0.957 for the letters object, 35 draw calls, 35.6k triangles, 51.8 MB of textures.
+
+**The ceremony** of step 5 gets one more manner and one more sound.
+
+- `Ceremonial` becomes `'knock' | 'slip' | 'slide'`, and `start` takes the carrier and the kinds of the flying letters, top first.
+- **The messenger's knock** is step 5's timeline with `knock-ring` in place of `knock`: the ring at 0 ms, `door` and the light at 900 ms, the first flight at 1150 ms, `letter-lay` at 1650 ms. Measured on the decoded file: its two strokes start at 0 and 360 ms, and it is 30 dB down by 900 ms, so the door opens in its tail as it does in the knock's.
+- **A leaflet does not fly.** It slides in along the desk: with `t` from 0 to 1 over 800 ms and `e = 1 - (1 - t)^3`, its place is its slot plus `(-0.3 x (1 - e), 0.003 x (1 - t), 0.05 x (1 - e))`, turned `rotY - 25 x (1 - e)` degrees, with no roll. `leaflet` plays when the first one starts, panned -0.6. Measured on the decoded file: its last sound, the leaf stopping, starts 800 ms in, when the leaflet is home.
+- In a delivery with letters and leaflets the letters fly first and the leaflets slide after them, 180 ms apart. Three move at most, letters before leaflets. The rest are in the pile from the start.
+- A `slide` has no door light and no draught.
+- Skipping, reduced motion and mute are step 5's rules. With reduced motion a `slide` is `leaflet` and the leaflets in their slots at once.
+
+**Sound.** Three new names in `SoundName`: `knock-ring`, `leaflet`, `candle-end`. These rows join the table in "Sound in the app":
+
+| Moment | Sound |
+|---|---|
+| The courier's round, or a letter as it comes | Step 5's rows |
+| A messenger's delivery | `knock-ring` at once, `door` 900 ms later, `letter-lay` when the first letter lands. Panned -0.6 for the first two. |
+| Leaflets alone | `leaflet`, panned -0.6 |
+| The user called the courier in | `letter-lay` |
+| The candle burns down | `candle-out` at once, `candle-end` 500 ms later |
+| The candle is snuffed | `candle-out` |
+
+The knock, the ring, the door and the slide never sound while the candle burns: nothing is delivered then. `bell` keeps its rule from step 5.
+
+**Dev hook.** `window.scriptorium.courier` gains `customs` (the settings), `delivered` (the mark), `held` (the references that wait), `roundAt(ms)` (for this session the one round is at that time, so a check need not wait for 16 o'clock), and `knock(n, fresh, kinds)`, where `kinds` is a string of `l`, `r` and `f` for the invented letters, as in the preview's `pile` query. `window.scriptorium.desk` already starts the candle with a length in seconds.
+
+### Testing
+
+**Fixtures.** Three more letters in `tools/mail-test/fixtures/`, seeded with the rest:
+
+- `leaflet.eml`: a newsletter with `List-Unsubscribe`, `List-Unsubscribe-Post` and `List-Id`, an HTML part and a plain part.
+- `bulk.eml`: `Precedence: bulk` and no other sign, with the header folded over two lines and written `PRECEDENCE`.
+- `receipt.eml`: `Auto-Submitted: auto-generated` and no list header. It is a letter.
+
+Three more seeded letters change the counts in the inbox tests.
+
+`tools/mail-test/knock.mjs` gets `--leaflet` (adds `List-Unsubscribe` and `List-Id`) and `--from-address=miriam@example.org` (every letter from that address), so a check can send a leaflet and an important sender's letter.
+
+**`npm test` gains:**
+
+- `src/main/sort.test.ts`: each row of the table in "How a newsletter is told"; a folded header; upper-case names; `Precedence: first-class` is a letter; an empty `List-Id` is a letter; an empty buffer and `undefined` are letters.
+- `imap.test.ts`: the summaries of the three fixtures have their sorts, from `readInbox` and from the watch's `arrived`.
+- `src/main/courier.test.ts`, rewritten for the new `plan`:
+  - `lastRound` and `nextRound` for a time before the first round of a day, between two, after the last, and at a round's own minute.
+  - Each row of "What is due" and of "The manner".
+  - A round at 16:00 with three waiting delivers all three with a knock and `round` 16:00. A letter that comes at 16:01 gets `again` at 20:00.
+  - An important sender's letter between rounds is delivered alone, and the others still wait. While the candle burns it waits too.
+  - Leaflets alone at a round give `slide`. Leaflets with a letter give the courier's knock.
+  - `asked` delivers everything with `place`, also while the candle burns.
+  - `launch` with a round passed gives `silent` for everything. With no round passed, nothing is delivered.
+  - Typing holds a round for 30 s from `dueSince`, then `place`.
+  - `sortFetched`: letters below the mark and in `early` are shown, the rest held. A null mark and another `uidValidity` show everything.
+  - The mark after a messenger's delivery ahead of a waiting letter: `next` stays and `early` has the UID. After the round, `next` is above both and `early` is empty.
+- `src/main/customs.test.ts`: malformed JSON, a wrong version, an unknown rounds choice, a candle length that is not one of the five and 201 important addresses each give the defaults or are cut. `src/customs.ts` takes its storage as a value, so Node runs it.
+
+Tests assert what a caller sees. None reaches into the DOM.
+
+### Work order
+
+Suggested files. Main: `sort.ts`, and a change to `imap.ts`. Shared: `ipc.ts`. Renderer: `customs.ts`, `settings.ts` (the panel), and changes to `courier.ts`, `arrivals.ts`, `delivery.ts`, `objects.ts` (the pile, the candle), `reading.ts`, `sound.ts`, `mail.ts`, `main.ts`, `index.html` and `style.css`. Tools: the three fixtures and `knock.mjs`.
+
+Each unit ends in something that can be run.
+
+1. `sortOf`, the fixtures and `sort` in the summary, with their tests.
+2. `customs.ts`, the rounds' two functions, `due`, `plan` and `sortFetched`, with their tests. No DOM.
+3. The candle: its length, its bell, and the settings panel with the candle's part. This runs in `npm run dev:web`.
+4. The pile by kinds, the slide and the messenger's knock, in `npm run dev:web`, driven by `scriptorium.courier.knock(3, true, 'lrf')`.
+5. `arrivals.ts` on the new courier: the mark, the hold, `asked` and `launch`. The rest of the panel. The label with the next round.
+6. Important senders: the button in the reading bar and the list in the panel.
+
+### Step 6b acceptance checks
+
+Run 2 to 17 in Electron with `SCRIPTORIUM_USER_DATA` set to an empty temporary folder, `npm run mail:server` running, and `npm run dev`. Sign in as `alice@scriptorium.test`. Checks 3 to 9 use `scriptorium.courier.roundAt(Date.now() + 60_000)` in place of waiting for a round.
+
+1. `npm run build` and `npm test` pass. Every test of the earlier steps still passes. `npm run audio:check` prints 26 files.
+2. On first launch the inbox shows as before, in silence. The letters object's label ends with the next round's time. The seeded leaflet lies in the pile as a leaflet when it is among the five newest unread.
+3. `npm run mail:knock -- 2` between rounds: nothing happens on the desk. The settings panel says "2 letters wait at the door." The count on the pile is as it was.
+4. At the round: one knock, two letters in flight, "The courier has come with 2 letters...". The panel says nothing waits.
+5. Quit with two letters waiting and start again before the round: they are not on the pile, and the panel counts two. At the round they come.
+6. Quit with two waiting, let the round's time pass, and start: they are on the pile at once, in silence.
+7. With two waiting, press F5: both are on the pile with a pat and "2 letters were waiting at the door." Press it again: "No new letters."
+8. Open a letter from Miriam Cohen and choose "Important sender". `npm run mail:knock -- --from-address=miriam@example.org` between rounds: the ring knocker within seconds, the door, the light, a ribboned letter in flight, and "A messenger has come with a letter from Miriam Cohen." A plain `mail:knock` beside it still waits.
+9. `npm run mail:knock -- 2 --leaflet` in "As letters come": two leaflets slide in along the desk with `leaflet`, with no knock, no door and no light, and "2 leaflets came under the door." In a mode with rounds they come with the round, after the letters.
+10. Light the candle and run `mail:knock`, then `mail:knock -- --from-address=miriam@example.org`: nothing happens, also at a round. Snuff the candle: 2 s later the messenger's delivery comes, and the other letter comes if a round opened meanwhile.
+11. Start the candle through the dev hook with 10 s, with a letter waiting and "As letters come": at 10 s the flame goes out with `candle-out`, the two strokes of `candle-end` follow, and 2 s later the knock.
+12. Choose 45 minutes in the panel and light the candle: "The candle is lit. 45 minutes.", and the label counts down from 45. Reload: 45 is still chosen. In `npm run dev:web` the panel shows the candle's part alone and works.
+13. Hide the window with `scriptorium.courier.hide(120)` and let a round pass with two letters and a leaflet waiting: one notification that counts two letters. With the checkbox off: none. With the candle lit: none.
+14. Type without stopping through a round: nothing until a 2 s pause, then the knock. Type for 40 s through another: the pat after 30 s.
+15. `scriptorium.courier.knock(3, true, 'lrf')` in `npm run dev:web`: the ribboned letter and the letter fly, the leaflet slides after them, and the pile shows the three kinds. With `prefers-reduced-motion` they are in their slots at once with the sounds.
+16. Remove an important sender in the panel: the next letter from that address waits for the round. Remove the account: `localStorage` holds no mark for it.
+17. `renderer.info` with a pile of five mixed kinds, the candle lit and the seal pressed: under 40 draw calls and 60k triangles. Frame time inside the budget during a mixed delivery. Say which GPU.
+18. Steps 1 to 5 still hold: step 2's checks 3 to 10 with the candle's new label, step 5's 2 to 8 and 11 to 19 in "As letters come". Step 5's check 9 no longer holds as written: the candle now holds the letters back, and check 10 above replaces it.
+19. **The owner's check.** Nobody else can run it. Use a normal profile and a real account, for one whole day.
+    1. Leave the rounds at four a day and use the desk as usual. In the evening say whether four is right, too many or too few, and whether 8, 12, 16 and 20 are the right hours.
+    2. Send yourself a letter between rounds. It must not show. Press F5: it is there, with a pat.
+    3. Look at the pile after a round. Say whether what lies there as leaflets was all newsletters, and whether any newsletter came as a letter. Write down any letter you waited for that came as a leaflet.
+    4. Mark one person as important and have them write. Expect the ring knocker within seconds. Say whether it is different enough from the courier's knock, and whether it startles.
+    5. Light the candle for 15 minutes and write. At its end, say whether the bell is right: too loud, too long, too churchly.
+    6. Listen to `knock-ring`, `leaflet` and `candle-end` once each on speakers and on headphones. See "What was not judged by ear".
+    7. Look at a ribboned letter and a leaflet on the pile. Say whether each reads as what it is at a glance.
+    8. Ask for a sign-in code from some website while a round is far off. Say whether F5 was enough, or whether such mail should come by itself.
+
+Not checked in the prototypes, so check first:
+
+- The slide in motion. The preview shows the kinds at rest in the pile and no leaflet on its way. Whether 3 mm of lift and 800 ms read as paper pushed along a desk is for the builder's eye.
+- Whether `localStorage` survives between `npm run dev` and `npm start`. They have different origins, so each keeps its own settings and its own mark. That is acceptable for a mark. If the owner minds for the important senders, move `Customs` to a file in `userData` behind two methods on the bridge.
+- A page timer across a suspend. A round's `setTimeout` set before the lid closes fires late or at once on waking. Either is right, since the round is found by the clock and not by the timer. Check that it is found.
+- What real newsletters carry. The rule was written from the RFCs and Google's sender page, and tested on fixtures made by hand. The owner's check 19.3 is the first look at real mail.
+- Whether the headers slow the summary fetch on Gmail. On the local server they cost 9 ms in 30 letters.
+- The three new sounds by ear.
+- Whether the label with the round's time is too long under the letters object at 4:3. If it is, drop the time from the label and keep it in the panel.
+
 ## Mail and accounts
 
 Must work with Gmail; should work with Yahoo, iCloud, Proton, Fastmail and any IMAP server. Outlook (Outlook.com and Microsoft 365) is deferred by the owner's decision of 2026-12-14: it cannot sign in until its OAuth is built, and the sheet says so. Provider facts below were checked on 2026-12-13 and they change: recheck before building step 3. The Google facts were rechecked on 2026-12-14: see "Facts about Google" in "Step 3b spec".
@@ -2616,11 +3372,14 @@ From the address the user types, in this order, stopping at the first hit:
    - Deferred: Microsoft OAuth. The owner's decision of 2026-12-14 is to leave Outlook for now. Outlook.com and Microsoft 365 cannot connect any other way, so until this is built they cannot be used. When it is taken up, it reuses `src/main/oauth.ts`: one more row in the provider table, and the Microsoft-specific errors.
 4. Write and send over SMTP with the wax seal, for every account type from step 3: the heading on the parchment (To, Cc, Subject), reply and forward, the 10 second wait under the warm seal, letters that wait for a connection, the copy in Sent, and drafts kept on this computer. No attachments and no Bcc yet. Needs 3b for Google accounts that sign in through the browser, and 3c only for its fixtures. See "Step 4 spec".
 5. Knock and delivery on new mail: a second IMAP connection per account that idles on the inbox, reconnects by itself after a drop, a suspend or the end of Gmail's one-hour OAuth session, and never announces a letter twice. On the desk: the knock, the door, a cold light from the left, the letter coming in onto the pile. A delivery waits for a pause in typing, is silent while the candle burns, and becomes a desktop notification while the window is hidden. One new sound, `door.ogg`, and one new light. See "Step 5 spec".
-6. Batching, sender types, the coffer and brazier acting on real letters, the candle's length setting, end sound and holding back deliveries.
+6. The desk's last duties, in two parts that do not depend on each other:
+   - 6a. The coffer and the brazier act on real letters: a move to the archive or the trash folder after a 5 second wait in which the letter can be taken back, the kept and the burned letters as lists behind the two objects, a way to put a letter back on the pile, "Older letters" beyond the newest 30, and what another device read or removed. No new art and no new sound. See "Step 6a spec". Build it first.
+   - 6b. The courier's rounds: letters come four times a day by default, an important sender's letter comes at once by a messenger, newsletters come as leaflets under the door, and nothing comes while the candle burns. The candle gets a length setting and a bell at its end. One settings panel. Two models and three sounds, already in `public/`. See "Step 6b spec".
+7. Not specified yet: attachments (reading and sending), then packaging with `electron-builder`. Microsoft OAuth stays deferred.
 
 ## Open decisions
 
-- How long the candle burns. Step 2 fixes it at 25 minutes. Recommendation: keep one length until the timer has been used for a while, then add a setting only if the owner misses it.
+- How long the candle burns. Settled in step 6b: 15, 25, 45, 60 or 90 minutes, chosen in the settings panel, 25 by default. Open only if the owner wants a length that is not one of the five.
 - Whether the lamp's chimney goes back into `lamp.glb`. It is a separate file only so the step 1 code keeps running. Recommendation: fold it in when the final art is commissioned, since the shadow rule in "Lighting" then covers it.
 - Source of the final art. Recommendation only, because it is a budget call for the owner: commission one 3D artist for the whole desk once step 2 has fixed the layout, so every model and texture comes from one hand, briefed with the "Asset pipeline" rules and the asset and anchor tables above. The step 2 placeholders are closer to the mood reference than step 1's but are still computed shapes with computed paint: see the gaps listed under "Known gaps in the placeholder art". Until then the procedural placeholders stand in.
 - Microsoft app registration. **Deferred with Microsoft OAuth: nothing to do now.** Needed when Microsoft is built. Registering an app in Microsoft Entra is free and takes a Microsoft account; register it for "any organisation and personal accounts", as a public client with the redirect `http://localhost`. Recommendation: the owner registers it under an account they will keep, since the client ID ships in the app.
@@ -2631,24 +3390,35 @@ From the address the user types, in this order, stopping at the first hit:
 - Trusting a sender's pictures ("always show pictures from this sender"). Not built. A From line can be forged, so the trust would go to whoever writes that name, and it needs a list on disk and a place to edit the list. Recommendation: do not build it until the per-letter button has been used for a while and the owner finds it tiresome. If it is built, tie the trust to a DKIM-verified domain, not to the From line.
 - Remote pictures in letters shown as plain text. Step 3a shows the plain part when a letter has one, so most newsletters show as words and their remote pictures are never offered. Offering them would mean one more download for every such letter, to read its HTML and count the pictures, and the pictures would be banners and product shots under a text that does not refer to them. Recommendation: leave it. The pictures a letter carries always show, whichever part is shown.
 - The sepia by eye. The plate was tuned on four drawn test pictures, on a still render of the placeholder desk. Recommendation: the owner looks at real photographs in the built app (step 3c check 17) and says what is wrong. Each answer is one number: `maxDensity` for too dark, `gamma` for too flat, the ink colour for too brown, `grain` and `edge` for too rough.
-- Drafts in the server's Drafts folder. Step 4 keeps drafts on this computer only, so a letter begun here cannot be finished on a phone. Syncing costs an append and a delete for every save, and a rule for a draft changed in two places. Recommendation: leave it until step 6 gives Scriptorium folder views, then decide with the coffer.
+- Drafts in the server's Drafts folder. Step 4 keeps drafts on this computer only, so a letter begun here cannot be finished on a phone. Syncing costs an append and a delete for every save, and a rule for a draft changed in two places. Decided in step 6a: not built. The folder views are there, and they do not lower the cost. A draft made in another client is often HTML, which the plain editor cannot open as it was written. Open again only if the owner writes on two devices and misses it.
 - The length of the seal's wait. Step 4 fixes it at 10 seconds, and a second press sends at once. Recommendation: keep one length until the owner has sent letters for a week, then change the one number if it feels long.
 - Letters that wait across a restart. A letter sealed with no connection goes when the connection is back, also at the next launch, after the status line has said that one is waiting. The other choice is to ask first. Recommendation: keep it. It is what the user asked for when sealing, and "Take back" under Unsent is there until it goes.
 - Unsent letters on disk. `papers.json` holds drafts and waiting letters as readable text with mode `0600`, like the mail store of any desktop client. Encrypting them with the keyring would lose them when the keyring is reset. Recommendation: leave them readable, and revisit only if the owner shares this computer's account.
-- Bcc and attachments. Both are left out of step 4. Recommendation: attachments next, with the coffer in step 6 or as their own step, since reading already lists them. Bcc only if the owner misses it.
+- Bcc and attachments. Both are left out of step 4. Recommendation: attachments next, as their own step after step 6, since reading already lists them. Bcc only if the owner misses it.
 - A sound for a letter that has gone. Step 4 is silent on success: the stamp and the folding are the sounds of sending. Recommendation: wait for the owner's ear. If a confirmation is missed, make one effect in `tools/audio/` (a door closing across the room) with the knock of step 5.
 - The HTML part. Step 4 sends each letter as plain text and as an HTML part that only says which way each line runs. Recommendation: keep it, and let the owner's check with Hebrew at another provider say whether it earns its place.
-- A knock for every letter. Until step 6 gives the courier rounds, a busy inbox knocks all day. Step 5 softens it three ways: one knock in 2 minutes at most, one knock for everything that came together, and none while the candle burns. Recommendation: build step 5 as specified and go straight on to step 6. If the owner uses step 5 for long, the cheap stopgap is the one number in `plan`: 2 minutes becomes 15.
-- The desktop notification. With the window hidden, Scriptorium shows one notification that names the sender and nothing else. It has no setting, and Mute does not silence it, because Mute is for sound. Recommendation: keep it without a setting in step 5. Step 6 adds the courier's schedule, and one place for "how Scriptorium tells me" belongs there. A user who wants none can switch off Scriptorium's notifications in the desktop's own settings.
+- A knock for every letter. Settled by step 6b's rounds. Until 6b is built, a busy inbox knocks all day, softened as step 5 says. If the owner uses step 5 for long, the cheap stopgap is the one number in `plan`: 2 minutes becomes 15.
+- The desktop notification. With the window hidden, Scriptorium shows one notification that names the sender and nothing else. It has no setting, and Mute does not silence it, because Mute is for sound. Step 6b gives it a checkbox in the settings panel, on by default. Mute still does not silence it.
 - A tray icon, and watching with the window closed. Not built: closing the window quits the app. A tray keeps a mail watcher running with no desk on screen, which is the always-on client Scriptorium is not, and Hyprland shows a tray only when the bar is set up for one. Recommendation: do not build it.
 - The knock while typing. A delivery waits for a 2 s pause and gives up after 30 s with a pat and no knock. Recommendation: keep both numbers until the owner has written through a few deliveries. If the pat is missed, lengthen the 30 s. If the knock startles, there is nothing to change: it already waits.
 - The cold door light. It is the only light on the desk that is not warm, for 3 s at a time, and it was chosen because a warm one is lost in the lamp's flicker (measured in the preview: a warm light of intensity 1.0 raised the mat by 7.7%, inside the lamp's own 20% swing). Recommendation: keep it cold. If the owner finds it too blue, change the colour toward `#c8d0e0` before lowering the intensity.
 - The door's sound. `door.ogg` is new and unheard. Recommendation: the owner listens to `knock`, `door` and `letter-lay` in a row in step 5's check 21. If the door is wrong, drop it from the timeline rather than tune it twice.
-- Letters read or removed on another device. Step 5 ignores them, so the pile can show a letter as unread after it was read on a phone, until F5. Recommendation: leave it to step 6, which must handle removal for the coffer and the brazier and can take the flags with it.
+- Letters read or removed on another device. Settled in step 6a: a read flag changes the one letter, and a removal makes the page fetch the inbox, both in silence.
 - No knock at launch. Letters that came while Scriptorium was closed are on the pile at the start, unread and unannounced. The other choice is one knock at launch when anything is new. Recommendation: keep the silence. A knock for a letter that came hours ago says something false, and the pile is in view.
 - Two IMAP connections per account. The watch has its own. Recommendation: keep it. If a provider turns out to allow only one connection, give that provider's row a flag that runs the watch's catch-up on a 2 minute timer over the operation connection.
 - Yahoo OAuth. It needs a signed commercial agreement with Yahoo. Recommendation: do not pursue; app passwords work.
 - Sound by ear. Every effect and the music were made and measured by an agent that cannot listen. Recommendation: the owner listens once before or right after the step 3a build and names what is wrong; each fix is a number or a function in `tools/audio/` and a rebuild. See "What was not judged by ear".
 - Whether the quill scratch is on by default. It is on, at -38 LUFS and at most nine a second. Recommendation: keep it on unless the owner finds it tiring in the first evening of use.
 - A second piece of music. One 3.5 minute loop repeats 17 times an hour. Recommendation: wait for the owner's ear on the first piece, then add a second in `music.js` and play the two in turn with a pause between them.
-- How to reach letters beyond the newest 30. Step 3a shows 30 and says how many the server holds. Recommendation: add "Older letters" paging to the list when the coffer becomes real in step 6, since both need folder views.
+- How to reach letters beyond the newest 30. Settled in step 6a: "Older letters" at the foot of each list.
+- **The owner's call: the default rounds.** Step 6b delivers at 8, 12, 16 and 20 o'clock unless the user chooses otherwise. It follows the concept ("a courier arrives a few times a day"), and it changes what the app is on its first day: a letter sent to oneself as a test does not show until the round or until F5. Recommendation: keep four rounds as the default, because the rounds are the point of the app, and let the owner's day with it (step 6b check 19) say whether the hours are right. The other choice is "As letters come" by default, with the rounds as something the user turns on.
+- **The owner's call: how many letters wait.** Step 6b shows the number in the settings panel only. Showing it on the letters object makes the rounds pointless. Showing it nowhere feels like lost mail. Recommendation: keep it one click away.
+- Mail the user waits for, such as a sign-in code. With rounds it waits at the door until F5, Ctrl+R or "Call the courier now". Recommendation: keep it so, and see the owner's check 19.8. If it is a nuisance, the fix is a rule that letters with `Auto-Submitted: auto-generated` and no list header come at once, in silence.
+- The wait before a letter is kept or burned. Step 6a fixes it at 5 seconds for both, half the seal's. Recommendation: keep one number for the two until the owner has cleared a pile with it. Too long for the coffer is the likelier complaint, and the object pressed again already skips it.
+- No undo after the wait. A kept letter is put back from the coffer's list, and a burned one from the brazier's, each in three presses. Recommendation: leave it. An undo of the last move needs the letter's new UID, which a server without UIDPLUS does not give.
+- Gmail's kept letters are All Mail. The coffer's list on Gmail shows every letter of the account, sent ones as "You, to ...". Recommendation: see what the owner says in step 6a's check 19.2. If it is a nuisance, list with Gmail's own search (`X-GM-RAW`, "-in:inbox -in:sent -in:drafts"), which is a second way of listing for one provider.
+- Emptying the burned letters. Scriptorium never deletes for good, and the server does after its own time. Recommendation: do not build it. A mail client with no way to destroy a letter cannot destroy one by mistake.
+- How an important sender is told. Step 6b uses a list the user keeps, by address. Recommendation: keep it by hand. If the owner finds the list tiresome, offer at sending time to add the person just written to.
+- How a newsletter is told. Step 6b uses three list headers and nothing else. A shop's receipt with an unsubscribe header comes as a leaflet, and a newsletter sent by hand comes as a letter. Recommendation: look at a week of real mail (step 6b check 19.3) before adding any rule.
+- Whether a messenger passes the candle. In step 6b he waits like everyone. Recommendation: keep it. The candle is the user's own word, and it is 25 minutes.
+- Where the settings are kept. Step 6b keeps them in `localStorage`, as the sound settings are, so the built app and the dev app each have their own. Recommendation: leave it until packaging, then move every setting to one file in `userData` if the two origins are still in use.
