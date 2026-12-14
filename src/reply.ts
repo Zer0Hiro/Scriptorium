@@ -1,5 +1,6 @@
 // From a letter on the page to the paper that answers it or sends it on. Pure: no DOM.
 import type { Correspondent, LetterBody, LetterSummary, PaperContent } from './shared/ipc.ts'; // .ts: node --test reads this file too
+import { cleanName, formatRecipient, parseRecipients } from './shared/address.ts';
 
 export type Answer = 'reply' | 'all' | 'forward';
 
@@ -7,7 +8,21 @@ const QUOTE_MAX = 16_000;
 const REFERENCES_KEEP = 20;
 const DATE = new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeStyle: 'short' });
 
-const person = (p: Correspondent) => (p.name && p.name !== p.address ? `${p.name} <${p.address}>` : p.address);
+/** A name or subject from a stranger, on one line. */
+const oneLine = (text: string) => text.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+
+/**
+ * One recipient as a To or Cc line writes it, so that `parseRecipients` reads back exactly this
+ * person and no one else. A sender's name can hold commas, quotes and addresses; an address that
+ * does not read back as itself is written so that it cannot be read as any address.
+ */
+function person(p: Correspondent): string {
+  const name = cleanName(p.name).replace(/["\\<>]/g, '').trim();
+  const text = formatRecipient({ name: name === p.address ? '' : name, address: p.address });
+  const back = parseRecipients(text);
+  if (back.length === 1 && back[0]!.ok && same(back[0]!.value.address, p.address)) return text;
+  return `<${p.address.replace(/[\s<>",;\u0000-\u001f\u007f]/g, '')} (not an address)>`;
+}
 const line = (people: Correspondent[]) => people.map(person).join(', ');
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
@@ -45,7 +60,7 @@ export function answer(kind: Answer, letter: LetterSummary, body: LetterBody, te
       '---------- Forwarded letter ----------',
       `From: ${person(letter.from)}`,
       `Date: ${date}`,
-      `Subject: ${letter.subject}`,
+      `Subject: ${oneLine(letter.subject)}`,
       `To: ${line(heading.to)}`,
       '',
       text,
@@ -53,7 +68,7 @@ export function answer(kind: Answer, letter: LetterSummary, body: LetterBody, te
     return {
       to: '',
       cc: '',
-      subject: prefixed('Fwd: ', letter.subject),
+      subject: prefixed('Fwd: ', oneLine(letter.subject)),
       text: `\n\n${block}`,
       thread: { kind: 'forward', inReplyTo: null, references: references(body) },
     };
@@ -65,8 +80,8 @@ export function answer(kind: Answer, letter: LetterSummary, body: LetterBody, te
   return {
     to: line(to),
     cc: line(cc),
-    subject: prefixed('Re: ', letter.subject),
-    text: `\n\nOn ${date}, ${letter.from.name || letter.from.address} wrote:\n${quote(text)}`,
+    subject: prefixed('Re: ', oneLine(letter.subject)),
+    text: `\n\nOn ${date}, ${cleanName(letter.from.name) || letter.from.address} wrote:\n${quote(text)}`,
     thread: { kind: 'reply', inReplyTo: heading.messageId, references: references(body) },
   };
 }
