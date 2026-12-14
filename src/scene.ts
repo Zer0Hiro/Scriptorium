@@ -58,6 +58,14 @@ export interface Stage {
   readonly letters: THREE.Group;
   /** Rebuilds the pile with this many letters, at most five. Nothing animates in. */
   readonly setPile: (count: number) => void;
+  /** Where letter k of the pile rests, in the pile's own space: its place and its turn about Y. */
+  readonly pileSlot: (k: number) => { readonly position: THREE.Vector3; readonly rotY: number };
+  /** The cold light from the door off to the left, at 0 until a letter is delivered. */
+  readonly doorLight: THREE.PointLight;
+  /** The door opens: for 600 ms the lamp flame leans away from it and the shadows sway. */
+  readonly draught: (now: number) => void;
+  /** Ends a draught at once. */
+  readonly calm: () => void;
   /** Over the hot desk object. Never casts shadows; at intensity 0 when nothing is hot. */
   readonly hoverLight: THREE.PointLight;
   /** The candle's own light and glow, at intensity and opacity 0 while it is out. */
@@ -140,16 +148,20 @@ export async function loadStage(): Promise<Stage> {
   letterGltf.scene.traverse((o) => {
     o.castShadow = o.receiveShadow = o instanceof THREE.Mesh;
   });
+  const pileSlot = (k: number) => {
+    const [dx, dz, rotY] = LETTER_PILE[Math.min(k, LETTER_PILE.length - 1)]!;
+    return { position: new THREE.Vector3(dx, k * LETTER_RISE, dz), rotY: THREE.MathUtils.degToRad(rotY) };
+  };
   /** Adds or takes letters off the top only, so a letter that is swinging keeps swinging. */
   const setPile = (count: number) => {
     letters.remove(...letters.children.slice(count));
-    const kept = letters.children.length;
-    LETTER_PILE.slice(kept, count).forEach(([dx, dz, rotY], i) => {
+    for (let k = letters.children.length; k < Math.min(count, LETTER_PILE.length); k++) {
+      const slot = pileSlot(k);
       const letter = letterGltf.scene.clone();
-      letter.position.set(dx, (kept + i) * LETTER_RISE, dz);
-      letter.rotation.y = THREE.MathUtils.degToRad(rotY);
+      letter.position.copy(slot.position);
+      letter.rotation.y = slot.rotY;
       letters.add(letter);
-    });
+    }
     letters.updateMatrixWorld(true);
   };
   setPile(DEMO_LETTERS);
@@ -221,6 +233,9 @@ export async function loadStage(): Promise<Stage> {
   const candleGlow = glowSprite(candleLight.position, 0.2, 0, 0xffffff);
   const emberGlow = glowSprite(need(model.brazier, 'embers').getWorldPosition(new THREE.Vector3()), 0.2, 0.3, 0xff6a2a);
   const hoverLight = softLight(0xffd9a0, 0.32, 1.5);
+  // cold on purpose: a warm light is lost in the lamp's own flicker. Its 0.6 m reach keeps it off the page
+  const doorLight = softLight(0xa9c0e8, 0.6, 2);
+  doorLight.position.set(-0.7, 0.18, 0.3);
 
   // the quill pass sees the quill and a depth-only copy of the inkwell, so the pot hides the dipped nib
   model.quill.traverse((o) => o.layers.enable(QUILL_LAYER));
@@ -298,7 +313,9 @@ export async function loadStage(): Promise<Stage> {
     emberGlow,
     textArea: need(model.parchment, 'text_area'),
     dip: need(model.inkwell, 'dip').getWorldPosition(new THREE.Vector3()),
-    flicker: createFlicker(light, lightAnchor, glow.material, flame),
+    doorLight,
+    pileSlot,
+    ...createFlicker(light, lightAnchor, glow.material, flame),
     parallax: createParallax(camera, restPosition),
     resize,
     render,
@@ -339,21 +356,39 @@ export function createFlame(wander: number): Flame {
   };
 }
 
-/** The lamp's flame drives its light intensity, glow opacity and flame height. */
+const DRAUGHT_MS = 600;
+const DRAUGHT_PUSH = 0.004; // metres toward +X, away from the door
+const DRAUGHT_LEAN = 0.3; // radians
+const DRAUGHT_LEVEL = 0.85; // the flicker held at or below this: the page must not dim further
+
+/** The lamp's flame drives its light intensity, glow opacity and flame height; a draught leans it. */
 function createFlicker(
   light: THREE.PointLight,
   anchor: THREE.Vector3,
   glow: THREE.SpriteMaterial,
   flameMesh: THREE.Object3D,
-): (dt: number, now: number) => void {
+): Pick<Stage, 'flicker' | 'draught' | 'calm'> {
   const flame = createFlame(0.0015);
-  return (dt, now) => {
-    flame.update(dt, now);
-    const level = flame.level();
-    light.intensity = LAMP_INTENSITY * level;
-    light.position.copy(anchor).add(flame.offset);
-    glow.opacity = 0.6 * level;
-    flameMesh.scale.y = 1 + 0.3 * (level - 0.9); // 0.97..1.03
+  let draughtAt = -Infinity;
+  return {
+    flicker: (dt, now) => {
+      flame.update(dt, now);
+      const t = (now - draughtAt) / DRAUGHT_MS;
+      const gust = t >= 0 && t < 1 ? Math.sin(Math.PI * t) ** 2 : 0;
+      const level = gust > 0 ? Math.min(flame.level(), DRAUGHT_LEVEL) : flame.level();
+      light.intensity = LAMP_INTENSITY * level;
+      light.position.copy(anchor).add(flame.offset);
+      light.position.x += DRAUGHT_PUSH * gust;
+      glow.opacity = 0.6 * level;
+      flameMesh.scale.y = 1 + 0.3 * (level - 0.9); // 0.97..1.03
+      flameMesh.rotation.z = -DRAUGHT_LEAN * gust;
+    },
+    draught: (now) => {
+      draughtAt = now;
+    },
+    calm: () => {
+      draughtAt = -Infinity;
+    },
   };
 }
 

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { approach, easeInOut } from './ease';
 import { createFlame, need, type Stage } from './scene';
+import type { Ceremony } from './delivery';
 import type { SoundName } from './sound';
 
 export type DeskObjectId = 'seal' | 'letters' | 'candle' | 'coffer' | 'brazier';
@@ -18,6 +19,8 @@ export interface DeskObject {
   readonly update: (dt: number, now: number) => void;
   /** Jumps any running animation to its end state. */
   readonly skip: () => void;
+  /** The object's box, when it is not the box of everything under `root` this frame. */
+  readonly measure?: (box: THREE.Box3) => THREE.Box3;
 }
 
 export interface Seal extends DeskObject {
@@ -66,6 +69,10 @@ interface Env {
   readonly play: (name: SoundName, pan: number) => void;
   readonly pile: LetterPile;
   readonly sealer: Sealer;
+  /** The delivery of new letters onto the pile. */
+  readonly ceremony: Ceremony;
+  /** The quiet time ended: what to add to the status sentence, if anything came during it. */
+  readonly quietEnded: () => string | null;
 }
 
 const deg = THREE.MathUtils.degToRad;
@@ -301,6 +308,7 @@ function createLetters(env: Env): DeskObject {
     label: env.pile.label,
     activate: (now) => {
       swing.skip();
+      env.ceremony.skip();
       const letter = root.children.at(-1);
       if (letter) {
         top = { letter, restY: letter.position.y };
@@ -308,8 +316,15 @@ function createLetters(env: Env): DeskObject {
       }
       return env.pile.activate() ?? '';
     },
-    update: (_dt, now) => swing.update(now),
-    skip: swing.skip,
+    update: (_dt, now) => {
+      swing.update(now);
+      env.ceremony.update(now);
+    },
+    skip: () => {
+      swing.skip();
+      env.ceremony.skip();
+    },
+    measure: env.ceremony.measure,
   };
 }
 
@@ -420,6 +435,7 @@ function createCandle(env: Env): Candle {
   if (typeof height !== 'number') throw new Error('candle_wax has no userData.height');
 
   const flame = createFlame(0.001);
+  const withQuiet = (sentence: string) => [sentence, env.quietEnded()].filter(Boolean).join(' ');
   let burn: Burn = { kind: 'out' };
   let shown = 0; // the light and glow, faded in and out
   let burntSecond = -1;
@@ -444,7 +460,7 @@ function createCandle(env: Env): Candle {
       putOut();
       sfx(env, root, 'candle-out');
       setWax(0);
-      env.say('The candle has burned down.');
+      env.say(withQuiet('The candle has burned down.'));
     }, lengthMs);
     burn = { kind: 'lit', startedAt, endsAt: startedAt + lengthMs, timer };
     burntSecond = -1;
@@ -466,7 +482,7 @@ function createCandle(env: Env): Candle {
       if (burn.kind === 'lit') {
         putOut();
         sfx(env, root, 'candle-out');
-        return 'The candle is out.';
+        return withQuiet('The candle is out.');
       }
       light(CANDLE_MS);
       return 'The candle is lit. 25 minutes.';

@@ -7,6 +7,8 @@ const CONFIRM_MS = 5000;
 export interface AccountControl {
   /** Shows the control for this account, or hides it when there is none. */
   readonly show: (account: { address: string; name: string; how: 'password' | 'google'; remembered: boolean } | null) => void;
+  /** The line under "Signed in as": what the watch on the inbox is doing. Empty hides it. */
+  readonly watching: (line: string) => void;
 }
 
 export interface AccountHost {
@@ -29,6 +31,8 @@ export function mountAccount(group: HTMLElement, { remove, home, unsent, setName
   panel.hidden = true;
   toggle.setAttribute('aria-controls', panel.id);
   const who = document.createElement('p');
+  const watching = document.createElement('p');
+  watching.hidden = true;
   const kept = document.createElement('p');
   const nameInput = Object.assign(document.createElement('input'), { type: 'text', maxLength: 100, autocomplete: 'off' });
   const nameLabel = document.createElement('label');
@@ -40,7 +44,7 @@ export function mountAccount(group: HTMLElement, { remove, home, unsent, setName
   const removeButton = document.createElement('button');
   removeButton.type = 'button';
   removeButton.className = 'corner-button';
-  panel.append(who, nameLabel, kept, removeButton);
+  panel.append(who, watching, nameLabel, kept, removeButton);
   group.append(panel, toggle);
 
   let address = '';
@@ -82,6 +86,10 @@ export function mountAccount(group: HTMLElement, { remove, home, unsent, setName
   });
 
   return {
+    watching: (line) => {
+      watching.textContent = line;
+      watching.hidden = line === '';
+    },
     show: (account) => {
       group.hidden = account === null;
       open(false);

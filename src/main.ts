@@ -6,6 +6,7 @@ import { loadStage } from './scene';
 import { mountEditor } from './editor';
 import { createQuill } from './quill';
 import { createDeskObjects } from './objects';
+import { createCeremony } from './delivery';
 import { createStatus, mountDesk } from './desk';
 import { createSound } from './sound';
 import { mountSoundbar } from './soundbar';
@@ -47,6 +48,8 @@ async function boot(): Promise<void> {
   const page = mountPage(draft, el, byId('introduction'), byId('letter'));
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const screenX = (at: THREE.Vector3) => at.clone().project(stage.camera).x;
+  const pilePan = () => 0.35 * screenX(stage.letters.getWorldPosition(new THREE.Vector3()));
+  const ceremony = createCeremony({ stage, play: sound.play, pilePan, reducedMotion: () => reduced.matches });
   const mail = mountMail({
     page,
     introduction: byId('introduction'),
@@ -56,8 +59,11 @@ async function boot(): Promise<void> {
     pictureDialog: byId('picture'),
     say,
     play: sound.play,
-    pilePan: () => 0.35 * screenX(stage.letters.getWorldPosition(new THREE.Vector3())),
+    pilePan,
     setPile: stage.setPile,
+    pileCount: () => stage.letters.children.length,
+    ceremony,
+    candle: () => objects.candle.pressed?.() ?? false,
     heading,
     contacts,
     unsentGroup: byId('unsent'),
@@ -75,6 +81,8 @@ async function boot(): Promise<void> {
     say,
     play: sound.play,
     pile: mail.pile,
+    ceremony,
+    quietEnded: mail.arrivals.quietEnded,
   });
   const desk = mountDesk(stage, objects, pageEl, group, say, page.home);
   mountSoundbar(byId('sound'), sound, page.home, say);
@@ -172,6 +180,9 @@ async function boot(): Promise<void> {
           play: sound.play,
         },
         mail: mail.dev,
+        courier: Object.assign(mail.arrivals.dev, {
+          hide: (seconds: number) => window.scriptoriumDev?.hide(seconds),
+        }),
         papers: mail.papers && Object.defineProperty(mail.papers.dev, 'contacts', { get: () => contacts.size() }),
         desk: {
           hot: desk.hot,

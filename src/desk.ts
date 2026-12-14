@@ -152,14 +152,15 @@ export function mountDesk(
   const lightAt = new THREE.Vector3();
 
   /** The object's box; an empty pile keeps a letter-sized place, so its button stays for the keyboard. */
-  const boundsOf = (root: THREE.Object3D) => {
-    bounds.setFromObject(root);
+  const boundsOf = ({ root, measure }: DeskObject) => {
+    if (measure) measure(bounds);
+    else bounds.setFromObject(root);
     if (bounds.isEmpty()) bounds.setFromCenterAndSize(root.getWorldPosition(lightAt), EMPTY_PLACE);
     return bounds;
   };
 
   const placeButton = (slot: Slot) => {
-    boundsOf(slot.object.root);
+    boundsOf(slot.object);
     let left = Infinity;
     let top = Infinity;
     let right = -Infinity;
@@ -225,7 +226,7 @@ export function mountDesk(
       // the hover light: over the top centre of the hot object, a little toward the viewer
       const lit = pointerHot ?? focusHot;
       if (lit) {
-        boundsOf(lit.object.root);
+        boundsOf(lit.object);
         bounds.getCenter(lightAt);
         hoverLight.position.set(lightAt.x, bounds.max.y + 0.06, lightAt.z + 0.03);
       }
