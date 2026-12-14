@@ -136,6 +136,8 @@ export interface MailHandlers {
    * gets `rebuilt`, so the page fetches its inbox as at launch.
    */
   readonly wakeUnwatched: () => void;
+  /** The network is up: a watch still waiting for it connects. A tick can miss an outage shorter than itself. */
+  readonly wakeOffline: () => void;
 }
 
 export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): MailHandlers {
@@ -793,6 +795,9 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
     },
     wakeUnwatched: () => {
       for (const account of store.list()) if (secrets.has(account.id) && !watches.has(account.id)) send({ kind: 'rebuilt', account: account.id });
+    },
+    wakeOffline: () => {
+      for (const watch of watches.values()) if (watch.state() === 'offline') watch.kick('online');
     },
   };
 }

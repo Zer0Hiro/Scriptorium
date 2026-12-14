@@ -243,6 +243,7 @@ function watchTheMachine(mail: MailHandlers): void {
   let last = read();
   setInterval(() => {
     const now = read();
+    if (now.online) mail.wakeOffline();
     for (const kick of kicksFor(last, now)) {
       console.log(`tick: ${kick}`);
       mail.kick(kick);
