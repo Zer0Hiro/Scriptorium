@@ -1,5 +1,5 @@
 // The words of the desktop notification for letters that came while the window was hidden.
-import type { LetterSummary } from '../shared/ipc.ts';
+import type { AccountId, LetterRef, LetterSummary } from '../shared/ipc.ts';
 
 const NAME_MAX = 60;
 
@@ -17,4 +17,26 @@ export function notificationBody(letters: readonly LetterSummary[]): string | nu
   if (!newest) return null;
   const name = plainName(newest.from.name) || plainName(newest.from.address) || 'someone';
   return letters.length === 1 ? `A letter from ${name}.` : `${letters.length} letters. The newest is from ${name}.`;
+}
+
+/** The letters each account's watch announced, newest last, so main words a notification from its own copies. */
+export interface Announced {
+  remember(account: AccountId, letters: readonly LetterSummary[]): void;
+  /** Only the letters that this account's watch announced. */
+  lettersFor(account: AccountId, refs: readonly LetterRef[]): LetterSummary[];
+}
+
+export function createAnnounced(max: number): Announced {
+  const letters = new Map<string, LetterSummary>();
+  const keyOf = (account: AccountId, ref: LetterRef) => `${account}:${ref.uidValidity}:${ref.uid}`;
+  return {
+    remember(account, arrived) {
+      for (const letter of arrived) {
+        letters.delete(keyOf(account, letter));
+        letters.set(keyOf(account, letter), letter);
+      }
+      for (const key of letters.keys()) if (letters.size > max) letters.delete(key);
+    },
+    lettersFor: (account, refs) => refs.flatMap((ref) => letters.get(keyOf(account, ref)) ?? []),
+  };
 }

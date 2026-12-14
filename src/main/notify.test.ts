@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { LetterSummary } from '../shared/ipc.ts';
-import { notificationBody, plainName } from './notify.ts';
+import type { AccountId, LetterSummary } from '../shared/ipc.ts';
+import { createAnnounced, notificationBody, plainName } from './notify.ts';
 
 const letter = (uid: number, name: string): LetterSummary => ({
   uidValidity: '1',
@@ -25,4 +25,23 @@ test('one letter, then several: the newest sender and never the subject', () => 
   assert.equal(two, '2 letters. The newest is from Miriam.');
   assert.doesNotMatch(two!, /private/);
   assert.equal(notificationBody([]), null);
+});
+
+test('a notification names only letters that this account announced', () => {
+  const alice = 'a1' as AccountId;
+  const stranger = '00000000-0000-4000-8000-000000000000' as AccountId;
+  const announced = createAnnounced(200);
+  const eve = letter(5, 'Eve');
+  announced.remember(alice, [eve]);
+  assert.deepEqual(announced.lettersFor(alice, [{ uidValidity: '1', uid: 5 }]), [eve]);
+  assert.deepEqual(announced.lettersFor(stranger, [{ uidValidity: '1', uid: 5 }]), []);
+  assert.deepEqual(announced.lettersFor(alice, [{ uidValidity: '1', uid: 6 }]), []);
+});
+
+test('the ledger keeps the newest letters it was told of', () => {
+  const alice = 'a1' as AccountId;
+  const announced = createAnnounced(2);
+  announced.remember(alice, [letter(1, 'A'), letter(2, 'B'), letter(3, 'C')]);
+  const refs = [1, 2, 3].map((uid) => ({ uidValidity: '1', uid }));
+  assert.deepEqual(announced.lettersFor(alice, refs).map((l) => l.uid), [2, 3]);
 });

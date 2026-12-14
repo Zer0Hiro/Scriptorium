@@ -10,7 +10,6 @@ import {
   type AccountSummary,
   type KeyringState,
   type LetterRef,
-  type LetterSummary,
   type MailError,
   type MailEvent,
   type OutgoingServer,
@@ -34,7 +33,7 @@ import { sendRaw, verifyServer } from './smtp.ts';
 import { createLimiter, fetchRemote } from './pictures.ts';
 import { authorize, createTokenSource, OAuthFailure, revoke, type OAuthDeps, type TokenSource } from './oauth.ts';
 import { googleOAuth, providerForHost, providerTable, type OAuthProvider } from './providers.ts';
-import { notificationBody } from './notify.ts';
+import { createAnnounced, notificationBody } from './notify.ts';
 import { createWatch, type Mark, type Watch } from './watch.ts';
 
 type Defined<A extends unknown[]> = { [K in keyof A]: Exclude<A[K], undefined> };
@@ -406,9 +405,7 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
 
   // ---- the watch: one per account, started by the first inbox fetch that works
   const watches = new Map<AccountId, Watch>();
-  /** The letters the watches announced, newest last, for the notification's words. */
-  const announced = new Map<string, LetterSummary>();
-  const keyOf = (ref: LetterRef) => `${ref.uidValidity}:${ref.uid}`;
+  const announced = createAnnounced(ANNOUNCED_MAX);
   const send = (event: MailEvent) => {
     for (const w of BrowserWindow.getAllWindows()) if (fromOurPage(w.webContents.getURL())) w.webContents.send(CHANNEL.onMail, event);
   };
@@ -441,11 +438,7 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
       emit: (event) => {
         if (watches.get(id) !== watch) return;
         if (event.kind === 'arrived') {
-          for (const letter of event.letters) {
-            announced.delete(keyOf(letter));
-            announced.set(keyOf(letter), letter);
-          }
-          for (const key of announced.keys()) if (announced.size > ANNOUNCED_MAX) announced.delete(key);
+          announced.remember(id, event.letters);
           return send({ ...event, account: id });
         }
         if (event.kind === 'rebuilt') return send({ kind: 'rebuilt', account: id });
@@ -754,10 +747,10 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
       const parsed = refs.map(letterRef);
       return all(accountId(id), parsed.every((r) => r !== undefined) ? (parsed as LetterRef[]) : undefined);
     },
-    async (_id, refs) => {
+    async (id, refs) => {
       shown?.close();
       shown = null;
-      const letters = refs.flatMap((ref) => announced.get(keyOf(ref)) ?? []);
+      const letters = accountOf(id) ? announced.lettersFor(id, refs) : [];
       const body = notificationBody(letters);
       if (!body || !Notification.isSupported()) return;
       const notification = new Notification({ title: 'Scriptorium', body });
