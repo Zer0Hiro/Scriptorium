@@ -318,7 +318,7 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     holds: (ref) => inbox?.letters.some((l) => key(l) === key(ref)) ?? false,
     ready: () => inbox !== null,
     announce: (letters) => {
-      if (account) void mail.announce(account.id, letters.map(({ uidValidity, uid }) => ({ uidValidity, uid })));
+      if (account) void mail.announce(account.id, letters.map(({ box, uidValidity, uid }) => ({ box, uidValidity, uid })));
     },
   });
   mail.onMail((event) => {
@@ -358,8 +358,8 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
       failed();
       return;
     }
-    const known = new Set((inbox?.letters ?? []).map((l) => `${l.uidValidity}:${l.uid}`));
-    const arrived = result.value.letters.filter((l) => !known.has(`${l.uidValidity}:${l.uid}`)).length;
+    const known = new Set((inbox?.letters ?? []).map(key));
+    const arrived = result.value.letters.filter((l) => !known.has(key(l))).length;
     inbox = result.value;
     totals = null;
     fetch = { kind: 'fetched' };

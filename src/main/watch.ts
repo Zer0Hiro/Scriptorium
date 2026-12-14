@@ -160,7 +160,7 @@ export function createWatch(deps: WatchDeps): Watch {
     const letters = found
       .filter((m) => fresh.has(m.uid))
       .sort((a, b) => a.uid - b.uid)
-      .map((m) => summarise(m, uidValidity));
+      .map((m) => summarise(m, 'inbox', uidValidity));
     // a letter that says when it arrived is news only when that was recent; a push is news otherwise
     const news = letters.some((l) => (l.arrived > 0 ? now - l.arrived < t.freshMs : push));
     emit({

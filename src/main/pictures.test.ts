@@ -65,7 +65,7 @@ describe('picture letters over IMAP', () => {
   const body = (subject: string): Promise<LetterBody> => {
     const letter = inbox.letters.find((l) => l.subject === subject);
     assert.ok(letter, subject);
-    return session.run((c) => readBody(c, letter));
+    return session.run((c) => readBody(c, 'INBOX', letter));
   };
   const names = (b: LetterBody) => b.pictures.map((p) => p.name);
 
@@ -114,17 +114,17 @@ describe('picture letters over IMAP', () => {
   it('gives a part as the bytes of its file, with the sniffed type, and refuses the pretenders', async () => {
     const attachedLetter = inbox.letters.find((l) => l.subject === 'The valley and the chart')!;
     const attached = await body('The valley and the chart');
-    const landscape = await session.run((c) => readPicture(c, attachedLetter, attached.pictures[0]!.part));
+    const landscape = await session.run((c) => readPicture(c, 'INBOX', attachedLetter, attached.pictures[0]!.part));
     assert.equal(landscape.type, 'image/jpeg');
     assert.deepEqual(Buffer.from(landscape.data), source('landscape.jpg'));
-    const chart = await session.run((c) => readPicture(c, attachedLetter, attached.pictures[1]!.part));
+    const chart = await session.run((c) => readPicture(c, 'INBOX', attachedLetter, attached.pictures[1]!.part));
     assert.deepEqual([chart.type, chart.width, chart.height], ['image/png', 1200, 800]);
 
     const hostileLetter = inbox.letters.find((l) => l.subject === 'Pictures that are not what they say')!;
     const hostile = await body('Pictures that are not what they say');
     const part = (name: string) => hostile.pictures.find((p) => p.name === name)!.part;
-    await assert.rejects(session.run((c) => readPicture(c, hostileLetter, part('fake.jpg'))), { kind: 'not-a-picture' });
-    await assert.rejects(session.run((c) => readPicture(c, hostileLetter, part('bomb.png'))), { kind: 'picture-too-large' });
+    await assert.rejects(session.run((c) => readPicture(c, 'INBOX', hostileLetter, part('fake.jpg'))), { kind: 'not-a-picture' });
+    await assert.rejects(session.run((c) => readPicture(c, 'INBOX', hostileLetter, part('bomb.png'))), { kind: 'picture-too-large' });
   });
 });
 

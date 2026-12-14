@@ -59,7 +59,7 @@ export function dropHeld(waiting: readonly Arrival[], held: readonly LetterRef[]
 }
 
 /** A letter's identity on the page: the same letter twice has the same key. */
-export const key = (ref: LetterRef) => `${ref.uidValidity}:${ref.uid}`;
+export const key = (ref: LetterRef) => `${ref.box}:${ref.uidValidity}:${ref.uid}`;
 
 /** The status line at the moment of delivery. Null for the deliveries that say nothing. */
 export function sentence(delivery: Delivery): string | null {

@@ -4,6 +4,7 @@ import type { AccountId, LetterSummary } from '../shared/ipc.ts';
 import { createAnnounced, notificationBody, plainName } from './notify.ts';
 
 const letter = (uid: number, name: string): LetterSummary => ({
+  box: 'inbox',
   uidValidity: '1',
   uid,
   from: { name, address: 'eve@example.org' },
@@ -11,6 +12,7 @@ const letter = (uid: number, name: string): LetterSummary => ({
   date: '2026-12-14T10:00:00.000Z',
   seen: false,
   attachments: 0,
+  to: null,
 });
 
 test('a name loses its markup and control characters', () => {
@@ -38,15 +40,15 @@ test('a notification names only letters that this account announced', () => {
   const announced = createAnnounced(200);
   const eve = letter(5, 'Eve');
   announced.remember(alice, [eve]);
-  assert.deepEqual(announced.lettersFor(alice, [{ uidValidity: '1', uid: 5 }]), [eve]);
-  assert.deepEqual(announced.lettersFor(stranger, [{ uidValidity: '1', uid: 5 }]), []);
-  assert.deepEqual(announced.lettersFor(alice, [{ uidValidity: '1', uid: 6 }]), []);
+  assert.deepEqual(announced.lettersFor(alice, [{ box: 'inbox', uidValidity: '1', uid: 5 }]), [eve]);
+  assert.deepEqual(announced.lettersFor(stranger, [{ box: 'inbox', uidValidity: '1', uid: 5 }]), []);
+  assert.deepEqual(announced.lettersFor(alice, [{ box: 'inbox', uidValidity: '1', uid: 6 }]), []);
 });
 
 test('the ledger keeps the newest letters it was told of', () => {
   const alice = 'a1' as AccountId;
   const announced = createAnnounced(2);
   announced.remember(alice, [letter(1, 'A'), letter(2, 'B'), letter(3, 'C')]);
-  const refs = [1, 2, 3].map((uid) => ({ uidValidity: '1', uid }));
+  const refs = [1, 2, 3].map((uid) => ({ box: 'inbox' as const, uidValidity: '1', uid }));
   assert.deepEqual(announced.lettersFor(alice, refs).map((l) => l.uid), [2, 3]);
 });

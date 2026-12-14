@@ -68,7 +68,7 @@ describe('sending with a password', () => {
       const inbox = await session.run(readInbox);
       const mine = inbox.letters[0]!;
       assert.equal(mine.subject, 'A test');
-      const body = await session.run((c) => readBody(c, mine));
+      const body = await session.run((c) => readBody(c, 'INBOX', mine));
       assert.deepEqual(body.content, { kind: 'text', text });
     } finally {
       await session.close();

@@ -28,7 +28,10 @@ export type MailErrorKind =
   | 'too-large'
   | 'sending-limit'
   | 'too-many'
-  | 'not-sent';
+  | 'not-sent'
+  | 'cannot-move'
+  | 'no-folder'
+  | 'too-many-moves';
 /** `sentence` is what the user reads. `detail` is the server's own words, shown small under it. */
 export interface MailError {
   kind: MailErrorKind;
@@ -73,7 +76,10 @@ export interface KeyringState {
   backend: string;
 }
 
+/** The three places a letter can be. Main turns each into a folder path. */
+export type Box = 'inbox' | 'kept' | 'burned';
 export interface LetterRef {
+  box: Box;
   uidValidity: string;
   uid: number;
 }
@@ -87,6 +93,8 @@ export interface LetterSummary extends LetterRef {
   date: string;
   seen: boolean;
   attachments: number;
+  /** The first recipient, for a row whose sender is the account itself. */
+  to: Correspondent | null;
 }
 export interface Inbox {
   letters: LetterSummary[];

@@ -1,6 +1,6 @@
 // IMAP in the main process. No electron imports, so node --test runs it against a local server.
 import { ImapFlow, type FetchMessageObject, type MessageStructureObject } from 'imapflow';
-import type { Attachment, Correspondent, Inbox, LetterBody, LetterHeading, LetterRef, LetterSummary, Picture, PicturePart, ServerSettings } from '../shared/ipc.ts';
+import type { Attachment, Box, Correspondent, Inbox, LetterBody, LetterHeading, LetterRef, LetterSummary, Picture, PicturePart, ServerSettings } from '../shared/ipc.ts';
 import { MESSAGE_ID } from './compose.ts';
 import { isLoopback, MailFailure } from './errors.ts';
 import { isPicturePart, PART_BYTES_MAX, PictureFailure, pictureName, toPicture } from './pictures.ts';
@@ -67,13 +67,14 @@ export async function specialUse(client: ImapFlow): Promise<SpecialUse> {
   };
 }
 
-async function withInbox<T>(client: ImapFlow, work: () => Promise<T>): Promise<T> {
+/** Runs `work` with the folder at `path` open and locked. A folder that will not open is the inbox's failure, or a missing folder's. */
+async function withBox<T>(client: ImapFlow, path: string, work: () => Promise<T>): Promise<T> {
   let lock;
   try {
-    lock = await client.getMailboxLock('INBOX');
+    lock = await client.getMailboxLock(path);
   } catch (err) {
-    if (typeof (err as { code?: unknown }).code === 'string') throw err; // the connection, not the inbox
-    throw new MailFailure('no-inbox');
+    if (typeof (err as { code?: unknown }).code === 'string') throw err; // the connection, not the folder
+    throw new MailFailure(path === 'INBOX' ? 'no-inbox' : 'no-folder');
   }
   try {
     return await work();
@@ -98,9 +99,11 @@ function countAttachments(node: MessageStructureObject | undefined): number {
 export const SUMMARY_FIELDS = { uid: true, envelope: true, flags: true, internalDate: true, bodyStructure: true } as const;
 
 /** One letter as the page lists it, and when it arrived (0 when the server did not say). */
-export function summarise(m: FetchMessageObject, uidValidity: string): LetterSummary & { arrived: number } {
+export function summarise(m: FetchMessageObject, box: Box, uidValidity: string): LetterSummary & { arrived: number } {
   const arrived = m.internalDate ? new Date(m.internalDate).getTime() : 0;
+  const to = m.envelope?.to?.find((p) => p.address);
   return {
+    box,
     uidValidity,
     uid: m.uid,
     from: correspondent(m.envelope?.from?.[0]),
@@ -108,6 +111,7 @@ export function summarise(m: FetchMessageObject, uidValidity: string): LetterSum
     date: new Date(m.envelope?.date ?? arrived).toISOString(),
     seen: m.flags?.has('\\Seen') ?? false,
     attachments: countAttachments(m.bodyStructure),
+    to: to ? correspondent(to) : null,
     arrived,
   };
 }
@@ -117,7 +121,7 @@ export function summarise(m: FetchMessageObject, uidValidity: string): LetterSum
  * UID fetched, 1 for an empty inbox: the watch announces nothing below it.
  */
 export async function readInbox(client: ImapFlow): Promise<Inbox & { mark: Mark }> {
-  return withInbox(client, async () => {
+  return withBox(client, 'INBOX', async () => {
     const mailbox = client.mailbox;
     if (!mailbox) throw new MailFailure('no-inbox');
     const total = mailbox.exists;
@@ -125,7 +129,7 @@ export async function readInbox(client: ImapFlow): Promise<Inbox & { mark: Mark 
     const letters: (LetterSummary & { arrived: number })[] = [];
     if (total > 0) {
       const range = `${Math.max(1, total - INBOX_SIZE + 1)}:*`;
-      for await (const m of client.fetch(range, SUMMARY_FIELDS)) letters.push(summarise(m, uidValidity));
+      for await (const m of client.fetch(range, SUMMARY_FIELDS)) letters.push(summarise(m, 'inbox', uidValidity));
     }
     letters.sort((a, b) => b.arrived - a.arrived || b.uid - a.uid);
     const status = await client.status('INBOX', { unseen: true });
@@ -206,8 +210,8 @@ async function downloadText(client: ImapFlow, uid: number, part: string): Promis
 }
 
 /** The text of one letter, never the whole message. Plain text wins when it says anything. */
-export async function readBody(client: ImapFlow, ref: LetterRef): Promise<LetterBody> {
-  return withInbox(client, async () => {
+export async function readBody(client: ImapFlow, path: string, ref: LetterRef): Promise<LetterBody> {
+  return withBox(client, path, async () => {
     if (String(client.mailbox && client.mailbox.uidValidity) !== ref.uidValidity) throw new MailFailure('letter-gone');
     const message = await client.fetchOne(String(ref.uid), { uid: true, bodyStructure: true, envelope: true, headers: ['references'] }, { uid: true });
     if (!message || !message.bodyStructure) throw new MailFailure('letter-gone');
@@ -226,8 +230,8 @@ export async function readBody(client: ImapFlow, ref: LetterRef): Promise<Letter
 }
 
 /** One picture part's bytes, sniffed. More than 10 MB arriving is too large. */
-export async function readPicture(client: ImapFlow, ref: LetterRef, part: string): Promise<Picture> {
-  return withInbox(client, async () => {
+export async function readPicture(client: ImapFlow, path: string, ref: LetterRef, part: string): Promise<Picture> {
+  return withBox(client, path, async () => {
     if (String(client.mailbox && client.mailbox.uidValidity) !== ref.uidValidity) throw new MailFailure('letter-gone');
     const { content } = await client.download(String(ref.uid), part, { uid: true, maxBytes: PART_BYTES_MAX + 1 });
     if (!content) throw new MailFailure('letter-gone');
@@ -255,8 +259,8 @@ export async function fileSentCopy(client: ImapFlow, sent: string, messageId: st
   }
 }
 
-export async function markSeen(client: ImapFlow, ref: LetterRef): Promise<void> {
-  await withInbox(client, async () => {
+export async function markSeen(client: ImapFlow, path: string, ref: LetterRef): Promise<void> {
+  await withBox(client, path, async () => {
     if (String(client.mailbox && client.mailbox.uidValidity) !== ref.uidValidity) throw new MailFailure('letter-gone');
     await client.messageFlagsAdd(String(ref.uid), ['\\Seen'], { uid: true });
   });

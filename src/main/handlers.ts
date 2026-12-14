@@ -4,10 +4,12 @@ import { app, BrowserWindow, ipcMain, net, Notification, safeStorage, shell } fr
 import { randomUUID } from 'node:crypto';
 import { promises as dns } from 'node:dns';
 import path from 'node:path';
+import type { ImapFlow } from 'imapflow';
 import {
   CHANNEL,
   type AccountId,
   type AccountSummary,
+  type Box,
   type KeyringState,
   type LetterRef,
   type MailError,
@@ -25,7 +27,7 @@ import {
 import { createAccountStore, type Account, type Cipher } from './accounts.ts';
 import { cleanName, PAPER_MAX } from '../shared/address.ts';
 import { domainOf, discover, discoverOutgoing, type Network } from './discover.ts';
-import { CANCELLED, imapRefusedToken, isLoopback, mapError, mapSmtpError } from './errors.ts';
+import { CANCELLED, imapRefusedToken, isLoopback, MailFailure, mapError, mapSmtpError } from './errors.ts';
 import { createSession, fileSentCopy, markSeen, readBody, readInbox, readPicture, specialUse, type Credential, type Session, type SpecialUse } from './imap.ts';
 import { createOutbox, type Connection } from './outbox.ts';
 import { createPaperStore } from './papers.ts';
@@ -99,14 +101,16 @@ const outgoingServer = (v: unknown): OutgoingServer | undefined => {
   const parsed = server({ ...(typeof v === 'object' && v !== null ? v : {}), username: '-' });
   return parsed && { host: parsed.host, port: parsed.port, security: parsed.security };
 };
+const box = (v: unknown): Box | undefined => (v === 'inbox' || v === 'kept' || v === 'burned' ? v : undefined);
 const letterRef = (v: unknown): LetterRef | undefined => {
   if (typeof v !== 'object' || v === null) return undefined;
   const r = v as Record<string, unknown>;
+  const where = box(r['box']);
   const uid = r['uid'];
   const uidValidity = text(r['uidValidity'], 20);
   if (!uidValidity || !/^\d+$/.test(uidValidity)) return undefined;
-  if (typeof uid !== 'number' || !Number.isInteger(uid) || uid < 1 || uid > 0xffffffff) return undefined;
-  return { uidValidity, uid };
+  if (typeof uid !== 'number' || !Number.isInteger(uid) || uid < 1 || uid > 0xffffffff || !where) return undefined;
+  return { box: where, uidValidity, uid };
 };
 
 function keyringState(): KeyringState {
@@ -154,7 +158,16 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
   const secrets = new Map<AccountId, string>();
   const tokens = new Map<AccountId, TokenSource>();
   const sessions = new Map<AccountId, Session>();
-  const folders = new Map<AccountId, SpecialUse>(); // found now, used from step 6
+  const folders = new Map<AccountId, SpecialUse>();
+  /** The folder path of a box, reading the folders once per launch; a box with no folder throws, as a folder that went does. */
+  const pathOf = async (client: ImapFlow, id: AccountId, where: Box): Promise<string> => {
+    if (where === 'inbox') return 'INBOX';
+    let found = folders.get(id);
+    if (!found) folders.set(id, (found = await specialUse(client)));
+    const path = where === 'kept' ? found.archive : found.trash;
+    if (!path) throw new MailFailure('no-folder');
+    return path;
+  };
   const requests = new Map<RequestId, AbortController>();
   /** The address each browser sign-in opened, for "Open the browser again". Never logged. */
   const browserUrls = new Map<RequestId, string>();
@@ -183,9 +196,15 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
     return { signal: controller.signal, done: () => requests.delete(request) };
   };
 
-  const fail = (err: unknown, at: Pick<ServerSettings, 'host' | 'port'>, signal?: AbortSignal, oauth?: { address: string; testing: boolean }) => ({
+  const fail = (
+    err: unknown,
+    at: Pick<ServerSettings, 'host' | 'port'>,
+    signal?: AbortSignal,
+    oauth?: { address: string; testing: boolean },
+    folder?: { box: 'kept' | 'burned'; moving: boolean },
+  ) => ({
     ok: false as const,
-    error: signal?.aborted ? CANCELLED : mapError(err, { server: at, online: net.isOnline(), ...(oauth ? { oauth } : {}) }),
+    error: signal?.aborted ? CANCELLED : mapError(err, { server: at, online: net.isOnline(), ...(oauth ? { oauth } : {}), ...(folder ? { folder } : {}) }),
   });
 
   /** Closes and forgets an account's connection, watch and token. */
@@ -459,8 +478,8 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
     watch.start(mark);
   };
 
-  /** One mail operation on an account's session, cancellable by its request id. */
-  const operate = async <T>(id: AccountId, request: RequestId | null, op: Parameters<Session['run']>[0]): Promise<Result<T>> => {
+  /** One mail operation on an account's session, cancellable by its request id. `where`: the box it reads, for its error. */
+  const operate = async <T>(id: AccountId, request: RequestId | null, op: Parameters<Session['run']>[0], where: Box = 'inbox'): Promise<Result<T>> => {
     const found = sessionFor(id);
     if (!found) return { ok: false, error: { kind: 'sign-in-refused', sentence: 'Scriptorium needs the password for this account again.' } };
     const tracked = request ? track(request) : null;
@@ -477,7 +496,8 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
         void disconnect(id);
       }
       const client = clientFor(account);
-      return fail(err, account.server, tracked?.signal, client ? { address: account.address, testing: client.testing } : undefined);
+      const folder = where === 'inbox' ? undefined : { box: where, moving: false };
+      return fail(err, account.server, tracked?.signal, client ? { address: account.address, testing: client.testing } : undefined, folder);
     } finally {
       tracked?.done();
     }
@@ -501,14 +521,14 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
   handle(
     CHANNEL.body,
     ([id, ref, r]) => all(accountId(id), letterRef(ref), requestId(r)),
-    (id, ref, request) => operate(id, request, (client) => readBody(client, ref)),
+    (id, ref, request) => operate(id, request, async (client) => readBody(client, await pathOf(client, id, ref.box), ref), ref.box),
     refused,
   );
   handle(
     CHANNEL.markSeen,
     ([id, ref]) => all(accountId(id), letterRef(ref)),
     async (id, ref) => {
-      const result = await operate(id, null, (client) => markSeen(client, ref));
+      const result = await operate(id, null, async (client) => markSeen(client, await pathOf(client, id, ref.box), ref), ref.box);
       return result.ok ? { ok: true as const, value: null } : result;
     },
     refused,
@@ -517,7 +537,7 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
   handle(
     CHANNEL.picture,
     ([id, ref, part, r]) => all(accountId(id), letterRef(ref), typeof part === 'string' && PART_NUMBER.test(part) ? part : undefined, requestId(r)),
-    (id, ref, part, request) => operate(id, request, (client) => readPicture(client, ref, part)),
+    (id, ref, part, request) => operate(id, request, async (client) => readPicture(client, await pathOf(client, id, ref.box), ref, part), ref.box),
     refused,
   );
 

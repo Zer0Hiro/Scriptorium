@@ -6,6 +6,7 @@ import { checkRecipients, parseAddress, parseRecipients } from '../shared/addres
 
 const OWN = 'alice@scriptorium.test';
 const letter: LetterSummary = {
+  box: 'inbox',
   uidValidity: '1',
   uid: 7,
   from: { name: 'David Levy', address: 'david@scriptorium.test' },
@@ -13,9 +14,10 @@ const letter: LetterSummary = {
   date: new Date(2026, 11, 14, 10, 2).toISOString(),
   seen: true,
   attachments: 0,
+  to: null,
 };
 const body: LetterBody = {
-  ref: { uidValidity: '1', uid: 7 },
+  ref: { box: 'inbox', uidValidity: '1', uid: 7 },
   content: { kind: 'text', text: 'Come at seven.\n> earlier\nשלום' },
   truncated: false,
   attachments: [],

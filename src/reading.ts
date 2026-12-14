@@ -1,5 +1,6 @@
 // Reading: one letter, or the list of all letters, on the parchment in place of the draft.
 // The header is there in the same frame as the click; the body fills in when it arrives.
+import { key } from './courier';
 import type { Pictures } from './pictures';
 import { hasOthers, type Answer } from './reply';
 import { plainText, sanitiseHtml, type FoundPicture } from './sanitise';
@@ -47,7 +48,6 @@ export interface Reading {
 
 const DATE = new Intl.DateTimeFormat(undefined, { dateStyle: 'full', timeStyle: 'short' });
 const SHORT_DATE = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
-const key = (l: { uidValidity: string; uid: number }) => `${l.uidValidity}:${l.uid}`;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', ...children: (Node | string)[]) {
   const node = document.createElement(tag);

@@ -4,6 +4,7 @@ import type { LetterSummary } from '../shared/ipc.ts';
 import { cameWhile, dropHeld, plan, sentence, type Arrival, type Desk } from '../courier.ts';
 
 const letter = (uid: number, seen = false, name = `Sender ${uid}`): LetterSummary => ({
+  box: 'inbox',
   uidValidity: '1',
   uid,
   from: { name, address: `s${uid}@example.org` },
@@ -11,6 +12,7 @@ const letter = (uid: number, seen = false, name = `Sender ${uid}`): LetterSummar
   date: '2026-12-14T10:00:00.000Z',
   seen,
   attachments: 0,
+  to: null,
 });
 const NOW = 1_000_000;
 const arrival = (uid: number, { fresh = true, at = NOW, seen = false } = {}): Arrival => ({ letter: letter(uid, seen), fresh, at });
@@ -63,7 +65,7 @@ test('everything that waits goes in one delivery, newest first', () => {
 
 test('an arrival is dropped when a fetched inbox holds it', () => {
   const waiting = [arrival(1), arrival(2)];
-  assert.deepEqual(dropHeld(waiting, [{ uidValidity: '1', uid: 2 }, { uidValidity: '9', uid: 1 }]).map((a) => a.letter.uid), [1]);
+  assert.deepEqual(dropHeld(waiting, [{ box: 'inbox', uidValidity: '1', uid: 2 }, { box: 'inbox', uidValidity: '9', uid: 1 }]).map((a) => a.letter.uid), [1]);
 });
 
 test('the sentences', () => {

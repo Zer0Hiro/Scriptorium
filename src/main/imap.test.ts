@@ -88,7 +88,7 @@ describe('letter bodies', () => {
     inbox = await session.run(readInbox);
   });
   after(() => session.close());
-  const body = (subject: string) => session.run((c) => readBody(c, bySubject(inbox, subject)));
+  const body = (subject: string) => session.run((c) => readBody(c, 'INBOX', bySubject(inbox, subject)));
 
   it('gives the heading a reply needs', async () => {
     const { heading } = await body('Friday supper');
@@ -138,9 +138,9 @@ describe('letter bodies', () => {
   });
 
   it('reports a letter that is gone', async () => {
-    const ref = { uidValidity: inbox.letters[0]!.uidValidity, uid: 9999 };
-    await assert.rejects(session.run((c) => readBody(c, ref)), { kind: 'letter-gone' });
-    await assert.rejects(session.run((c) => readBody(c, { ...ref, uid: inbox.letters[0]!.uid, uidValidity: '777' })), { kind: 'letter-gone' });
+    const ref = { box: 'inbox' as const, uidValidity: inbox.letters[0]!.uidValidity, uid: 9999 };
+    await assert.rejects(session.run((c) => readBody(c, 'INBOX', ref)), { kind: 'letter-gone' });
+    await assert.rejects(session.run((c) => readBody(c, 'INBOX', { ...ref, uid: inbox.letters[0]!.uid, uidValidity: '777' })), { kind: 'letter-gone' });
   });
 });
 
@@ -150,7 +150,7 @@ describe('read state', () => {
     const first = createSession(t.settings(), { kind: 'password', password: USER.password });
     const inbox = await first.run(readInbox);
     const letter = bySubject(inbox, 'The lamp oil has arrived');
-    await first.run((c) => markSeen(c, letter));
+    await first.run((c) => markSeen(c, 'INBOX', letter));
     await first.close();
     const again = await using(createSession(t.settings(), { kind: 'password', password: USER.password }), (s) => s.run(readInbox));
     assert.equal(bySubject(again, 'The lamp oil has arrived').seen, true);

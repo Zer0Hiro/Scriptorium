@@ -169,6 +169,7 @@ export function mountArrivals(env: ArrivalsEnv): Arrivals {
         for (let i = 0; i < n; i++) {
           invented++;
           const letter: LetterSummary = {
+            box: 'inbox',
             uidValidity: INVENTED,
             uid: invented,
             from: { name: `Invented sender ${invented}`, address: `sender${invented}@scriptorium.test` },
@@ -176,6 +177,7 @@ export function mountArrivals(env: ArrivalsEnv): Arrivals {
             date: new Date(at).toISOString(),
             seen: false,
             attachments: 0,
+            to: null,
           };
           waiting.push({ letter, fresh, at });
         }

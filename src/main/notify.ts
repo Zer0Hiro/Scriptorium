@@ -29,7 +29,7 @@ export interface Announced {
 
 export function createAnnounced(max: number): Announced {
   const letters = new Map<string, LetterSummary>();
-  const keyOf = (account: AccountId, ref: LetterRef) => `${account}:${ref.uidValidity}:${ref.uid}`;
+  const keyOf = (account: AccountId, ref: LetterRef) => `${account}:${ref.box}:${ref.uidValidity}:${ref.uid}`;
   return {
     remember(account, arrived) {
       for (const letter of arrived) {

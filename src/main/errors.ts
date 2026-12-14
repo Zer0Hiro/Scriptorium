@@ -10,11 +10,13 @@ export interface ErrorContext {
   readonly online: boolean;
   /** For a browser sign-in: the account's address and whether the client is in Google's testing mode. */
   readonly oauth?: { readonly address: string; readonly testing: boolean };
+  /** For a move, or for a letter read in the kept or burned folder: which folder it concerns. */
+  readonly folder?: { readonly box: 'kept' | 'burned'; readonly moving: boolean };
 }
 
-/** Thrown by our own IMAP code for the two states imapflow has no error for. */
+/** Thrown by our own IMAP code for the states imapflow has no error for. */
 export class MailFailure extends Error {
-  readonly kind: 'letter-gone' | 'no-inbox' | 'cancelled';
+  readonly kind: 'letter-gone' | 'no-inbox' | 'no-folder' | 'cannot-move' | 'too-many-moves' | 'cancelled';
   constructor(kind: MailFailure['kind']) {
     super(kind);
     this.kind = kind;
@@ -58,14 +60,30 @@ const PICTURE_ERRORS: Record<PictureFailure['kind'], MailError> = {
   'picture-unreachable': { kind: 'picture-unreachable', sentence: 'This picture could not be fetched.' },
 };
 
-export function mapError(err: unknown, { server, online, oauth }: ErrorContext): MailError {
+export function mapError(err: unknown, { server, online, oauth, folder }: ErrorContext): MailError {
   if (err instanceof OAuthFailure) return mapOAuthFailure(err, oauth ?? { address: '', testing: false });
   if (err instanceof PictureFailure) return PICTURE_ERRORS[err.kind];
   // Google's servers did not answer: the network rows below, with Google's host
   const { host, port } = err instanceof Unreachable ? { host: err.host, port: 443 } : server;
   if (err instanceof MailFailure) {
     if (err.kind === 'cancelled') return CANCELLED;
-    if (err.kind === 'letter-gone') return { kind: 'letter-gone', sentence: 'This letter is no longer on the server.' };
+    if (err.kind === 'letter-gone') {
+      return folder?.moving
+        ? { kind: 'letter-gone', sentence: 'This letter is no longer where it was. Another device moved or deleted it.' }
+        : { kind: 'letter-gone', sentence: 'This letter is no longer on the server.' };
+    }
+    if (err.kind === 'no-folder') {
+      const box = folder?.box ?? 'kept';
+      const object = box === 'kept' ? 'coffer' : 'brazier';
+      return { kind: 'no-folder', sentence: `The folder for ${box} letters is gone from ${host}. Press the ${object} again to choose one.` };
+    }
+    if (err.kind === 'cannot-move') {
+      return {
+        kind: 'cannot-move',
+        sentence: `${host} cannot move one letter without disturbing others. Scriptorium does not keep or burn letters on this server.`,
+      };
+    }
+    if (err.kind === 'too-many-moves') return { kind: 'too-many-moves', sentence: 'Scriptorium moves 60 letters a minute at most. Wait a moment.' };
     return { kind: 'no-inbox', sentence: 'This account has no inbox that Scriptorium can open.' };
   }
   const code = field(err, 'code');
