@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="200" height="200">
+  <script>fetch('http://{{CANARY}}/svg-script')</script>
+  <image href="http://{{CANARY}}/svg-image.png" width="200" height="200"/>
+  <rect width="100" height="100" fill="#42260f"/>
+</svg>

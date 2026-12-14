@@ -47,6 +47,7 @@ async function boot(): Promise<void> {
     letterBox: byId('letter'),
     readingBar: byId('reading'),
     accountGroup: byId('account'),
+    pictureDialog: byId('picture'),
     say,
     play: sound.play,
     pilePan: () => 0.35 * screenX(stage.letters.getWorldPosition(new THREE.Vector3())),

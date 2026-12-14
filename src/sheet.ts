@@ -3,18 +3,24 @@
 import type { AccountSummary, Discovery, MailApi, MailError, RequestId, ServerSettings, SignIn } from './shared/ipc';
 
 /**
- * address: asks for the address. finding: discovery runs. secret: one password field. server: the
- * full server form. not-yet: an OAuth provider. connecting: sign-in runs, then back to `back`.
- * A failure is `secret` or `server` with its error shown.
+ * address: asks for the address. finding: discovery runs. secret: one password field, or for a
+ * provider that signs in through the browser, that way first (`way`). server: the full server form.
+ * not-yet: a provider Scriptorium cannot sign in to. connecting: a password sign-in runs, then back to
+ * `back`. browser: a browser sign-in runs. A failure is `secret` or `server` with its error shown.
  */
 export type SheetState =
   | { readonly kind: 'closed' }
   | { readonly kind: 'address'; readonly error: string | null }
   | { readonly kind: 'finding'; readonly address: string; readonly request: RequestId }
-  | { readonly kind: 'secret'; readonly found: Discovery; readonly server: ServerSettings; readonly error: MailError | null }
+  | { readonly kind: 'secret'; readonly found: Discovery; readonly server: ServerSettings; readonly way: Way; readonly error: MailError | null }
   | { readonly kind: 'server'; readonly found: Discovery; readonly error: MailError | null }
   | { readonly kind: 'not-yet'; readonly found: Discovery }
-  | { readonly kind: 'connecting'; readonly back: 'secret' | 'server'; readonly found: Discovery; readonly server: ServerSettings; readonly request: RequestId };
+  | { readonly kind: 'connecting'; readonly back: 'secret' | 'server'; readonly found: Discovery; readonly server: ServerSettings; readonly request: RequestId }
+  | { readonly kind: 'browser'; readonly found: Discovery; readonly server: ServerSettings; readonly request: RequestId };
+
+/** For a provider that offers both: the browser, or its app password. */
+type Way = 'browser' | 'password';
+type OAuthSignIn = Extract<SignIn, { how: 'oauth' }>;
 
 export interface SheetHost {
   readonly mail: MailApi;
@@ -29,8 +35,8 @@ export interface SheetHost {
 
 export interface Sheet {
   readonly state: () => SheetState;
-  /** Shows the sheet at the address, or at the password for an account that needs it again. */
-  readonly open: (again?: { found: Discovery; server: ServerSettings }) => void;
+  /** Shows the sheet at the address, or at the sign-in of an account that needs it again, with why. */
+  readonly open: (again?: { found: Discovery; server: ServerSettings; error?: MailError }) => void;
   readonly close: () => void;
   /** The address line, which the quill follows like the draft. */
   readonly addressLine: HTMLElement;
@@ -56,6 +62,7 @@ export function mountSheet(root: HTMLElement, host: SheetHost): Sheet {
   const heading = el('h1', {}, 'A letter of introduction.');
   const say = el('p', { className: 'say' });
   const note = el('p', { className: 'note' });
+  const fine = el('p', { className: 'fine' }); // the small print of Google's testing mode
   const addressLine = el('div', { className: 'address-line', contentEditable: 'plaintext-only', spellcheck: false });
   addressLine.setAttribute('role', 'textbox');
   addressLine.setAttribute('aria-label', 'Email address');
@@ -82,7 +89,7 @@ export function mountSheet(root: HTMLElement, host: SheetHost): Sheet {
   const actions = el('div', { className: 'actions' });
   const form = el('form', {}, fields, error, actions);
   form.noValidate = true;
-  root.append(heading, say, note, form);
+  root.append(heading, say, note, fine, form);
 
   let state: SheetState = { kind: 'closed' };
 
@@ -104,7 +111,7 @@ export function mountSheet(root: HTMLElement, host: SheetHost): Sheet {
     errorDetail.hidden = !detail;
   };
 
-  const showNote = (signIn: SignIn | null) => {
+  const showNote = (signIn: Exclude<SignIn, OAuthSignIn> | null) => {
     note.replaceChildren();
     note.hidden = !signIn || signIn.how === 'password';
     if (!signIn || signIn.how === 'password') return;
@@ -123,11 +130,13 @@ export function mountSheet(root: HTMLElement, host: SheetHost): Sheet {
   const render = () => {
     const s = state;
     say.textContent = '';
+    fine.textContent = '';
+    fine.hidden = true;
     showNote(null);
     showError(null);
     addressLine.hidden = s.kind !== 'address';
     serverFields.hidden = s.kind !== 'server';
-    passwordField.hidden = s.kind !== 'secret' && s.kind !== 'server';
+    passwordField.hidden = !(s.kind === 'secret' && s.way === 'password') && s.kind !== 'server';
     for (const f of [addressLine, password, hostInput]) delete f.dataset['autofocus'];
     actions.replaceChildren();
     submit = null;
@@ -146,14 +155,30 @@ export function mountSheet(root: HTMLElement, host: SheetHost): Sheet {
         say.textContent = `Looking for the mail server of ${domainOf(s.address)}.`;
         actions.append(button('Stop', stop));
         break;
-      case 'secret':
-        if (s.found.signIn.how === 'app-password') showNote(s.found.signIn);
+      case 'secret': {
+        const { signIn: how } = s.found;
+        if (s.error) showError(s.error.sentence, s.error.detail);
+        if (how.how === 'oauth' && s.way === 'browser') {
+          say.textContent = `${how.otherwise.provider} signs in through your browser.`;
+          if (how.testing) small("Scriptorium is in Google's testing mode. Only the Google accounts on its test list can sign in, and Google asks again every 7 days.");
+          submit = signInWithBrowser;
+          actions.append(
+            button(`Sign in with ${how.name}`, signInWithBrowser, true),
+            button('Use an app password instead', () => go({ ...s, way: 'password', error: null })),
+            button('Use another address', restart),
+          );
+          break;
+        }
+        if (how.how === 'oauth') showNote(how.otherwise);
+        else if (how.how === 'app-password') showNote(how);
         else say.textContent = `Write the password for ${s.found.address}.`;
         password.dataset['autofocus'] = '';
-        if (s.error) showError(s.error.sentence, s.error.detail);
         submit = signIn;
-        actions.append(button('Sign in', signIn, true), button('Use another address', restart));
+        actions.append(button('Sign in', signIn, true));
+        if (how.how === 'oauth') actions.append(button(`Sign in with ${how.name} instead`, () => go({ ...s, way: 'browser', error: null })));
+        actions.append(button('Use another address', restart));
         break;
+      }
       case 'server':
         if (s.found.signIn.how === 'bridge') showNote(s.found.signIn);
         else say.textContent = `Scriptorium could not find the mail server for ${domainOf(s.found.address)}. Write its details.`;
@@ -163,15 +188,32 @@ export function mountSheet(root: HTMLElement, host: SheetHost): Sheet {
         actions.append(button('Sign in', signIn, true), button('Use another address', restart));
         break;
       case 'not-yet':
-        showNote(s.found.signIn);
+        if (s.found.signIn.how === 'not-yet') showNote(s.found.signIn);
         actions.append(button('Use another address', restart), button('Not now', putAside));
         break;
       case 'connecting':
         say.textContent = `Signing in to ${s.server.host}.`;
         actions.append(button('Stop', stop));
         break;
+      case 'browser': {
+        const how = s.found.signIn;
+        say.textContent = 'Your browser has opened. Sign in with Google there, then come back to the desk.';
+        if (how.how === 'oauth' && how.testing) {
+          small(
+            'Google will say that it has not verified this app. Choose Continue. If Google says that access is blocked, this Google account is not on the test list: choose Stop and use an app password.',
+          );
+        }
+        const request = s.request;
+        actions.append(button('Open the browser again', () => void host.mail.reopenBrowser(request)), button('Stop', stop));
+        break;
+      }
     }
   };
+
+  function small(text: string) {
+    fine.textContent = text;
+    fine.hidden = false;
+  }
 
   const go = (next: SheetState) => {
     state = next;
@@ -191,7 +233,9 @@ export function mountSheet(root: HTMLElement, host: SheetHost): Sheet {
   /** Where a discovery leads: the password alone when the server is known, else the form. */
   const after = (found: Discovery, error: MailError | null = null): SheetState => {
     if (found.signIn.how === 'not-yet') return { kind: 'not-yet', found };
-    if (found.server && found.signIn.how !== 'bridge') return { kind: 'secret', found, server: found.server, error };
+    if (found.server && found.signIn.how !== 'bridge') {
+      return { kind: 'secret', found, server: found.server, way: found.signIn.how === 'oauth' ? 'browser' : 'password', error };
+    }
     fillServer(found.server, found.address);
     return { kind: 'server', found, error };
   };
@@ -237,6 +281,7 @@ export function mountSheet(root: HTMLElement, host: SheetHost): Sheet {
       return;
     }
     const request = newRequest();
+    const way = state.kind === 'secret' ? state.way : 'password';
     go({ kind: 'connecting', back, found, server, request });
     void host.mail.signIn({ address: found.address, password: password.value, server }, request).then((result) => {
       if (state.kind !== 'connecting' || state.request !== request) return;
@@ -249,7 +294,27 @@ export function mountSheet(root: HTMLElement, host: SheetHost): Sheet {
       }
       if (result.error.kind === 'cancelled') return;
       host.failed();
-      go(back === 'secret' ? { kind: 'secret', found, server, error: result.error } : { kind: 'server', found, error: result.error });
+      go(back === 'secret' ? { kind: 'secret', found, server, way, error: result.error } : { kind: 'server', found, error: result.error });
+    });
+  }
+
+  /** The browser way: the sheet waits in `browser` until main has the sign-in and the folders. */
+  function signInWithBrowser() {
+    if (state.kind !== 'secret') return;
+    const { found, server } = state;
+    const request = newRequest();
+    go({ kind: 'browser', found, server, request });
+    void host.mail.signInWithBrowser({ address: found.address, server }, request).then((result) => {
+      if (state.kind !== 'browser' || state.request !== request) return;
+      if (result.ok) {
+        state = { kind: 'closed' };
+        render();
+        host.signedIn(result.value);
+        return;
+      }
+      if (result.error.kind === 'cancelled') return;
+      host.failed();
+      go({ kind: 'secret', found, server, way: 'browser', error: result.error });
     });
   }
 
@@ -261,7 +326,10 @@ export function mountSheet(root: HTMLElement, host: SheetHost): Sheet {
     } else if (state.kind === 'connecting') {
       void host.mail.cancel(state.request);
       const { back, found, server } = state;
-      go(back === 'secret' ? { kind: 'secret', found, server, error: null } : { kind: 'server', found, error: null });
+      go(back === 'secret' ? { kind: 'secret', found, server, way: 'password', error: null } : { kind: 'server', found, error: null });
+    } else if (state.kind === 'browser') {
+      void host.mail.cancel(state.request);
+      go({ kind: 'secret', found: state.found, server: state.server, way: 'browser', error: null });
     }
   }
 
@@ -287,7 +355,8 @@ export function mountSheet(root: HTMLElement, host: SheetHost): Sheet {
   root.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || state.kind === 'closed') return;
     e.preventDefault();
-    putAside();
+    if (state.kind === 'browser') stop(); // Escape is the browser wait's "Stop"
+    else putAside();
   });
 
   return {
@@ -295,7 +364,7 @@ export function mountSheet(root: HTMLElement, host: SheetHost): Sheet {
     addressLine,
     open: (again) => {
       const wasClosed = state.kind === 'closed';
-      go(again ? after({ ...again.found, server: again.server }) : { kind: 'address', error: null });
+      go(again ? after({ ...again.found, server: again.server }, again.error ?? null) : { kind: 'address', error: null });
       if (again) fillServer(again.server, again.found.address);
       if (wasClosed) host.rustle();
     },

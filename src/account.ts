@@ -5,7 +5,7 @@ const CONFIRM_MS = 5000;
 
 export interface AccountControl {
   /** Shows the control for this account, or hides it when there is none. */
-  readonly show: (account: { address: string; remembered: boolean } | null) => void;
+  readonly show: (account: { address: string; how: 'password' | 'google'; remembered: boolean } | null) => void;
 }
 
 export function mountAccount(group: HTMLElement, remove: () => void, home: () => void): AccountControl {
@@ -71,9 +71,15 @@ export function mountAccount(group: HTMLElement, remove: () => void, home: () =>
       address = account.address;
       toggle.textContent = account.address;
       who.textContent = `Signed in as ${account.address}`;
-      kept.textContent = account.remembered
-        ? 'The password is in the system keyring.'
-        : 'The password is kept until you close Scriptorium.';
+      if (account.how === 'google') {
+        kept.textContent = account.remembered
+          ? 'Scriptorium signs in through Google. The sign-in is kept in the system keyring.'
+          : 'Scriptorium signs in through Google. The sign-in is kept until you close Scriptorium.';
+      } else {
+        kept.textContent = account.remembered
+          ? 'The password is in the system keyring.'
+          : 'The password is kept until you close Scriptorium.';
+      }
     },
   };
 }

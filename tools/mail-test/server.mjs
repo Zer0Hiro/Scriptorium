@@ -2,18 +2,24 @@
 // Hoodiecrow runs in this process with its own self-signed certificate; the canary is a plain HTTP
 // server that counts every request. Nothing in the app may ever reach it.
 //
-//   npm run mail:server   listens on 127.0.0.1:1993 (IMAP over TLS), canary on 1980
+//   npm run mail:server   listens on 127.0.0.1:1993 (IMAP over TLS), canary on 1980, mock Google on 1982,
+//                         picture server on 1981
 //   node tools/mail-test/server.mjs --seed 19993   seeds another server there (the Dovecot check)
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import hoodiecrow from 'hoodiecrow-imap';
 import { ImapFlow } from 'imapflow';
+import { startOAuthMock } from './oauth.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SAMPLES = path.resolve(HERE, '../picture-samples/source');
 const HOST = '127.0.0.1';
 export const USER = { address: 'alice@scriptorium.test', username: 'alice', password: 's3cret' };
+/** Signs in with an access token only. Hoodiecrow keeps one set of mailboxes, so it reads alice's inbox. */
+export const OAUTH_USER = 'alice@oauth.scriptorium.test';
 
 /** Oldest first. `seen` letters go in with \Seen. */
 const FIXTURES = [
@@ -53,8 +59,116 @@ function filler(i) {
   ].join('\r\n');
 }
 
+// ---- the picture letters, built at seed time from tools/picture-samples/source
+
+const sample = (name) => readFile(path.join(SAMPLES, name));
+const handMade = (name) => readFile(path.join(HERE, 'fixtures', 'pictures', name));
+const base64 = (bytes) => bytes.toString('base64').replace(/.{76}/g, '$&\r\n');
+let boundaries = 0;
+
+/** One MIME leaf. Text goes as it is; anything else in base64. */
+function leaf({ type, body, name = null, disposition = null, cid = null }) {
+  const text = typeof body === 'string';
+  return [
+    `Content-Type: ${type}${text ? '; charset=utf-8' : ''}${name ? `; name="${name}"` : ''}`,
+    ...(disposition ? [`Content-Disposition: ${disposition}${name ? `; filename="${name}"` : ''}`] : []),
+    ...(cid ? [`Content-ID: <${cid}>`] : []),
+    `Content-Transfer-Encoding: ${text ? '8bit' : 'base64'}`,
+    '',
+    text ? body : base64(body),
+  ].join('\r\n');
+}
+
+function multipart(subtype, parts) {
+  const boundary = `picture-boundary-${++boundaries}`;
+  return [`Content-Type: multipart/${subtype}; boundary="${boundary}"`, '', ...parts.flatMap((p) => [`--${boundary}`, p]), `--${boundary}--`, ''].join('\r\n');
+}
+
+const letter = (key, from, subject, root) =>
+  [`From: ${from}`, `To: ${USER.address}`, `Subject: ${subject}`, 'Date: Sun, 06 Dec 2026 10:00:00 +0000', `Message-ID: <${key}@scriptorium.test>`, 'MIME-Version: 1.0', root].join('\r\n');
+
+const attached = (type, name, body) => leaf({ type, name, body, disposition: 'attachment' });
+
+/** The six picture letters of "Fixtures and tests", oldest first. */
+async function pictureLetters({ canary, pictures }) {
+  const [landscape, portrait, chart, night, webp, gif, icon] = await Promise.all(
+    ['landscape.jpg', 'portrait.jpg', 'chart.png', 'night.jpg', 'landscape-small.webp', 'animated.gif', 'icon-32.png'].map(sample),
+  );
+  const pdf = Buffer.from(
+    (await readFile(path.join(HERE, 'fixtures', 'attachment.eml'), 'latin1')).split('Content-Transfer-Encoding: base64')[1].split('--mixed-boundary')[0].replace(/\s+/g, ''),
+    'base64',
+  );
+  const html = (text) => text.replaceAll('{{CANARY}}', `${HOST}:${canary}`).replaceAll('{{PICTURES}}', `${HOST}:${pictures}`);
+  const big = Buffer.concat([landscape, Buffer.alloc(12 * 1024 * 1024 - landscape.length)]);
+  const types = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif' };
+  const week = [
+    [landscape, 'jpg'], [portrait, 'jpg'], [chart, 'png'], [night, 'jpg'], [webp, 'webp'], [gif, 'gif'], [landscape, 'jpg'],
+    [portrait, 'jpg'], [chart, 'png'], [night, 'jpg'], [webp, 'webp'], [gif, 'gif'], [landscape, 'jpg'], [portrait, 'jpg'],
+  ];
+
+  return {
+    'pictures-attached': letter('pictures-attached', 'Miriam Cohen <miriam@scriptorium.test>', 'The valley and the chart', multipart('mixed', [
+      leaf({ type: 'text/plain', body: 'Here is the valley from the ridge, and the chart of the harvest.\r\n' }),
+      attached('image/jpeg', 'landscape.jpg', landscape),
+      attached('image/png', 'chart.png', chart),
+      attached('application/pdf', 'report.pdf', pdf),
+    ])),
+    'pictures-plain-related': letter('pictures-plain-related', 'Miriam Cohen <miriam@scriptorium.test>', 'A portrait, said plainly', multipart('alternative', [
+      leaf({ type: 'text/plain', body: 'PLAIN WORDS: this is my portrait from the lake.\r\n' }),
+      multipart('related', [
+        leaf({ type: 'text/html', body: '<p>HTML WORDS: this is my portrait.</p><img src="cid:plain-portrait@scriptorium.test" alt="Me">' }),
+        leaf({ type: 'image/jpeg', name: 'portrait.jpg', body: portrait, disposition: 'inline', cid: 'plain-portrait@scriptorium.test' }),
+      ]),
+    ])),
+    'pictures-inline-html': letter('pictures-inline-html', 'Miriam Cohen <miriam@scriptorium.test>', 'Pictures between the words', multipart('related', [
+      leaf({
+        type: 'text/html',
+        body: [
+          '<p>FIRST PARAGRAPH: we walked down to the lake in the evening.</p>',
+          '<img src="cid:portrait@scriptorium.test" alt="Miriam at the lake">',
+          '<p>SECOND PARAGRAPH: the light went quickly after that.</p>',
+          '<p>The street on the way back, <a href="https://example.com/"><img src="cid:night@scriptorium.test" alt="The street at night"></a> as it looked.</p>',
+          '<p>Our sign: <img src="cid:icon@scriptorium.test" alt="icon"></p>',
+        ].join('\r\n'),
+      }),
+      leaf({ type: 'image/jpeg', name: 'portrait.jpg', body: portrait, disposition: 'inline', cid: 'portrait@scriptorium.test' }),
+      leaf({ type: 'image/jpeg', name: 'night.jpg', body: night, disposition: 'inline', cid: 'night@scriptorium.test' }),
+      leaf({ type: 'image/png', name: 'icon-32.png', body: icon, disposition: 'inline', cid: 'icon@scriptorium.test' }),
+      leaf({ type: 'image/webp', name: 'landscape-small.webp', body: webp, disposition: 'inline' }),
+    ])),
+    'pictures-remote': letter('pictures-remote', 'The Catalogue <news@shop.scriptorium.test>', 'Our autumn catalogue', leaf({
+      type: 'text/html',
+      body: html([
+        '<p>Our autumn catalogue is here.</p>',
+        '<img src="http://{{PICTURES}}/landscape.jpg" alt="The valley">',
+        '<p>How the harvest went:</p>',
+        '<img src="http://{{PICTURES}}/chart.png" alt="The harvest by month" width="600" height="400">',
+        '<p>And the valley once more:</p>',
+        '<img src="http://{{PICTURES}}/landscape.jpg" alt="The valley again">',
+        '<img src="http://{{CANARY}}/pixel.gif" width="1" height="1">',
+        '<img src="http://{{CANARY}}/banner.jpg" alt="Banner">',
+        '<img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" alt="dot">',
+        '<p>Thank you for reading.</p>',
+      ].join('\r\n')),
+    })),
+    'pictures-hostile': letter('pictures-hostile', 'Somebody <somebody@scriptorium.test>', 'Pictures that are not what they say', multipart('mixed', [
+      leaf({ type: 'text/plain', body: 'Five files that pretend.\r\n' }),
+      attached('image/jpeg', 'fake.jpg', await handMade('fake.jpg')),
+      attached('image/png', 'bomb.png', await handMade('bomb.png')),
+      attached('image/svg+xml', 'vector.svg', Buffer.from(html((await handMade('vector.svg')).toString('utf8')))),
+      attached('image/gif', 'animated.gif', gif),
+      attached('image/jpeg', 'big.jpg', big),
+    ])),
+    'pictures-many': letter('pictures-many', 'Miriam Cohen <miriam@scriptorium.test>', 'Fourteen pictures', multipart('mixed', [
+      leaf({ type: 'text/plain', body: 'Fourteen pictures from the week.\r\n' }),
+      ...week.map(([bytes, ext], i) => attached(types[ext], `week-${String(i + 1).padStart(2, '0')}.${ext}`, bytes)),
+    ])),
+  };
+}
+export const PICTURE_LETTERS = 6;
+
 /** Appends the seeded inbox, oldest first, to any IMAP server over TLS on the loopback. */
-export async function seed({ port, canary, host = HOST, username = USER.username, password = USER.password }) {
+export async function seed({ port, canary, pictures = 1981, host = HOST, username = USER.username, password = USER.password }) {
   const client = new ImapFlow({
     host,
     port,
@@ -68,6 +182,10 @@ export async function seed({ port, canary, host = HOST, username = USER.username
   try {
     for (let i = 0; i < FILLERS; i++) await client.append('INBOX', filler(i), [], new Date(Date.UTC(2026, 10, 1, 12, i)));
     let minute = 0;
+    for (const raw of Object.values(await pictureLetters({ canary, pictures }))) {
+      await client.append('INBOX', Buffer.from(raw), [], new Date(Date.UTC(2026, 11, 6, 10, minute++)));
+    }
+    minute = 0;
     for (const name of FIXTURES) {
       const raw = (await readFile(path.join(HERE, 'fixtures', `${name}.eml`))).toString('latin1');
       const body = Buffer.from(raw.replaceAll('{{CANARY}}', `${HOST}:${canary}`), 'latin1');
@@ -81,8 +199,9 @@ export async function seed({ port, canary, host = HOST, username = USER.username
 /**
  * Starts hoodiecrow and the canary and seeds the inbox. Port 0 picks a free port.
  * `plaintext: true` starts a second, cleartext IMAP server without STARTTLS, for the error tests.
+ * `oauth` names the SASL mechanisms for access tokens that the TLS server offers.
  */
-export async function startTestServer({ port = 0, canaryPort = 0, plaintext = false } = {}) {
+export async function startTestServer({ port = 0, canaryPort = 0, picturePort = 0, plaintext = false, oauth = ['XOAUTH2', 'OAUTHBEARER'] } = {}) {
   let hits = 0;
   const canary = createServer((_req, res) => {
     hits++;
@@ -90,10 +209,42 @@ export async function startTestServer({ port = 0, canaryPort = 0, plaintext = fa
   });
   const canaryAt = await listen(canary, canaryPort);
 
+  // the picture server: tools/picture-samples/source, plus the cases a remote fetch must refuse
+  const pictureRequests = [];
+  const pictureServer = createServer(async (req, res) => {
+    const name = new URL(req.url, 'http://x').pathname;
+    pictureRequests.push({ path: name, headers: { ...req.headers } });
+    if (name === '/to-canary') return void res.writeHead(302, { location: `http://${HOST}:${canaryAt}/banner.jpg` }).end();
+    if (name === '/to-landscape') return void res.writeHead(302, { location: '/landscape.jpg' }).end();
+    if (name === '/page.html') return void res.writeHead(200, { 'content-type': 'text/html' }).end('<p>Not a picture.</p>');
+    if (name === '/huge.jpg') {
+      const huge = Buffer.alloc(6 * 1024 * 1024);
+      huge.set([0xff, 0xd8, 0xff]);
+      return void res.writeHead(200, { 'content-type': 'image/jpeg' }).end(huge);
+    }
+    if (name === '/huge-unsized.jpg') {
+      // no content-length: the reader must stop at 5 MB by itself
+      res.writeHead(200, { 'content-type': 'image/jpeg', 'transfer-encoding': 'chunked' });
+      for (let i = 0; i < 6; i++) res.write(Buffer.alloc(1024 * 1024, i === 0 ? 0xff : 0));
+      return void res.end();
+    }
+    try {
+      const bytes = await readFile(path.join(SAMPLES, path.basename(name)));
+      res.writeHead(200, { 'content-type': 'application/octet-stream' }).end(bytes);
+    } catch {
+      res.writeHead(404).end();
+    }
+  });
+  const picturesAt = await listen(pictureServer, picturePort);
+
   const options = (secure) => ({
     secureConnection: secure,
-    plugins: ['SPECIAL-USE', 'LIST-STATUS', 'UIDPLUS', 'IDLE', 'ENABLE', 'CONDSTORE'],
-    users: { [USER.username]: { password: USER.password } },
+    plugins: ['SPECIAL-USE', 'LIST-STATUS', 'UIDPLUS', 'IDLE', 'ENABLE', 'CONDSTORE', ...(secure && oauth.length ? ['SASL-IR', ...oauth] : [])],
+    users: {
+      [USER.username]: { password: USER.password },
+      // no password anyone knows: this user signs in with the tokens the mock issues
+      [OAUTH_USER]: { password: randomUUID(), xoauth2: { accessToken: randomUUID(), sessionTimeout: 3600_000 } },
+    },
     storage: {
       INBOX: {},
       '': {
@@ -116,7 +267,7 @@ export async function startTestServer({ port = 0, canaryPort = 0, plaintext = fa
     plain = hoodiecrow(options(false));
     plainAt = await listen(plain, 0);
   }
-  await seed({ port: imapAt, canary: canaryAt });
+  await seed({ port: imapAt, canary: canaryAt, pictures: picturesAt });
 
   return {
     host: HOST,
@@ -124,6 +275,14 @@ export async function startTestServer({ port = 0, canaryPort = 0, plaintext = fa
     plaintextPort: plainAt,
     canaryPort: canaryAt,
     canaryHits: () => hits,
+    picturePort: picturesAt,
+    pictureHits: () => pictureRequests.length,
+    /** The headers of each request the picture server saw, in order, with its path. */
+    pictureHeaders: () => pictureRequests.map((r) => ({ ...r })),
+    /** The one access token the IMAP server accepts for this user from now on. */
+    setToken: (user, accessToken) => {
+      if (imap.users[user]?.xoauth2) imap.users[user].xoauth2.accessToken = accessToken;
+    },
     close: () =>
       Promise.all([
         new Promise((r) => imap.close(r)),
@@ -132,6 +291,10 @@ export async function startTestServer({ port = 0, canaryPort = 0, plaintext = fa
           canary.closeAllConnections();
           canary.close(r);
         }),
+        new Promise((r) => {
+          pictureServer.closeAllConnections();
+          pictureServer.close(r);
+        }),
       ]).then(() => undefined),
   };
 }
@@ -139,16 +302,20 @@ export async function startTestServer({ port = 0, canaryPort = 0, plaintext = fa
 const runDirectly = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (runDirectly && process.argv[2] === '--seed') {
   const port = Number(process.argv[3]);
-  await seed({ port, canary: 1980 });
-  console.log(`Seeded ${FIXTURES.length + FILLERS} letters into ${HOST} port ${port} as ${USER.username}.`);
+  await seed({ port, canary: 1980, pictures: 1981 });
+  console.log(`Seeded ${FIXTURES.length + FILLERS + PICTURE_LETTERS} letters into ${HOST} port ${port} as ${USER.username}.`);
 } else if (runDirectly) {
-  const server = await startTestServer({ port: 1993, canaryPort: 1980 });
+  const server = await startTestServer({ port: 1993, canaryPort: 1980, picturePort: 1981 });
+  const mock = await startOAuthMock({ port: 1982, onToken: (email, token) => server.setToken(email, token) });
   console.log(`Scriptorium test mail server on ${server.host} port ${server.port}, TLS (self-signed).`);
   console.log(`Sign in as ${USER.address}: user name ${USER.username}, password ${USER.password}.`);
-  console.log(`Canary on port ${server.canaryPort}. Ctrl+C stops both.`);
+  console.log(`Mock Google on ${mock.url}. Sign in with Google as ${OAUTH_USER} after starting the app with:`);
+  console.log(`  SCRIPTORIUM_OAUTH_MOCK=${mock.url} npm run dev`);
+  console.log(`Pictures on port ${server.picturePort}: start the app with SCRIPTORIUM_PICTURE_TEST_ORIGIN=http://${server.host}:${server.picturePort} to fetch from it.`);
+  console.log(`Canary on port ${server.canaryPort}. Ctrl+C stops them all.`);
   const stop = async () => {
-    console.log(`Canary hits: ${server.canaryHits()}.`);
-    await server.close();
+    console.log(`Canary hits: ${server.canaryHits()}. Picture server hits: ${server.pictureHits()}.`);
+    await Promise.all([server.close(), mock.close()]);
     process.exit(0);
   };
   process.on('SIGINT', stop);

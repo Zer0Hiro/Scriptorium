@@ -21,4 +21,5 @@ Content-Type: text/html; charset=utf-8
 <table><tr><td>First cell words</td><td>Second cell words</td></tr></table>
 <p>Visit <a href="https://evil.example/login">https://bank.example</a> to continue.</p>
 <p>Thank you for banking with us.</p>
+<p dir="rtl" lang="he">תודה שבחרתם בנו.</p>
 </body></html>

@@ -1,7 +1,9 @@
 // IMAP in the main process. No electron imports, so node --test runs it against a local server.
 import { ImapFlow, type MessageStructureObject } from 'imapflow';
-import type { Attachment, Correspondent, Inbox, LetterBody, LetterRef, LetterSummary, ServerSettings } from '../shared/ipc.ts';
+import type { Attachment, Correspondent, Inbox, LetterBody, LetterRef, LetterSummary, Picture, PicturePart, ServerSettings } from '../shared/ipc.ts';
 import { isLoopback, MailFailure } from './errors.ts';
+import { isPicturePart, PART_BYTES_MAX, PictureFailure, pictureName, toPicture } from './pictures.ts';
+import type { TokenSource } from './oauth.ts';
 
 export const INBOX_SIZE = 30;
 const BODY_MAX = 512 * 1024;
@@ -14,14 +16,18 @@ export interface ConnectOptions {
 
 export type SpecialUse = Record<'sent' | 'drafts' | 'trash' | 'junk' | 'archive', string | null>;
 
-export function createClient(server: ServerSettings, password: string, options: ConnectOptions = {}): ImapFlow {
+export type Credential = { kind: 'password'; password: string } | { kind: 'oauth'; tokens: TokenSource };
+/** What one connection signs in with: a password, or an access token that is good now. */
+export type ClientAuth = { pass: string } | { accessToken: string };
+
+export function createClient(server: ServerSettings, auth: ClientAuth, options: ConnectOptions = {}): ImapFlow {
   const trust = (options.trustLoopback ?? true) && isLoopback(server.host);
   return new ImapFlow({
     host: server.host,
     port: server.port,
     secure: server.security === 'tls', // 993
     doSTARTTLS: server.security === 'starttls' ? true : undefined, // fail if the server offers no STARTTLS
-    auth: { user: server.username, pass: password },
+    auth: { user: server.username, ...auth }, // imapflow picks OAUTHBEARER for a token when offered, else XOAUTH2
     tls: trust ? { rejectUnauthorized: false } : {},
     logger: false, // the default logger prints every command, the password included
     disableAutoIdle: true,
@@ -110,18 +116,28 @@ interface TextParts {
   plain: string | null;
   html: string | null;
   attachments: Attachment[];
+  pictures: PicturePart[];
 }
 
-/** Depth first, skipping attachments: the first text/plain, the first text/html, and the attachments. */
-function textParts(node: MessageStructureObject, parts: TextParts = { plain: null, html: null, attachments: [] }): TextParts {
-  if (isAttachment(node)) {
-    const name = node.dispositionParameters?.['filename'] ?? node.parameters?.['name'] ?? 'unnamed';
-    // the server gives the encoded size; base64 is 4 bytes for every 3
-    const bytes = node.encoding?.toLowerCase() === 'base64' ? Math.floor(((node.size ?? 0) * 3) / 4) : (node.size ?? 0);
-    parts.attachments.push({ name, type: node.type ?? 'application/octet-stream', bytes });
+/**
+ * Depth first: the first text/plain and text/html that are not attachments, the picture parts
+ * whatever their disposition, and the other attachments.
+ */
+function textParts(node: MessageStructureObject, parts: TextParts = { plain: null, html: null, attachments: [], pictures: [] }): TextParts {
+  const part = node.part ?? '1'; // a single-part message has no part number on its root
+  const fileName = node.dispositionParameters?.['filename'] ?? node.parameters?.['name'] ?? null;
+  // the server gives the encoded size; base64 is 4 bytes for every 3
+  const bytes = node.encoding?.toLowerCase() === 'base64' ? Math.floor(((node.size ?? 0) * 3) / 4) : (node.size ?? 0);
+  const type = node.type ?? 'application/octet-stream';
+  if (isPicturePart({ type, name: fileName, size: node.size ?? 0, encoding: node.encoding ?? null })) {
+    const cid = node.id ? node.id.trim().replace(/^<|>$/g, '') : null;
+    parts.pictures.push({ part, name: pictureName(fileName), bytes, cid: cid || null });
     return parts;
   }
-  const part = node.part ?? '1'; // a single-part message has no part number on its root
+  if (isAttachment(node)) {
+    parts.attachments.push({ name: fileName ?? 'unnamed', type, bytes });
+    return parts;
+  }
   if (node.type === 'text/plain' && parts.plain === null) parts.plain = part;
   else if (node.type === 'text/html' && parts.html === null) parts.html = part;
   for (const child of node.childNodes ?? []) textParts(child, parts);
@@ -149,7 +165,7 @@ export async function readBody(client: ImapFlow, ref: LetterRef): Promise<Letter
     const message = await client.fetchOne(String(ref.uid), { uid: true, bodyStructure: true }, { uid: true });
     if (!message || !message.bodyStructure) throw new MailFailure('letter-gone');
     const parts = textParts(message.bodyStructure);
-    const base = { ref, attachments: parts.attachments };
+    const base = { ref, attachments: parts.attachments, pictures: parts.pictures };
     if (parts.plain !== null) {
       const plain = await downloadText(client, ref.uid, parts.plain);
       if (/\S/.test(plain.text)) return { ...base, content: { kind: 'text', text: plain.text }, truncated: plain.truncated };
@@ -159,6 +175,20 @@ export async function readBody(client: ImapFlow, ref: LetterRef): Promise<Letter
       return { ...base, content: { kind: 'html', html: html.text }, truncated: html.truncated };
     }
     return { ...base, content: { kind: 'empty' }, truncated: false };
+  });
+}
+
+/** One picture part's bytes, sniffed. More than 10 MB arriving is too large. */
+export async function readPicture(client: ImapFlow, ref: LetterRef, part: string): Promise<Picture> {
+  return withInbox(client, async () => {
+    if (String(client.mailbox && client.mailbox.uidValidity) !== ref.uidValidity) throw new MailFailure('letter-gone');
+    const { content } = await client.download(String(ref.uid), part, { uid: true, maxBytes: PART_BYTES_MAX + 1 });
+    if (!content) throw new MailFailure('letter-gone');
+    const chunks: Buffer[] = [];
+    for await (const chunk of content) chunks.push(chunk as Buffer);
+    const bytes = Buffer.concat(chunks);
+    if (bytes.length > PART_BYTES_MAX) throw new PictureFailure('picture-too-large');
+    return toPicture(bytes);
   });
 }
 
@@ -179,7 +209,9 @@ export interface Session {
   close(): Promise<void>;
 }
 
-export function createSession(server: ServerSettings, password: string, options: ConnectOptions = {}): Session {
+const refused = (err: unknown) => typeof err === 'object' && err !== null && (err as { authenticationFailed?: unknown }).authenticationFailed === true;
+
+export function createSession(server: ServerSettings, credential: Credential, options: ConnectOptions = {}): Session {
   let client: ImapFlow | null = null;
   let queue: Promise<unknown> = Promise.resolve();
   let idle: ReturnType<typeof setTimeout> | undefined;
@@ -189,10 +221,9 @@ export function createSession(server: ServerSettings, password: string, options:
     c.close();
   };
 
-  const connected = async (): Promise<ImapFlow> => {
-    if (client?.usable) return client;
-    if (client) drop(client);
-    const c = createClient(server, password, options);
+  const open = async (signal?: AbortSignal): Promise<ImapFlow> => {
+    const auth: ClientAuth = credential.kind === 'password' ? { pass: credential.password } : { accessToken: await credential.tokens.get(signal) };
+    const c = createClient(server, auth, options);
     c.on('error', () => drop(c)); // a dropped socket after connect; the next operation reconnects
     c.on('close', () => {
       if (client === c) client = null;
@@ -207,6 +238,19 @@ export function createSession(server: ServerSettings, password: string, options:
     return c;
   };
 
+  const connected = async (signal?: AbortSignal): Promise<ImapFlow> => {
+    if (client?.usable) return client;
+    if (client) drop(client);
+    try {
+      return await open(signal);
+    } catch (err) {
+      // a refused token may have been revoked or rotated early: refresh once and try again
+      if (credential.kind !== 'oauth' || !refused(err) || signal?.aborted) throw err;
+      credential.tokens.invalidate();
+      return open(signal);
+    }
+  };
+
   const exec = async <T>(op: (client: ImapFlow) => Promise<T>, signal?: AbortSignal): Promise<T> => {
     clearTimeout(idle);
     if (signal?.aborted) throw new MailFailure('cancelled');
@@ -217,7 +261,7 @@ export function createSession(server: ServerSettings, password: string, options:
     };
     signal?.addEventListener('abort', abort, { once: true });
     try {
-      c = await connected();
+      c = await connected(signal);
       return await op(c);
     } catch (err) {
       if (signal?.aborted) throw new MailFailure('cancelled');

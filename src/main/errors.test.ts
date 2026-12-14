@@ -2,14 +2,15 @@ import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import type { ServerSettings } from '../shared/ipc.ts';
 import { startTestServer, USER } from '../../tools/mail-test/server.mjs';
-import { mapError, MailFailure } from './errors.ts';
+import { imapRefusedToken, mapError, MailFailure } from './errors.ts';
+import { OAuthFailure, Unreachable } from './oauth.ts';
 import { createSession, specialUse, type ConnectOptions } from './imap.ts';
 
 const online = true;
 
 /** What connecting with these settings gives, mapped. */
 async function failure(settings: ServerSettings, password = USER.password, options?: ConnectOptions) {
-  const session = createSession(settings, password, options);
+  const session = createSession(settings, { kind: 'password', password }, options);
   try {
     await session.run(specialUse);
   } catch (err) {
@@ -101,5 +102,48 @@ describe('the rest of the table, from hand-made errors', () => {
     const other = map({ responseText: 'x'.repeat(500) });
     assert.equal(other.kind, 'unknown');
     assert.equal(other.detail?.length, 200);
+  });
+});
+
+describe('sign-in with Google, as sentences', () => {
+  const oauth = { address: 'alice@gmail.com', testing: true };
+  const google = (err: unknown) => mapError(err, { server: { host: 'imap.gmail.com', port: 993 }, online, oauth });
+
+  it('each row of the table', () => {
+    assert.deepEqual(google(new OAuthFailure('denied')), { kind: 'sign-in-refused', sentence: 'The sign-in was cancelled at Google. Nothing has changed.' });
+    assert.deepEqual(google(new OAuthFailure('refused', 'server_error')), { kind: 'sign-in-refused', sentence: 'Google refused the sign-in.', detail: 'server_error' });
+    assert.equal(
+      google(new OAuthFailure('refused', 'admin_policy_enforced')).sentence,
+      'Your organisation has not allowed Scriptorium. Ask your administrator to approve it, or use an app password.',
+    );
+    assert.equal(google(new OAuthFailure('no-mail-permission')).kind, 'sign-in-refused');
+    assert.match(google(new OAuthFailure('no-mail-permission')).sentence, /without permission to read your mail/);
+    assert.deepEqual(google(new OAuthFailure('timeout')), { kind: 'timeout', sentence: 'Nobody finished the sign-in in the browser. Try again.' });
+    assert.deepEqual(google(new OAuthFailure('cancelled')), { kind: 'cancelled', sentence: '' });
+    assert.deepEqual(google(new OAuthFailure('registration', 'invalid_client: The OAuth client was not found.')), {
+      kind: 'unknown',
+      sentence: "Scriptorium's registration with Google is not set up correctly.",
+      detail: 'invalid_client: The OAuth client was not found.',
+    });
+    assert.deepEqual(google(new OAuthFailure('no-browser')), { kind: 'unknown', sentence: 'Scriptorium could not open your browser.' });
+    assert.deepEqual(google(new OAuthFailure('expired')), {
+      kind: 'sign-in-expired',
+      sentence: "Google no longer accepts Scriptorium's sign-in for alice@gmail.com. Sign in again. In Google's testing mode this happens every 7 days.",
+    });
+    const verified = mapError(new OAuthFailure('expired'), { server: { host: 'imap.gmail.com', port: 993 }, online, oauth: { ...oauth, testing: false } });
+    assert.ok(!verified.sentence.includes('testing'));
+  });
+
+  it("Google's servers out of reach use the network rows with Google's host", () => {
+    assert.equal(google(new Unreachable('oauth2.googleapis.com', 'ENOTFOUND')).sentence, 'There is no mail server named oauth2.googleapis.com. Check the server name.');
+    assert.equal(google(new Unreachable('oauth2.googleapis.com', 'ETIMEDOUT')).kind, 'timeout');
+  });
+
+  it('IMAP refusing a fresh token, with the server status in the detail', () => {
+    const err = { authenticationFailed: true, responseText: 'SASL authentication failed', oauthError: { status: 'invalid_token' } };
+    const mapped = imapRefusedToken(err);
+    assert.equal(mapped.kind, 'sign-in-refused');
+    assert.match(mapped.sentence, /^Google accepted the sign-in, but its mail server refused it\./);
+    assert.equal(mapped.detail, 'SASL authentication failed invalid_token');
   });
 });

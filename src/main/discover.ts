@@ -3,7 +3,7 @@
 import { XMLParser } from 'fast-xml-parser';
 import type { Discovery, Security, ServerSettings, SignIn } from '../shared/ipc.ts';
 import { MailFailure } from './errors.ts';
-import { providerForDomain, providerForMx, type Provider } from './providers.ts';
+import { providerTable, type Provider, type ProviderTable } from './providers.ts';
 
 export interface Network {
   fetch(url: string, init: { signal: AbortSignal }): Promise<{ ok: boolean; text(): Promise<string> }>;
@@ -21,8 +21,8 @@ export function domainOf(address: string): string {
   return address.slice(address.lastIndexOf('@') + 1).trim().toLowerCase();
 }
 
-function fromProvider(address: string, provider: Provider, foundBy: Discovery['foundBy']): Discovery {
-  return { address, signIn: provider.signIn, server: { ...provider.imap, username: address }, foundBy };
+function fromProvider(table: ProviderTable, address: string, provider: Provider, foundBy: Discovery['foundBy']): Discovery {
+  return { address, signIn: table.signIn(provider), server: { ...provider.imap, username: address }, foundBy };
 }
 
 const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '' });
@@ -79,12 +79,17 @@ const mxDomain = (host: string) => host.replace(/\.$/, '').split('.').slice(-2).
  * The six steps, stopping at the first hit. `cancel` aborts the whole search, which then rejects
  * with a cancelled MailFailure. The search as a whole has 12 s.
  */
-export async function discover(address: string, net: Network, cancel: AbortSignal): Promise<Discovery> {
+export async function discover(
+  address: string,
+  net: Network,
+  cancel: AbortSignal,
+  table: ProviderTable = providerTable(null),
+): Promise<Discovery> {
   const domain = domainOf(address);
   const nothing: Discovery = { address, signIn: PASSWORD, server: null, foundBy: 'nothing' };
 
-  const known = providerForDomain(domain);
-  if (known) return fromProvider(address, known, 'table');
+  const known = table.forDomain(domain);
+  if (known) return fromProvider(table, address, known, 'table');
   if (RESERVED.test(domain)) return nothing;
 
   const signal = AbortSignal.any([cancel, AbortSignal.timeout(TOTAL_MS)]);
@@ -111,8 +116,8 @@ export async function discover(address: string, net: Network, cancel: AbortSigna
     null,
   );
   if (mx) {
-    const hosted = providerForMx(mx);
-    if (hosted) return fromProvider(address, hosted, 'mx');
+    const hosted = table.forMx(mx);
+    if (hosted) return fromProvider(table, address, hosted, 'mx');
     const viaMx = await within(() => step(signal, (s) => ispdb(net, mxDomain(mx), address, s)), null);
     if (viaMx) return found(viaMx, 'mx');
   }

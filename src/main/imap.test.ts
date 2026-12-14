@@ -36,7 +36,7 @@ const bySubject = (inbox: Inbox, subject: string): LetterSummary => {
 describe('sign-in and folders', () => {
   const t = withServer();
   it('signs in and finds the five special-use folders', async () => {
-    const folders = await using(createSession(t.settings(), USER.password), (s) => s.run(specialUse));
+    const folders = await using(createSession(t.settings(), { kind: 'password', password: USER.password }), (s) => s.run(specialUse));
     assert.deepEqual(folders, { sent: 'Sent', drafts: 'Drafts', trash: 'Trash', junk: 'Junk', archive: 'Archive' });
   });
 });
@@ -45,17 +45,17 @@ describe('the inbox', () => {
   const t = withServer();
   let inbox: Inbox;
   before(async () => {
-    inbox = await using(createSession(t.settings(), USER.password), (s) => s.run(readInbox));
+    inbox = await using(createSession(t.settings(), { kind: 'password', password: USER.password }), (s) => s.run(readInbox));
   });
 
-  it('holds the newest 30 of 50, newest first, with the totals', () => {
+  it('holds the newest 30 of 56, newest first, with the totals', () => {
     assert.equal(inbox.letters.length, 30);
-    assert.equal(inbox.total, 50);
-    assert.equal(inbox.unseen, 49);
+    assert.equal(inbox.total, 56);
+    assert.equal(inbox.unseen, 55);
     assert.equal(inbox.letters[0]!.subject, 'You have read this one');
     const uids = inbox.letters.map((l) => l.uid);
     assert.deepEqual(uids, [...uids].sort((a, b) => b - a));
-    assert.equal(inbox.letters.at(-1)!.subject, 'Short note 21');
+    assert.equal(inbox.letters.at(-1)!.subject, 'Short note 27');
   });
 
   it('decodes Russian and Hebrew subjects and names', () => {
@@ -79,7 +79,7 @@ describe('letter bodies', () => {
   let session: Session;
   let inbox: Inbox;
   before(async () => {
-    session = createSession(t.settings(), USER.password);
+    session = createSession(t.settings(), { kind: 'password', password: USER.password });
     inbox = await session.run(readInbox);
   });
   after(() => session.close());
@@ -130,12 +130,12 @@ describe('letter bodies', () => {
 describe('read state', () => {
   const t = withServer();
   it('keeps \\Seen after a new connection', async () => {
-    const first = createSession(t.settings(), USER.password);
+    const first = createSession(t.settings(), { kind: 'password', password: USER.password });
     const inbox = await first.run(readInbox);
     const letter = bySubject(inbox, 'The lamp oil has arrived');
     await first.run((c) => markSeen(c, letter));
     await first.close();
-    const again = await using(createSession(t.settings(), USER.password), (s) => s.run(readInbox));
+    const again = await using(createSession(t.settings(), { kind: 'password', password: USER.password }), (s) => s.run(readInbox));
     assert.equal(bySubject(again, 'The lamp oil has arrived').seen, true);
     assert.equal(again.unseen, inbox.unseen - 1);
   });
@@ -144,7 +144,7 @@ describe('read state', () => {
 describe('sessions', () => {
   const t = withServer();
   it('runs operations in order and reconnects after being cancelled', async () => {
-    const session = createSession(t.settings(), USER.password);
+    const session = createSession(t.settings(), { kind: 'password', password: USER.password });
     const controller = new AbortController();
     const cancelled = session.run(readInbox, controller.signal);
     controller.abort();

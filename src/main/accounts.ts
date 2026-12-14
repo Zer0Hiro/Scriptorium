@@ -1,6 +1,7 @@
-// The accounts file: { version: 1, accounts: [{ id, address, server, secret? }] } in userData.
-// `secret` is the password encrypted by the system keyring, in base64. With no usable keyring the
-// password is never written: it lives in memory until the app closes.
+// The accounts file: { version: 1, accounts: [{ id, address, server, oauth?, secret? }] } in userData.
+// `secret` is the password, or for an `oauth: 'google'` account the refresh token, encrypted by the
+// system keyring, in base64. With no usable keyring it is never written: it lives in memory until
+// the app closes. An entry without `oauth` is a password account, so step 3a files read unchanged.
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import type { AccountId, ServerSettings } from '../shared/ipc.ts';
@@ -13,12 +14,15 @@ export interface Cipher {
   decrypt(data: Buffer): string;
 }
 
+export type SignInKind = 'password' | 'google';
+
 export interface Account {
   readonly id: AccountId;
   readonly address: string;
   readonly server: ServerSettings;
-  /** The stored password, decrypted; null when none was stored or it would not decrypt. */
-  readonly password: string | null;
+  readonly how: SignInKind;
+  /** The stored password or refresh token, decrypted; null when none was stored or it would not decrypt. */
+  readonly secret: string | null;
   readonly remembered: boolean;
 }
 
@@ -26,13 +30,16 @@ interface StoredAccount {
   id: string;
   address: string;
   server: ServerSettings;
+  oauth?: 'google';
   secret?: string;
 }
 
 export interface AccountStore {
   list(): Account[];
   /** Adds the account, or replaces the one with the same address. */
-  save(address: string, server: ServerSettings, password: string): Account;
+  save(address: string, server: ServerSettings, secret: string, how: SignInKind): Account;
+  /** Keeps the account but drops its stored secret: the sign-in is over and must be done again. */
+  forgetSecret(id: AccountId): void;
   remove(id: AccountId): boolean;
 }
 
@@ -56,6 +63,7 @@ const isStored = (a: unknown): a is StoredAccount => {
     typeof v['id'] === 'string' &&
     typeof v['address'] === 'string' &&
     isServer(v['server']) &&
+    (v['oauth'] === undefined || v['oauth'] === 'google') &&
     (v['secret'] === undefined || typeof v['secret'] === 'string')
   );
 };
@@ -85,26 +93,32 @@ export function createAccountStore(file: string, cipher: Cipher): AccountStore {
   };
 
   const open = (a: StoredAccount): Account => {
-    let password: string | null = null;
+    let secret: string | null = null;
     if (a.secret !== undefined && cipher.usable()) {
       try {
-        password = cipher.decrypt(Buffer.from(a.secret, 'base64'));
+        secret = cipher.decrypt(Buffer.from(a.secret, 'base64'));
       } catch {
-        password = null; // another machine, or a reset keyring: as if none was stored
+        secret = null; // another machine, or a reset keyring: as if none was stored
       }
     }
-    return { id: a.id as AccountId, address: a.address, server: a.server, password, remembered: password !== null };
+    return { id: a.id as AccountId, address: a.address, server: a.server, how: a.oauth ?? 'password', secret, remembered: secret !== null };
   };
 
   return {
     list: () => stored.map(open),
-    save: (address, server, password) => {
+    save: (address, server, secret, how) => {
       const existing = stored.find((a) => a.address === address);
-      const entry: StoredAccount = { id: existing?.id ?? randomUUID(), address, server };
-      if (cipher.usable()) entry.secret = cipher.encrypt(password).toString('base64');
+      const entry: StoredAccount = { id: existing?.id ?? randomUUID(), address, server, ...(how === 'google' ? { oauth: how } : {}) };
+      if (cipher.usable()) entry.secret = cipher.encrypt(secret).toString('base64');
       stored = existing ? stored.map((a) => (a === existing ? entry : a)) : [...stored, entry];
       write();
-      return { id: entry.id as AccountId, address, server, password, remembered: entry.secret !== undefined };
+      return { id: entry.id as AccountId, address, server, how, secret, remembered: entry.secret !== undefined };
+    },
+    forgetSecret: (id) => {
+      const entry = stored.find((a) => a.id === id);
+      if (!entry || entry.secret === undefined) return;
+      delete entry.secret;
+      write();
     },
     remove: (id) => {
       const before = stored.length;

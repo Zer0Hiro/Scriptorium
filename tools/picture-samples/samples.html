@@ -1,0 +1,205 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Scriptorium picture samples</title>
+<!--
+  The sample sheet for pictures in letters. generate.mjs screenshots this page.
+  ?view=sheet            every test picture through every treatment, at about the size it has on screen
+  ?view=desk&t=plate     a mock letter on the real desk render (desk.png), placed like the app's CSS3D layer
+       &pics=a,b         which pictures, &scroll=N page pixels scrolled, &cam=dx,dy is not supported: one camera
+  ?view=original         the original-colours overlay over the desk
+  ?view=save             draws the four sources and posts them to generate.mjs
+-->
+<style>
+  @font-face { font-family: Caveat; font-weight: 500; src: url(/node_modules/@fontsource/caveat/files/caveat-latin-500-normal.woff2) format('woff2'); }
+  html, body { margin: 0; background: #050302; }
+  /* sheet */
+  #sheet { background: radial-gradient(ellipse at 40% 30%, #f1dfb4, #e3cd9c 70%, #d2b987); padding: 24px; display: grid; gap: 18px 16px; width: max-content; font: 15px sans-serif; color: #3a2210; }
+  #sheet .head { font-weight: 600; }
+  #sheet canvas { display: block; }
+  /* desk */
+  #stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: url(desk.png); }
+  #page { position: absolute; left: 0; top: 0; width: 1080px; height: 1440px; transform-origin: 0 0; box-sizing: border-box; padding: 20px 10px; overflow: hidden;
+    font-family: Caveat, cursive; font-weight: 500; color: #3a2210; }
+  #page .sender { margin: 0; font-size: 72px; line-height: 1.2; }
+  #page .meta { margin: 0 0 12px; font-size: 48px; opacity: 0.7; }
+  #page .subject { margin: 0 0 56px; font-size: 64px; line-height: 1.25; }
+  #page .body { font-size: 56px; line-height: 1.4; margin: 0 0 0.6em; }
+  /* the plate: this block is the layout the spec gives */
+  #page figure.plate { margin: 0.5em 0 0.7em; display: flex; flex-direction: column; align-items: center; }
+  #page figure.plate canvas { display: block; }
+  #page figure.plate figcaption { font-size: 40px; line-height: 1.2; opacity: 0.7; margin-top: 6px; text-align: center; }
+  #page figure.plate.css canvas { filter: grayscale(1) sepia(0.85) contrast(0.95) brightness(0.97); }
+  /* original colours */
+  #original { position: absolute; inset: 0; background: rgba(5, 3, 2, 0.86); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; font: 15px system-ui, sans-serif; color: #c9a878; }
+  #original canvas { max-width: 86%; max-height: 82%; box-shadow: 0 0 0 1px rgba(201, 168, 120, 0.35), 0 18px 60px #000; }
+</style>
+<body>
+<!-- generate.mjs holds this request open until the page asks for /done, so the screenshot waits for the work -->
+<img src="/hold" alt="" width="0" height="0">
+<script type="module">
+import { PICTURES } from './images.js';
+import { TREATMENTS, printPlate, plateSize } from './plate.js';
+
+const q = new URLSearchParams(location.search);
+const view = q.get('view') || 'sheet';
+const sources = Object.fromEntries(PICTURES.map((p) => [p.name, p.draw()]));
+
+/** A canvas holding `source` scaled to w x h, with the browser's best resampling. */
+function scaled(source, w, h) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const x = c.getContext('2d');
+  x.imageSmoothingQuality = 'high';
+  // halve in steps first: one big downscale in canvas aliases thin lines
+  let from = source;
+  while (from.width > w * 2) {
+    const half = document.createElement('canvas');
+    half.width = Math.round(from.width / 2);
+    half.height = Math.round(from.height / 2);
+    const hx = half.getContext('2d');
+    hx.imageSmoothingQuality = 'high';
+    hx.drawImage(from, 0, 0, half.width, half.height);
+    from = half;
+  }
+  x.drawImage(from, 0, 0, w, h);
+  return c;
+}
+
+function plate(source, treatment, maxWidth) {
+  const { width, height } = plateSize(source.width, source.height, maxWidth);
+  const c = scaled(source, width, height);
+  if (treatment === 'original' || treatment === 'css') return c;
+  const x = c.getContext('2d');
+  const img = x.getImageData(0, 0, width, height);
+  const t0 = performance.now();
+  printPlate(img.data, width, height, TREATMENTS[treatment]);
+  c.dataset.ms = (performance.now() - t0).toFixed(1);
+  x.putImageData(img, 0, 0);
+  return c;
+}
+
+if (view === 'sheet') {
+  // plates are made at page size (1060 px wide) and shown at 0.5, about what the desk camera gives
+  const columns = ['original', 'css', 'duotone', 'noGrain', 'halftone', 'noLevels', 'plate'];
+  const titles = { original: 'original', css: 'CSS filter chain (rejected)', duotone: 'opaque duotone (rejected)', noGrain: 'ink in alpha, no grain or edge', halftone: 'halftone screen (rejected)', noLevels: 'plate without levels', plate: 'plate: the one the app uses' };
+  const sheet = document.createElement('div');
+  sheet.id = 'sheet';
+  sheet.style.gridTemplateColumns = `repeat(${columns.length}, auto)`;
+  for (const name of columns) {
+    const h = document.createElement('div');
+    h.className = 'head';
+    h.textContent = titles[name];
+    sheet.append(h);
+  }
+  const times = [];
+  for (const p of PICTURES) {
+    for (const name of columns) {
+      const c = plate(sources[p.name], name, 1060);
+      if (c.dataset.ms) times.push(`${p.name}/${name} ${c.width}x${c.height}: ${c.dataset.ms} ms`);
+      c.style.width = c.width / 2 + 'px';
+      if (name === 'css') c.style.filter = 'grayscale(1) sepia(0.85) contrast(0.95) brightness(0.97)';
+      sheet.append(c);
+    }
+  }
+  document.body.append(sheet);
+  console.log('SIZE ' + sheet.offsetWidth + 'x' + sheet.offsetHeight);
+  console.log('TIMES ' + times.join(' | '));
+}
+
+/** The CSS matrix that puts the 1080 x 1440 page on the parchment's text area, as CSS3DRenderer does. */
+function pageMatrix(W, H) {
+  const eye = [0, 0.745, 0.43];
+  const norm = (v) => { const l = Math.hypot(...v); return v.map((n) => n / l); };
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const f = norm(eye.map((n) => -n)), r = norm(cross(f, [0, 1, 0])), u = cross(r, f);
+  const tan = Math.tan((34 / 2) * Math.PI / 180), aspect = W / H;
+  const project = (p) => {
+    const d = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
+    const z = dot(d, f);
+    return [(dot(d, r) / (z * tan * aspect) + 1) / 2 * W, (1 - dot(d, u) / (z * tan)) / 2 * H];
+  };
+  const y = 0.0008;
+  const to = [project([-0.135, y, -0.18]), project([0.135, y, -0.18]), project([0.135, y, 0.18]), project([-0.135, y, 0.18])];
+  const from = [[0, 0], [1080, 0], [1080, 1440], [0, 1440]];
+  // solve the homography h (8 unknowns) with Gaussian elimination
+  const A = [];
+  for (let i = 0; i < 4; i++) {
+    const [x, yy] = from[i], [X, Y] = to[i];
+    A.push([x, yy, 1, 0, 0, 0, -x * X, -yy * X, X]);
+    A.push([0, 0, 0, x, yy, 1, -x * Y, -yy * Y, Y]);
+  }
+  for (let c = 0; c < 8; c++) {
+    let best = c;
+    for (let rr = c + 1; rr < 8; rr++) if (Math.abs(A[rr][c]) > Math.abs(A[best][c])) best = rr;
+    [A[c], A[best]] = [A[best], A[c]];
+    for (let rr = 0; rr < 8; rr++) {
+      if (rr === c) continue;
+      const k = A[rr][c] / A[c][c];
+      for (let cc = c; cc < 9; cc++) A[rr][cc] -= k * A[c][cc];
+    }
+  }
+  const h = A.map((row, i) => row[8] / row[i]);
+  console.log('CORNERS ' + JSON.stringify(to.map((p) => p.map(Math.round))));
+  return `matrix3d(${h[0]},${h[3]},0,${h[6]}, ${h[1]},${h[4]},0,${h[7]}, 0,0,1,0, ${h[2]},${h[5]},0,1)`;
+}
+
+if (view === 'desk' || view === 'original') {
+  const stage = document.createElement('div');
+  stage.id = 'stage';
+  const page = document.createElement('div');
+  page.id = 'page';
+  page.style.transform = pageMatrix(1920, 1080);
+  const add = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls; e.textContent = text; page.append(e); return e; };
+  const t = q.get('t') || 'plate';
+  const pics = (q.get('pics') || 'landscape,portrait').split(',');
+  const inner = document.createElement('div');
+  inner.style.marginTop = -(+q.get('scroll') || 0) + 'px';
+  page.append(inner);
+  const put = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls; e.textContent = text; inner.append(e); return e; };
+  put('p', 'sender', 'Miriam Halevi');
+  put('p', 'meta', 'miriam@example.org, Monday, 7 December 2026 at 09:14');
+  put('p', 'subject', 'From the lake, as promised');
+  put('p', 'body', 'Dear friend, the road was long but the view at the end of it was worth every mile. I send you two pictures.');
+  const captions = { landscape: 'lake-evening.jpg', portrait: 'miriam.jpg', chart: 'letters-per-month.png', night: 'street-at-night.jpg' };
+  for (const name of pics) {
+    const fig = document.createElement('figure');
+    fig.className = 'plate ' + t;
+    fig.append(plate(sources[name], t, 1060));
+    const cap = document.createElement('figcaption');
+    cap.textContent = captions[name];
+    fig.append(cap);
+    inner.append(fig);
+    if (name === pics[0]) put('p', 'body', 'The second one is of me, squinting into the same sun.');
+  }
+  put('p', 'body', 'Write soon. Yours, M.');
+  stage.append(page);
+  if (view === 'original') {
+    const over = document.createElement('div');
+    over.id = 'original';
+    const c = scaled(sources[pics[0]], sources[pics[0]].width, sources[pics[0]].height);
+    const label = document.createElement('div');
+    label.textContent = captions[pics[0]] + ' · 1 of ' + pics.length + ' · Esc closes';
+    over.append(c, label);
+    stage.append(over);
+  }
+  document.body.append(stage);
+  await document.fonts.load('500 56px Caveat');
+  console.log('SIZE 1920x1080');
+}
+
+if (view === 'save') {
+  for (const p of PICTURES) {
+    const blob = await new Promise((r) => sources[p.name].toBlob(r, p.type, 0.86));
+    await fetch(`/save/${p.name}.${p.type === 'image/png' ? 'png' : 'jpg'}`, { method: 'POST', body: blob });
+  }
+  // a WebP and a small icon, for the fixtures
+  const webp = await new Promise((r) => scaled(sources.landscape, 800, 533).toBlob(r, 'image/webp', 0.8));
+  await fetch('/save/landscape-small.webp', { method: 'POST', body: webp });
+  const icon = await new Promise((r) => scaled(sources.chart, 32, 32).toBlob(r, 'image/png'));
+  await fetch('/save/icon-32.png', { method: 'POST', body: icon });
+  console.log('SAVED');
+}
+await fetch('/done');
+</script>

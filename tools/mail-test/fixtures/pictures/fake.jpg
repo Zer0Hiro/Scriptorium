@@ -1,0 +1,2 @@
+<!doctype html>
+<html><body><p>This file says it is a JPEG. It is a web page.</p><script>fetch('/x')</script></body></html>

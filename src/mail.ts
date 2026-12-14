@@ -3,6 +3,7 @@
 import { mountAccount } from './account';
 import type { LetterPile } from './objects';
 import type { Page } from './page';
+import { mountPictures } from './pictures';
 import { mountReading, type Reading } from './reading';
 import { mountSheet, type Sheet } from './sheet';
 import type { AccountSummary, Inbox, KeyringState, LetterSummary, MailApi, MailError, RequestId } from './shared/ipc';
@@ -11,14 +12,18 @@ import type { SoundName } from './sound';
 declare global {
   interface Window {
     mail?: MailApi;
-    scriptoriumDev?: { blocked(): Promise<number> };
+    scriptoriumDev?: { blocked(): Promise<number>; remoteFetches(): Promise<number> };
   }
 }
 
 const PILE_MAX = 5;
 const THUD_MS = 2000;
-const KEYRING_SENTENCE =
-  'No keyring is unlocked, so Scriptorium will not save your password. Install and unlock gnome-keyring or KWallet to stay signed in.';
+const KEYRING_SENTENCE = {
+  password:
+    'No keyring is unlocked, so Scriptorium will not save your password. Install and unlock gnome-keyring or KWallet to stay signed in.',
+  google:
+    'No keyring is unlocked, so Scriptorium will ask you to sign in with Google at every start. Install and unlock gnome-keyring or KWallet to stay signed in.',
+} as const;
 
 /** idle: nothing asked yet. fetching: a fetch runs (`asked` by the user). */
 type Fetch =
@@ -33,6 +38,8 @@ export interface MailEnv {
   readonly letterBox: HTMLElement;
   readonly readingBar: HTMLElement;
   readonly accountGroup: HTMLElement;
+  /** The original-colours view of a picture, above the scene. */
+  readonly pictureDialog: HTMLElement;
   readonly say: (text: string) => void;
   readonly play: (name: SoundName, pan?: number) => void;
   /** Where the pile is across the screen, for panning its sound. */
@@ -70,6 +77,8 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
   let inbox: Inbox | null = null;
   let fetch: Fetch = { kind: 'idle' };
   let thudAt = -Infinity;
+  /** Why the account must sign in again, shown on the sheet when it opens. */
+  let expiredBy: MailError | null = null;
 
   const failed = () => {
     const now = performance.now();
@@ -79,9 +88,9 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
   };
 
   const sayKeyringOnce = () => {
-    if (keyringSaid || !keyring || keyring.usable) return;
+    if (keyringSaid || !keyring || keyring.usable || !account) return;
     keyringSaid = true;
-    env.say(KEYRING_SENTENCE);
+    env.say(KEYRING_SENTENCE[account.how]);
   };
 
   const accountControl = mountAccount(env.accountGroup, () => void removeAccount(), env.page.home);
@@ -90,6 +99,7 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     mail,
     signedIn: (signed) => {
       account = signed;
+      expiredBy = null;
       accountControl.show(signed);
       env.page.show('draft');
       env.play('bell');
@@ -105,10 +115,26 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     rustle: () => env.play('sheet'),
   });
 
+  /** The sign-in is over (Google withdrew it): the account stays, and the pile asks for a new sign-in. */
+  const expire = (error: MailError) => {
+    if (!account) return;
+    account = { ...account, needsSignIn: true };
+    expiredBy = error;
+  };
+
+  const pictures = mountPictures(env.pictureDialog);
+  const cancelled = { ok: false as const, error: { kind: 'cancelled' as const, sentence: '' } };
   const reading: Reading = mountReading(env.letterBox, env.readingBar, {
+    pictures,
+    picture: (letter, part) => (account ? mail.picture(account.id, letter, part, newRequest()) : Promise.resolve(cancelled)),
+    remotePicture: (url) => mail.remotePicture(url, newRequest()),
     inbox: () => inbox,
-    body: (letter) =>
-      account ? mail.body(account.id, letter, newRequest()) : Promise.resolve({ ok: false, error: { kind: 'cancelled', sentence: '' } }),
+    body: async (letter) => {
+      if (!account) return { ok: false, error: { kind: 'cancelled', sentence: '' } };
+      const result = await mail.body(account.id, letter, newRequest());
+      if (!result.ok && result.error.kind === 'sign-in-expired') expire(result.error);
+      return result;
+    },
     markRead: (letter) => markRead(letter),
     refresh: () => void refresh(true),
     showLetterBox: (shown) => env.page.show(shown ? 'letter' : 'draft'),
@@ -134,7 +160,7 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
   }
 
   async function refresh(asked: boolean): Promise<void> {
-    if (!account || account.needsPassword || fetch.kind === 'fetching') return;
+    if (!account || account.needsSignIn || fetch.kind === 'fetching') return;
     const request = newRequest();
     fetch = { kind: 'fetching', request, asked };
     const result = await mail.inbox(account.id, request);
@@ -144,7 +170,10 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
         fetch = { kind: 'idle' };
         return;
       }
-      fetch = { kind: 'failed', error: result.error };
+      if (result.error.kind === 'sign-in-expired') {
+        expire(result.error);
+        fetch = { kind: 'idle' };
+      } else fetch = { kind: 'failed', error: result.error };
       env.say(result.error.sentence);
       failed();
       return;
@@ -161,26 +190,34 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     } else if (asked) env.say('No new letters.');
   }
 
-  /** The sheet, at the address or at the password of an account that needs it again. */
+  /** The sheet, at the address or at the sign-in of an account that needs it again. */
   async function showSheet() {
     env.page.show('introduction');
-    if (account?.needsPassword) {
+    if (account?.needsSignIn) {
       const found = await mail.discover(account.address, newRequest());
-      if (found.ok && account) sheet.open({ found: found.value, server: account.server });
+      if (found.ok && account) sheet.open({ found: found.value, server: account.server, ...(expiredBy ? { error: expiredBy } : {}) });
       else sheet.open();
     } else sheet.open();
   }
 
   async function removeAccount() {
     if (!account) return;
-    const id = account.id;
+    const { id, address, how } = account;
     account = null;
+    expiredBy = null;
     inbox = null;
     fetch = { kind: 'idle' };
     reading.forget();
     env.setPile(0);
     accountControl.show(null);
-    await mail.removeAccount(id);
+    const removed = await mail.removeAccount(id);
+    if (how === 'google' && removed.ok) {
+      env.say(
+        removed.value.revoked
+          ? `Removed ${address}. Google has withdrawn Scriptorium's access.`
+          : `Removed ${address}. To withdraw Scriptorium's access at Google, open myaccount.google.com/connections.`,
+      );
+    }
     void showSheet();
   }
 
@@ -188,14 +225,15 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
 
   const pile: LetterPile = {
     label: () => {
-      if (!account || account.needsPassword) return 'Letters: no account yet';
+      if (!account) return 'Letters: no account yet';
+      if (account.needsSignIn) return 'Letters: sign in again';
       if (fetch.kind === 'fetching') return 'Letters: looking for letters';
       if (fetch.kind === 'failed') return 'Letters: could not reach the server';
       if (!inbox) return 'Letters: looking for letters';
       return inbox.unseen > 0 ? `Letters: ${inbox.unseen} unread` : 'Letters: nothing new';
     },
     activate: () => {
-      if (!account || account.needsPassword) {
+      if (!account || account.needsSignIn) {
         void showSheet();
         return null;
       }
@@ -236,7 +274,7 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
       void showSheet();
       return;
     }
-    if (account.needsPassword) {
+    if (account.needsSignIn) {
       sayKeyringOnce();
       void showSheet();
       return;
@@ -255,6 +293,9 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
       },
       refresh: () => refresh(true),
       blocked: () => window.scriptoriumDev?.blocked() ?? Promise.resolve(null),
+      remoteFetches: () => window.scriptoriumDev?.remoteFetches() ?? Promise.resolve(null),
+      allowRemotePictures: (on: boolean) => pictures.dev.allowRemote(on),
+      pictures: () => pictures.dev.state(),
       probe: (url: string) => {
         const img = document.createElement('img');
         img.src = url;

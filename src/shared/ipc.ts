@@ -16,7 +16,11 @@ export type MailErrorKind =
   | 'no-inbox'
   | 'letter-gone'
   | 'cancelled'
-  | 'unknown';
+  | 'unknown'
+  | 'sign-in-expired'
+  | 'not-a-picture'
+  | 'picture-too-large'
+  | 'picture-unreachable';
 /** `sentence` is what the user reads. `detail` is the server's own words, shown small under it. */
 export interface MailError {
   kind: MailErrorKind;
@@ -31,11 +35,13 @@ export interface ServerSettings {
   security: Security;
   username: string;
 }
+export type AppPassword = { how: 'app-password'; provider: string; helpUrl: string; note: string };
 export type SignIn =
-  | { how: 'app-password'; provider: string; helpUrl: string; note: string }
+  | { how: 'oauth'; provider: 'google'; name: string; testing: boolean; otherwise: AppPassword }
+  | AppPassword
   | { how: 'password' }
   | { how: 'bridge'; note: string }
-  | { how: 'not-yet'; note: string }; // OAuth providers, until step 3b
+  | { how: 'not-yet'; note: string }; // Microsoft, until it is built
 export interface Discovery {
   address: string;
   signIn: SignIn;
@@ -47,8 +53,10 @@ export interface AccountSummary {
   id: AccountId;
   address: string;
   server: ServerSettings;
+  how: 'password' | 'google';
   remembered: boolean;
-  needsPassword: boolean;
+  /** No password or refresh token in hand: the sheet must ask again. */
+  needsSignIn: boolean;
 }
 export interface KeyringState {
   usable: boolean;
@@ -80,22 +88,46 @@ export interface Attachment {
   type: string;
   bytes: number;
 }
+export type PictureType = 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp';
+/** A picture the message carries. `part` is its IMAP part number. `cid` has no angle brackets. */
+export interface PicturePart {
+  part: string;
+  name: string;
+  bytes: number;
+  cid: string | null;
+}
+/** What main gives back: the bytes as they are, with what their header says. */
+export interface Picture {
+  type: PictureType;
+  width: number;
+  height: number;
+  data: Uint8Array<ArrayBuffer>;
+}
+
 export interface LetterBody {
   ref: LetterRef;
   /** `html` is exactly what the server sent. The renderer must sanitise it before it touches the DOM. */
   content: { kind: 'text'; text: string } | { kind: 'html'; html: string } | { kind: 'empty' };
   truncated: boolean;
   attachments: Attachment[];
+  pictures: PicturePart[];
 }
 
 export interface MailApi {
   accounts(): Promise<{ accounts: AccountSummary[]; keyring: KeyringState }>;
   discover(address: string, request: RequestId): Promise<Result<Discovery>>;
   signIn(input: { address: string; password: string; server: ServerSettings }, request: RequestId): Promise<Result<AccountSummary>>;
-  removeAccount(id: AccountId): Promise<Result<null>>;
+  /** Opens the system browser, waits for Google, then signs in to IMAP. Resolves when that is done or stopped. */
+  signInWithBrowser(input: { address: string; server: ServerSettings }, request: RequestId): Promise<Result<AccountSummary>>;
+  /** Opens the browser again on the sign-in that `request` started. Does nothing if that sign-in is over. */
+  reopenBrowser(request: RequestId): Promise<void>;
+  /** `revoked`: for an OAuth account, whether the provider confirmed it withdrew the access. */
+  removeAccount(id: AccountId): Promise<Result<{ revoked: boolean | null }>>;
   inbox(id: AccountId, request: RequestId): Promise<Result<Inbox>>;
   body(id: AccountId, ref: LetterRef, request: RequestId): Promise<Result<LetterBody>>;
   markSeen(id: AccountId, ref: LetterRef): Promise<Result<null>>;
+  picture(id: AccountId, ref: LetterRef, part: string, request: RequestId): Promise<Result<Picture>>;
+  remotePicture(url: string, request: RequestId): Promise<Result<Picture>>;
   cancel(request: RequestId): Promise<void>;
   openLink(url: string): Promise<void>;
 }
@@ -104,15 +136,21 @@ export const CHANNEL = {
   accounts: 'mail:accounts',
   discover: 'mail:discover',
   signIn: 'mail:sign-in',
+  signInWithBrowser: 'mail:sign-in-with-browser',
+  reopenBrowser: 'mail:reopen-browser',
   removeAccount: 'mail:remove-account',
   inbox: 'mail:inbox',
   body: 'mail:body',
   markSeen: 'mail:mark-seen',
+  picture: 'mail:picture',
+  remotePicture: 'mail:remote-picture',
   cancel: 'mail:cancel',
   openLink: 'mail:open-link',
 } as const satisfies Record<keyof MailApi, `mail:${string}`>;
 
 /** Dev builds only: how many requests the filter in main has cancelled. */
 export const DEV_BLOCKED = 'dev:blocked';
+/** Dev builds only: how many remote picture requests main has made. */
+export const DEV_REMOTE_FETCHES = 'dev:remote-fetches';
 /** Passed to the renderer process in dev, so the preload exposes `window.scriptoriumDev`. */
 export const DEV_FLAG = '--scriptorium-dev';

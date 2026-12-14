@@ -1,7 +1,8 @@
 // Reading: one letter, or the list of all letters, on the parchment in place of the draft.
 // The header is there in the same frame as the click; the body fills in when it arrives.
-import { plainText, sanitiseHtml } from './sanitise';
-import type { Inbox, LetterBody, LetterSummary, Result } from './shared/ipc';
+import type { Pictures } from './pictures';
+import { plainText, sanitiseHtml, type FoundPicture } from './sanitise';
+import type { Inbox, LetterBody, LetterSummary, Picture, Result } from './shared/ipc';
 import type { SoundName } from './sound';
 
 /** closed: the draft shows. letter: the letter at `index` in the inbox. list: all letters. */
@@ -13,6 +14,9 @@ export type ReadingState =
 export interface ReadingHost {
   readonly inbox: () => Inbox | null;
   readonly body: (letter: LetterSummary) => Promise<Result<LetterBody>>;
+  readonly picture: (letter: LetterSummary, part: string) => Promise<Result<Picture>>;
+  readonly remotePicture: (url: string) => Promise<Result<Picture>>;
+  readonly pictures: Pictures;
   /** Marks the letter read, here at once and on the server. */
   readonly markRead: (letter: LetterSummary) => void;
   readonly refresh: () => void;
@@ -93,17 +97,38 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
       return;
     }
     const { content, truncated, attachments } = result.value;
+    const offer = el('div', 'offer');
+    offer.hidden = true;
     const text = el('div', 'body');
+    let found: FoundPicture[] = [];
     if (content.kind === 'text') {
       text.classList.add('plain');
       text.append(plainText(content.text));
-    } else if (content.kind === 'html') text.append(sanitiseHtml(content.html));
-    place.append(text);
+    } else if (content.kind === 'html') {
+      const sanitised = sanitiseHtml(content.html);
+      text.append(sanitised.fragment);
+      found = sanitised.pictures;
+    }
+    const slots = new Map([...text.querySelectorAll<HTMLElement>('.picture-slot')].map((slot) => [Number(slot.dataset['picture']), slot]));
+    const after = el('div', 'pictures');
+    const line = el('p', 'aside picture-line');
+    line.hidden = true;
+    place.append(offer, text, after, line);
     if (truncated) place.append(el('p', 'aside', 'This letter is longer than Scriptorium shows.'));
     if (attachments.length > 0) {
       const names = attachments.map((a) => `${a.name} (${size(a.bytes)})`).join(', ');
       place.append(el('p', 'aside', `With this letter: ${names}. Scriptorium cannot open attachments yet.`));
     }
+    host.pictures.show({
+      key: key(letter),
+      body: result.value,
+      fetch: { part: (part) => host.picture(letter, part), remote: host.remotePicture },
+      found,
+      slots,
+      offer,
+      after,
+      line,
+    });
   };
 
   const fetchBody = (letter: LetterSummary) => {
@@ -127,6 +152,7 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
     const letter = letters()[index];
     if (!letter) return;
     shownKey = key(letter);
+    host.pictures.leave();
     const article = el('div', 'letter');
     article.append(
       el('p', 'sender', letter.from.name),
@@ -147,6 +173,7 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
   };
 
   const showList = () => {
+    host.pictures.leave();
     const inbox = host.inbox();
     const list = letters();
     const heading = el('h1', '', `${list.length} of ${plural(inbox?.total ?? list.length, 'letter', 'letters')}`);
@@ -213,6 +240,7 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
   function close() {
     if (state.kind === 'closed') return;
     state = { kind: 'closed' };
+    host.pictures.leave();
     bar.hidden = true;
     box.replaceChildren();
     host.showLetterBox(false);
@@ -269,6 +297,7 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
     forget: () => {
       bodies.clear();
       pending.clear();
+      host.pictures.forget();
       if (state.kind !== 'closed') {
         state = { kind: 'closed' };
         bar.hidden = true;

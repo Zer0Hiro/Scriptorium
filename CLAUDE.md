@@ -30,7 +30,7 @@ Positioning: a slow, focused email ritual, not a full Gmail replacement. Every a
 - Rendering: three.js with `WebGLRenderer`. It has the glTF loader, point-light shadows and `CSS3DRenderer` this design needs, in one library. Not `WebGPURenderer` yet: WebGL2 is the safe path on Linux integrated GPUs. PixiJS is dropped: nothing is left for a 2D renderer to do, and a second renderer means a second GPU context.
 - Tooling: Vite + TypeScript (strict), no UI framework. One page and one scene do not need one.
 - Mail: IMAP with IDLE for live arrival and SMTP for sending, for every provider. Node libraries: `imapflow`, `nodemailer`, in Electron's main process. See "Mail and accounts".
-- Auth: OAuth2 (XOAUTH2) for Microsoft and Google, app passwords elsewhere. See "Mail and accounts".
+- Auth: OAuth2 for Google (step 3b), app passwords elsewhere. Microsoft needs OAuth2 too and is deferred. See "Mail and accounts".
 - Spellcheck: `spellcheck="true"` on the editor. In Electron, call `session.setSpellCheckerLanguages(['en-US', 'he', 'ru'])`; in the browser prototype it follows the browser's own language settings.
 
 Versions in `package.json` (installed, current on npm on 2026-12-13): `three` 0.187.0, `@types/three` 0.187.0, `vite` 8.4.2, `typescript` 7.0.2, `@fontsource/caveat` 5.3.1, `@fontsource/gveret-levin` 5.3.1. To install at step 3a (current on npm on 2026-12-14): `electron` 45.7.0, `imapflow` 2.12.4, `dompurify` 3.5.1, `fast-xml-parser` 5.12.1, `hoodiecrow-imap` 3.3.1, and the current `@types/node`.
@@ -298,6 +298,7 @@ Target: 60 fps at 1920x1080 on an integrated GPU (Intel UHD / Iris Xe class), in
 - Textures at most 2048 px on a side, under 64 MB on the GPU in total. Per asset: desk and parchment up to 2048, props up to 1024. Now about 50 MB by the preview's estimate (33 textures, RGBA8 with mipmaps). The models and textures are 5.4 MB on disk.
 - Pixel ratio capped: `renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5))`.
 - Render loop on `requestAnimationFrame`; stop it while the window is hidden.
+- Pictures in a letter are baked once, off the main thread, into plates of at most 1060 x 1300 px. The 3D layer never holds an original photograph and never runs a CSS filter. See "Step 3c spec".
 - Check frame time with `renderer.info` and the DevTools performance panel on the real GPU before adding anything.
 
 ## Sound
@@ -542,6 +543,8 @@ Not checked in the preview, so check first: whether Tab leaves a `plaintext-only
 
 ## Step 3a spec (the shell and the inbox)
 
+Built and committed. Kept as the record of what step 3a is. Where "Step 3b spec" or "Step 3c spec" says otherwise, they win: 3b adds a second way to sign in to Gmail, and 3c lets a letter show pictures.
+
 Goal: Scriptorium becomes a desktop app, signs in to one mail account with a password or an app password, and shows the inbox as letters the user can read on the parchment. Read "Mail and accounts", "Desk objects" and "Sound" first. The same build adds sound: "Sound" is its specification and has its own checks.
 
 Facts in this section marked "measured" were settled by throwaway prototypes on the owner's machine on 2026-12-14, with Electron 45.7.0, imapflow 2.12.4, Vite 8.4.2 and Node 26.
@@ -552,10 +555,10 @@ Starting state: steps 1 and 2 are in `src/` and run in a browser. There is no `v
 
 - **Sending.** The seal keeps its step 2 behaviour and says "This build cannot send yet." No SMTP, no `nodemailer`. Step 4.
 - **Live arrival.** No IMAP IDLE, no polling timer, no knock. Letters are fetched at launch, after sign-in, and when the user asks. Set `disableAutoIdle: true`. Step 5.
-- **OAuth.** Outlook.com and Microsoft 365 cannot sign in yet, and the sheet says so. Gmail signs in by app password only. Step 3b.
+- **OAuth.** Outlook.com and Microsoft 365 cannot sign in yet, and the sheet says so. Gmail signs in by app password only. Step 3b adds the browser sign-in for Google. Microsoft is deferred.
 - **The coffer and the brazier.** They keep their step 2 stubs. No letter is moved, archived or deleted. The Archive and Trash folders are found and remembered, and nothing uses them yet. Step 6.
 - **More than one account.** The stored data is a list. The app uses the first entry and the sheet adds only when there is none.
-- **Attachments, pictures and remote content.** A letter lists its attachments by name and size. Nothing is downloaded or shown. There is no "load pictures" switch.
+- **Attachments, pictures and remote content.** A letter lists its attachments by name and size. Nothing is downloaded or shown. There is no "load pictures" switch. Step 3c.
 - **Mail on disk.** No cache, no index, no search. Letters live in memory for the session.
 - **Folders other than the inbox, threading, mark as unread, replies.**
 - **Packaging.** No installer. `npm start` runs the built app. When packaging comes, use `electron-builder`: it makes AppImage, pacman and deb targets directly, and `@electron/packager` only makes the app directory.
@@ -862,7 +865,7 @@ try {
 - Call `DOMPurify.sanitize(html, { RETURN_DOM_FRAGMENT: true, ALLOWED_TAGS, ALLOWED_ATTR, ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false, ALLOWED_URI_REGEXP: /^(?:https?|mailto):/i })` and append the fragment. Never assign letter HTML to `innerHTML`.
 - `ALLOWED_TAGS`: `p`, `br`, `div`, `span`, `a`, `b`, `strong`, `i`, `em`, `u`, `s`, `blockquote`, `pre`, `code`, `ul`, `ol`, `li`, `h1` to `h6`, `hr`. `ALLOWED_ATTR`: `href`, `dir`, `lang`.
 - So these go, with everything they could load: `img`, `picture`, `svg`, `video`, `audio`, `iframe`, `object`, `embed`, `form`, `input`, `button`, `link`, `meta`, `base`, `style`, `script`, and the attributes `style`, `class`, `id`, `src`, `srcset`, `background`, and every `on...` handler. DOMPurify keeps the text inside a removed layout tag such as `table`, so a newsletter becomes its words in reading order. Add `style`, `script`, `title` and `head` to `FORBID_CONTENTS`, so that their text goes too.
-- A letter cannot bring a font, a colour, a size or a picture. That is the plain-text rule of the editor, applied to reading. **No remote content, with no switch to allow it.** A tracking pixel is an `img`: it is removed before it is in the document.
+- A letter cannot bring a font, a colour, a size or a picture. That is the plain-text rule of the editor, applied to reading. **No remote content, with no switch to allow it.** A tracking pixel is an `img`: it is removed before it is in the document. Step 3c changes this rule for pictures and for nothing else: see "Which pictures show".
 - After sanitising, in a DOMPurify `afterSanitizeAttributes` hook or one pass over the fragment: every block element gets `dir="auto"` unless it has a `dir`. Every `a` gets `rel="noreferrer"`, and when its text is not its own address, its host is added after it in brackets: "Confirm your account [evil.example]". The user sees where a link goes before following it.
 - **Links.** A click or Enter on a link calls `preventDefault()` and then `window.mail.openLink(href)`. Main parses the URL, accepts `https:`, `http:` and `mailto:` only, and calls `shell.openExternal`. Hover or focus shows the full address in the status line.
 - Hebrew and Russian need nothing more: the font stack covers both scripts, `dir="auto"` and `unicode-bidi: plaintext` set the direction, and imapflow has already converted the charset.
@@ -963,9 +966,1140 @@ Not checked in the prototypes, so check first:
 - `socketTimeout: 60_000` against a slow real server during a 512 kB download.
 - Whether 30 clones of the list row and a 512 kB letter body scroll at 60 fps inside the CSS3D transform. If not, cut the body shown at 100 kB with a "Show the rest" button.
 
+## Step 3b spec (sign in with Google)
+
+Goal: a Gmail or Google Workspace account signs in through the system browser with OAuth2, and Scriptorium then reads its inbox over IMAP with the access token. The app-password path of step 3a stays and works as before. Microsoft is left out: see "Build order" and "Open decisions". Read "OAuth in Electron" and "Step 3a spec" first.
+
+Facts marked "measured" were settled by throwaway prototypes on the owner's machine on 2026-12-14 with imapflow 2.12.4, hoodiecrow-imap 3.3.1 and Electron 45.7.0. Facts about Google come from Google's pages read on the same day. "Not confirmed" marks what those pages did not say.
+
+Starting state: step 3a is built. `src/main/providers.ts` gives Gmail the `app-password` sign-in. `src/main/imap.ts` builds a client from a password string. `accounts.json` stores one encrypted password per account. There is no OAuth code and no client ID.
+
+Step 3b adds no dependency. The flow is two `fetch` calls and one `node:http` listener.
+
+### What step 3b leaves out
+
+- **Microsoft.** Outlook.com and Microsoft 365 keep the `not-yet` sheet.
+- **Token refresh on a timer.** A step 3a connection lives for one operation plus 30 s, so a token is refreshed when a connection is opened. Step 5 adds the timer for IDLE: see "Token lifecycle".
+- **Sending.** `nodemailer` takes the same access token in step 4.
+- **Google's verification.** The client stays in testing mode, for the owner and the test users the owner lists.
+- **Google's button artwork.** The control is the sheet's own underlined text. Google's branding rules for a "Sign in with Google" button apply when the app goes for verification: see "Open decisions".
+
+### Facts about Google
+
+| Fact | Value | Source |
+|---|---|---|
+| Authorization endpoint | `https://accounts.google.com/o/oauth2/v2/auth` | Measured: `https://accounts.google.com/.well-known/openid-configuration` |
+| Token endpoint | `https://oauth2.googleapis.com/token` | The same document |
+| Revocation endpoint | `https://oauth2.googleapis.com/revoke`, a POST with the token as the `token` parameter and `content-type: application/x-www-form-urlencoded` | The same document, and "OAuth 2.0 for iOS & Desktop Apps" |
+| Redirect | `http://127.0.0.1:<port>`, a listener on a random free port. Custom URI schemes are no longer supported. | "OAuth 2.0 for iOS & Desktop Apps" |
+| PKCE | `S256` is supported and recommended. The verifier is 43 to 128 unreserved characters. | The same page |
+| Client secret | A Desktop client is a public client and the page marks `client_secret` optional. Google's overview says the secret "is obviously not treated as a secret". Since June 2025 the console shows a new secret once, at creation. | The same page, the OAuth 2.0 overview, and Google's developer blog of 2025-04-28 |
+| Scopes | `https://mail.google.com/` for IMAP, plus `openid email` so the token response carries an ID token with the account's address | The XOAUTH2 protocol page and the OpenID Connect page |
+| Access token life | About an hour. The sample response has `expires_in: 3920`. | "OAuth 2.0 for iOS & Desktop Apps" |
+| IMAP mechanisms at `imap.gmail.com:993` | `SASL-IR AUTH=XOAUTH2 AUTH=PLAIN AUTH=PLAIN-CLIENTTOKEN AUTH=OAUTHBEARER` | Measured: the server's `CAPABILITY` answer on 2026-12-14 |
+| IMAP session life | "It lasts approximately the validity period of the access token used (usually 1 hour)." | Gmail's IMAP and SMTP page |
+| Testing mode | At most 100 test users. "Authorizations by a test user will expire seven days from the time of consent." | Google Cloud help, "Manage App Audience" |
+| A refresh token also dies when | the user revokes it, it is unused for six months, the user changes the password (Gmail scopes), the account has more than 100 refresh tokens for this client, or a Workspace admin's session rule ends it. The refresh call then answers `invalid_grant`. | The OAuth 2.0 overview |
+
+The quoted sentences were read through a tool that summarises pages, so a word may differ from Google's. The endpoints and the IMAP mechanisms were read directly.
+
+Not confirmed by Google's pages, so the owner's check settles them:
+
+- Whether a Desktop client accepts any loopback port with no redirect address registered. The page says to listen on "a random available port" and gives no place to register one.
+- Whether the token endpoint accepts a Desktop client's request with no `client_secret`. The spec sends the secret.
+- Whether IMAP needs the Gmail API enabled in the project. The runbook leaves it off and says what to do if IMAP refuses.
+- The words on Google's "unverified app" page and on its "access blocked" page.
+- Whether a refresh answer ever carries a new refresh token. The code keeps one if it comes.
+
+### The provider table and the client ID
+
+`src/main/providers.ts` gets one new shape and one function. The shape is ready for a second provider and step 3b fills in one row.
+
+```ts
+export interface OAuthProvider {
+	readonly id: 'google';
+	readonly name: string;                 // 'Google', used in sentences
+	readonly authUrl: string;
+	readonly tokenUrl: string;
+	readonly revokeUrl: string;
+	readonly scopes: readonly string[];    // ['openid', 'email', 'https://mail.google.com/']
+	readonly mailScope: string;            // the one that must be granted
+	readonly clientId: string;
+	readonly clientSecret: string;         // '' when there is none
+	readonly testing: boolean;             // true until Google has verified the app
+}
+/** Null when no client ID is configured: Gmail then offers the app password alone, as in step 3a. */
+export function googleOAuth(env: Record<string, string | undefined>): OAuthProvider | null;
+```
+
+- The client ID and secret come from `SCRIPTORIUM_GOOGLE_CLIENT_ID` and `SCRIPTORIUM_GOOGLE_CLIENT_SECRET`.
+- The owner puts both in `.env.local` in the project folder. `.gitignore` already has that file. Main loads it before `ready` with `process.loadEnvFile(path.join(app.getAppPath(), '.env.local'))` inside a `try`. Measured: Electron 45.7.0 runs Node 24.23.0, which has `process.loadEnvFile`. A missing file is not an error.
+- When Google has verified the app, the two values move into the table as constants and `testing` becomes false. They are public identifiers, as "OAuth in Electron" says.
+- The Gmail row gets `oauth: 'google'`. Its `signIn` is built at run time: with a client ID it is the new `oauth` shape below, and without one it is the step 3a `app-password` shape.
+- A custom domain whose MX ends in `google.com` gets the same sign-in, because discovery already maps it to the Gmail row.
+
+### The contract
+
+Changes to `src/shared/ipc.ts`:
+
+```ts
+export type SignIn =
+	| { how: 'oauth'; provider: 'google'; name: string; testing: boolean; otherwise: Extract<SignIn, { how: 'app-password' }> }
+	| { how: 'app-password'; provider: string; helpUrl: string; note: string }
+	| { how: 'password' }
+	| { how: 'bridge'; note: string }
+	| { how: 'not-yet'; note: string }; // Microsoft, until it is built
+
+export type MailErrorKind = /* the step 3a kinds */ | 'sign-in-expired';
+
+export interface AccountSummary { id: AccountId; address: string; server: ServerSettings; how: 'password' | 'google'; remembered: boolean; needsSignIn: boolean }
+
+export interface MailApi {
+	/* the step 3a methods, and: */
+	/** Opens the system browser, waits for Google, then signs in to IMAP. Resolves when that is done or stopped. */
+	signInWithBrowser(input: { address: string; server: ServerSettings }, request: RequestId): Promise<Result<AccountSummary>>;
+	/** Opens the browser again on the sign-in that `request` started. Does nothing if that sign-in is over. */
+	reopenBrowser(request: RequestId): Promise<void>;
+}
+```
+
+- `needsPassword` is renamed `needsSignIn` in the same change: it now covers a missing refresh token too. Rename its five uses in `src/mail.ts` and the one in `src/main/handlers.ts`. Do not keep both names.
+- `signInWithBrowser` is cancelled like every other wait: `cancel(request)` closes the listener and the call resolves with `cancelled`.
+- Main does not take the server from the renderer for an OAuth account. It looks up the provider of `input.server.host` with `providerForHost`, requires that provider to have `oauth`, and uses the table's own host, port and security. The user name is the address Google signed in.
+- No token crosses the bridge, in either direction.
+
+### The browser round trip
+
+`src/main/oauth.ts`, with no `electron` import. Everything it needs from outside is passed in, so `node --test` runs it against the mock.
+
+```ts
+export interface OAuthDeps {
+	fetch: typeof fetch;
+	/** Opens the address in the user's browser. In the app: shell.openExternal. */
+	open(url: string): Promise<void>;
+	now(): number;
+	/** How long to wait for the browser. The app passes 10 minutes. */
+	waitMs: number;
+}
+export interface Grant { accessToken: string; expiresAt: number; refreshToken: string; email: string | null }
+export type OAuthFailureKind = 'denied' | 'refused' | 'no-mail-permission' | 'timeout' | 'registration' | 'expired' | 'cancelled';
+export class OAuthFailure extends Error { readonly kind: OAuthFailureKind; readonly detail?: string }
+
+/** The whole round trip. `onUrl` gets the authorization address, so `reopenBrowser` can open it again. */
+export function authorize(provider: OAuthProvider, hint: string, deps: OAuthDeps, signal: AbortSignal, onUrl?: (url: string) => void): Promise<Grant>;
+export function refresh(provider: OAuthProvider, refreshToken: string, deps: OAuthDeps, signal?: AbortSignal): Promise<{ accessToken: string; expiresAt: number; refreshToken: string | null }>;
+export function revoke(provider: OAuthProvider, token: string, deps: OAuthDeps): Promise<boolean>;
+```
+
+`authorize` does this, in this order:
+
+1. Make a verifier (32 random bytes as base64url, 43 characters), its challenge (the SHA-256 of the verifier as base64url with no padding), and a `state` (16 random bytes as base64url). Use `node:crypto`.
+2. Start `http.createServer` on `127.0.0.1` port 0. The redirect address is `http://127.0.0.1:<port>` with no path.
+3. Build the authorization address with `client_id`, `redirect_uri`, `response_type=code`, `scope` (the scopes joined by spaces), `code_challenge`, `code_challenge_method=S256`, `state`, `access_type=offline`, `prompt=consent` and `login_hint` (the address the user wrote). `prompt=consent` makes Google issue a refresh token every time, also on a second sign-in.
+4. Call `onUrl` and `deps.open` with that address.
+5. Wait for a `GET` on path `/`. Answer any other path with 404: browsers ask for `/favicon.ico`.
+   - A request whose `state` is not ours gets 400 and the words "This sign-in did not start in Scriptorium." The wait goes on. Compare with `crypto.timingSafeEqual`.
+   - A request with `error` ends the wait: `access_denied` is `denied`, anything else is `refused` with the code as `detail`.
+   - A request with `code` goes to step 6.
+6. POST to the token endpoint, as `application/x-www-form-urlencoded`: `grant_type=authorization_code`, `code`, `client_id`, `client_secret` when there is one, `code_verifier` and `redirect_uri`. Give it 15 s.
+7. Parse the answer at the boundary. It must have a string `access_token`, a number `expires_in`, a string `refresh_token` and a string `scope`. A missing refresh token is `registration`. A `scope` without the mail scope is `no-mail-permission`: Google lets the user untick a permission.
+8. Read the address from the ID token: split `id_token` on dots, decode the middle part as base64url JSON, and take `email` when `email_verified` is true. The signature is not checked. Google's OpenID page requires validation "unless you know that they came directly from Google", and this one came from Google's token endpoint over TLS.
+9. Answer the browser, then close the listener. The page is one fixed string with `content-type: text/html; charset=utf-8`, `cache-control: no-store` and `content-security-policy: default-src 'none'`. It has no script, no picture and no link. On success: "Scriptorium has your sign-in. You can close this tab and go back to the desk." On failure: "The sign-in was not completed. Go back to Scriptorium to see why."
+
+- The listener closes in a `finally`, whatever happened. It serves one sign-in and nothing else.
+- After `deps.waitMs` with no usable request: `timeout`.
+- When the signal aborts: close the listener and throw `cancelled`.
+- A token endpoint answer of `invalid_client` or `unauthorized_client` is `registration`. `invalid_grant` here is `refused`. Keep Google's `error` and `error_description` as `detail`.
+- One sign-in at a time. A second `signInWithBrowser` aborts the first.
+- Never log a code, a verifier, a token or the full authorization address.
+
+### Token lifecycle
+
+```ts
+/** One account's access token. */
+export interface TokenSource {
+	/** A token that is good for at least 5 more minutes. Refreshes first when it is not. */
+	get(signal?: AbortSignal): Promise<string>;
+	/** The server refused the token it was given: forget it, so the next `get` refreshes. */
+	invalidate(): void;
+	/** When the current token stops working, for step 5. Null when there is none. */
+	expiresAt(): number | null;
+}
+export function createTokenSource(provider: OAuthProvider, refreshToken: string, deps: OAuthDeps, first?: { accessToken: string; expiresAt: number }, onNewRefreshToken?: (token: string) => void): TokenSource;
+```
+
+- **The access token lives in memory only.** It is never written to disk and never sent to the renderer.
+- **The refresh token is the stored credential.** It goes where the password goes: `secret` in `accounts.json`, encrypted with `safeStorage`. The entry gets `"oauth": "google"`. An entry without that field is a password account, so step 3a files read unchanged and the version stays 1.
+- With no usable keyring the refresh token is kept until the app closes, like a password. The status sentence for that account is: "No keyring is unlocked, so Scriptorium will ask you to sign in with Google at every start. Install and unlock gnome-keyring or KWallet to stay signed in."
+- **Refresh before expiry.** `get` returns the token it has while `expiresAt - now` is over 5 minutes. Otherwise it calls `refresh` once, however many callers wait, and all of them get the new token.
+- If a refresh answer carries a `refresh_token`, call `onNewRefreshToken` and store it.
+- **`invalid_grant` on refresh means the sign-in is over.** `refresh` throws `expired`. The handler then deletes the stored secret, keeps the account entry, sets `needsSignIn`, and returns the kind `sign-in-expired`. In testing mode this happens 7 days after consent.
+- A network failure on refresh changes nothing: the error goes through the step 3a error table with the host `oauth2.googleapis.com`.
+- **IMAP.** `createClient` and `createSession` in `src/main/imap.ts` take a credential in place of the password string:
+
+```ts
+export type Credential = { kind: 'password'; password: string } | { kind: 'oauth'; tokens: TokenSource };
+```
+
+- For `oauth`, the session calls `tokens.get()` each time it opens a connection and passes `auth: { user, accessToken }`. Measured: imapflow signs in this way.
+- imapflow picks the mechanism and has no setting for it: `OAUTHBEARER` when the server offers it, else `XOAUTH2`. Gmail offers both, so on Gmail it uses `OAUTHBEARER`, the standard form of the same exchange (RFC 7628). Both take the same access token.
+- **A refused token is retried once.** When `connect()` fails with `authenticationFailed` on an `oauth` credential, call `tokens.invalidate()` and connect once more. A second refusal goes to the caller. Measured, what imapflow throws for a bad token: `authenticationFailed: true`, `responseText: 'SASL authentication failed'`, `serverResponseCode: 'AUTHENTICATIONFAILED'`, and `oauthError`, the server's decoded answer (`{ status: '400', schemes: 'Bearer', scope: 'https://mail.google.com/' }` over XOAUTH2, `{ status: 'invalid_token' }` over OAUTHBEARER). Put `oauthError.status` after `responseText` in `detail`.
+- **Step 5, written down now.** Gmail ends an OAuth IMAP session when its token runs out, about an hour after the token was issued. A step 3a connection never lives that long. The IDLE connection of step 5 does. Step 5 must close and reopen it with a fresh token at `tokens.expiresAt()` minus 5 minutes, with a timer that is reset on every refresh. `TokenSource` already gives it both values.
+
+**Removing an account.** For an `oauth` account, `removeAccount` first POSTs the refresh token to the revocation endpoint with a 5 s limit. A failure is logged and the removal goes on. The status line then says "Removed {address}. Google has withdrawn Scriptorium's access." or, when the revocation failed, "Removed {address}. To withdraw Scriptorium's access at Google, open myaccount.google.com/connections." The account panel says "Signed in as {address}" and then "Scriptorium signs in through Google. The sign-in is kept in the system keyring." or "The sign-in is kept until you close Scriptorium."
+
+**A sign-in that IMAP refuses leaves nothing behind.** `signInWithBrowser` connects to IMAP and reads the special-use folders before it saves anything, as `signIn` does. If that fails, it revokes the new refresh token and saves no account.
+
+**The address is Google's, not the sheet's.** The account is saved under the address in the ID token. When the user wrote one address and signed in to Google as another, the status line still says "Signed in as {address}." with Google's. With no address in the ID token, use the one the user wrote.
+
+### The sheet
+
+The Gmail sheet offers both ways. With a client ID, the browser comes first. Without one, the sheet is exactly step 3a's.
+
+| State | The sheet says | Controls |
+|---|---|---|
+| `secret`, sign-in `oauth` | "Gmail signs in through your browser." In testing mode, smaller: "Scriptorium is in Google's testing mode. Only the Google accounts on its test list can sign in, and Google asks again every 7 days." | "Sign in with Google" (Enter). "Use an app password instead". "Use another address". |
+| `secret`, after "Use an app password instead" | The step 3a note for Gmail, with its help link. | The password field. "Sign in" (Enter). "Sign in with Google instead". "Use another address". |
+| `browser` | "Your browser has opened. Sign in with Google there, then come back to the desk." In testing mode, smaller: "Google will say that it has not verified this app. Choose Continue. If Google says that access is blocked, this Google account is not on the test list: choose Stop and use an app password." | "Open the browser again". "Stop" (Escape). |
+| `failed` | The sentence, then the detail small. Back in `secret` with both ways offered. | |
+
+- `browser` is a new state in the sheet's union. It holds the discovery, the server and the request id, like `connecting`.
+- "Sign in with Google" calls `signInWithBrowser` and the sheet goes to `browser` at once. It stays there until the call resolves: main does the IMAP sign-in inside the same call, and that part takes a second or two. The sheet never shows `connecting` for a browser sign-in.
+- The quill rests in the inkwell in `browser`. Nothing is animated. The user can put the sheet aside with "Stop" and write.
+- Success is step 3a's: `bell`, the sheet goes, "Signed in as {address}.", the inbox is fetched.
+- **An account that needs its sign-in again.** At launch, or when an operation returns `sign-in-expired`, the letters object says "Letters: sign in again", and activating it shows the sheet in `secret` for that address. The sentence is shown on the sheet. `thud` plays once, by the step 3a rule for error sentences.
+
+**Sentences.** `src/main/errors.ts` gets one more pure function, from an `OAuthFailure` to a `MailError`.
+
+| What happened | Kind | Sentence |
+|---|---|---|
+| The user pressed Cancel at Google (`denied`) | `sign-in-refused` | "The sign-in was cancelled at Google. Nothing has changed." |
+| Google sent another error (`refused`) | `sign-in-refused` | "Google refused the sign-in." For the code `admin_policy_enforced`: "Your organisation has not allowed Scriptorium. Ask your administrator to approve it, or use an app password." The code is the detail. |
+| The mail permission was unticked (`no-mail-permission`) | `sign-in-refused` | "Google signed you in, but without permission to read your mail. Sign in again and allow access to Gmail." |
+| Nobody came back in 10 minutes (`timeout`) | `timeout` | "Nobody finished the sign-in in the browser. Try again." |
+| "Stop" (`cancelled`) | `cancelled` | None. |
+| The client ID or secret is wrong (`registration`) | `unknown` | "Scriptorium's registration with Google is not set up correctly." Google's `error` and `error_description` are the detail. |
+| The browser could not be opened | `unknown` | "Scriptorium could not open your browser." |
+| Google's servers cannot be reached | the step 3a row for the failure | The step 3a sentence, with the host `accounts.google.com` or `oauth2.googleapis.com`. |
+| IMAP refuses a fresh token | `sign-in-refused` | "Google accepted the sign-in, but its mail server refused it. If this is a work or school account, its administrator may have switched IMAP off." |
+| A refresh answers `invalid_grant` (`expired`) | `sign-in-expired` | "Google no longer accepts Scriptorium's sign-in for {address}. Sign in again." In testing mode, add: "In Google's testing mode this happens every 7 days." |
+
+What the app cannot see: Google's "unverified app" page, its "access blocked" page for an account that is not a test user, and a closed tab. None of them redirects. The sheet's words in `browser` cover the first two, and "Stop" or the 10 minute limit ends all three.
+
+### Testing without Google
+
+**Hoodiecrow speaks both mechanisms.** Measured: with the plugins `SASL-IR` and `XOAUTH2` added, imapflow signs in with `auth: { user, accessToken }`. With `OAUTHBEARER` added as well, imapflow uses that. A user is `{ password, xoauth2: { accessToken, sessionTimeout } }`, and the same user still signs in by password.
+
+- Hoodiecrow does not end a session when `sessionTimeout` passes (measured with 1.5 s). So a test makes a token expire by changing it on the server: `server.users[name].xoauth2.accessToken = 'next'`. Measured: the old token is then refused and the new one accepted.
+- Not checked: whether two users of one hoodiecrow server share its mailboxes. If they do not, give the password user and the OAuth user one name.
+
+**The mock is `tools/mail-test/oauth.mjs`**, a plain `node:http` server that plays Google's three endpoints. It exports `startOAuthMock({ port, onToken })` and is about 120 lines.
+
+- `GET /auth` checks `client_id`, `response_type=code`, `code_challenge_method=S256`, a `code_challenge`, a `state` and a `redirect_uri` on `http://127.0.0.1`. Then it does what `mock.next` says:
+  - `grant` (the default): redirect to `redirect_uri` with a `code` and the `state`.
+  - `deny`: redirect with `error=access_denied`.
+  - `policy`: redirect with `error=admin_policy_enforced`.
+  - `wrong-state`: redirect with a code and another `state`.
+  - `silent`: answer a page and never redirect.
+- `POST /token` with `authorization_code` checks the code, the redirect address, the client ID and that the SHA-256 of `code_verifier` is the challenge it was shown. It answers `access_token`, `expires_in` (`mock.lifetime`, default 3600), `refresh_token`, `scope` and an unsigned `id_token` whose `email` is `mock.email`. `mock.grantScope` can leave the mail scope out. `mock.withRefreshToken = false` leaves the refresh token out.
+- `POST /token` with `refresh_token` answers a new access token, or 400 `{ "error": "invalid_grant" }` after `mock.revokeAll()`.
+- `POST /revoke` answers 200 and counts.
+- `onToken(email, accessToken)` runs for every access token issued. The test server uses it to set that token on its IMAP user, so the IMAP server accepts exactly the tokens the mock gave out.
+- The mock records each request: `mock.requests` holds the path and the parsed parameters.
+
+**`npm run mail:server`** also starts the mock on port 1982 and adds the IMAP user `alice@oauth.scriptorium.test` with the plugins `SASL-IR`, `XOAUTH2` and `OAUTHBEARER`. It prints the line to start the app with.
+
+**A mock provider row for running the app by hand.** When `SCRIPTORIUM_OAUTH_MOCK` is set and the app runs in dev (`VITE_DEV_SERVER_URL` is set), the provider table gets one more row: the domain `oauth.scriptorium.test`, IMAP at 127.0.0.1 port 1993 with TLS, and an OAuth provider whose three endpoints are under the address in that variable, with the client ID `mock-client` and `testing: true`. The row is matched in step 1 of discovery, before the rule that sends reserved domains to the server form. In a built app the variable does nothing.
+
+**`npm test` gains `oauth.test.ts`.** In each test, `open` is `(url) => fetch(url)`, which follows the mock's redirect to the listener as a browser would.
+
+- A granted sign-in returns a grant with the mock's tokens and address. The mock saw `S256`, a 43-character challenge that matches the verifier it was later sent, `access_type=offline`, `prompt=consent` and the `login_hint`. Afterwards nothing listens on the redirect port.
+- `deny`, `policy`, a missing mail scope and a missing refresh token each give their kind.
+- `wrong-state` does not complete the sign-in: with `waitMs` 300 it ends in `timeout`. `silent` with an abort ends in `cancelled`, and the port is closed.
+- A token source returns the same token until 5 minutes before expiry (a fake `now`), then refreshes once for three callers at the same moment.
+- After `revokeAll`, `get` fails with `expired`.
+- A session with an `oauth` credential reads the seeded inbox, once on a server with `XOAUTH2` alone and once with both mechanisms.
+- The token is changed on the server: the next operation succeeds, and the mock saw exactly one refresh.
+- The token is changed and the mock revoked: the operation fails with `sign-in-expired`.
+- `accounts.test.ts`: an OAuth entry holds no readable refresh token and reads back with `oauth: 'google'`. A step 3a file reads back as a password account.
+- `errors.test.ts`: each row of the sentence table.
+
+Tests assert what a caller of `oauth.ts`, `imap.ts` and `accounts.ts` sees, and what the mock received. None reaches into imapflow.
+
+### Step 3b acceptance checks
+
+Run 2 to 9 in Electron with `SCRIPTORIUM_USER_DATA` set to an empty temporary folder, `npm run mail:server` running, and `SCRIPTORIUM_OAUTH_MOCK=http://127.0.0.1:1982 npm run dev`.
+
+1. `npm run build` and `npm test` pass. Every step 3a test still passes.
+2. With no `.env.local` and no mock variable, a Gmail address gives the step 3a sheet: an app password and no "Sign in with Google".
+3. `alice@oauth.scriptorium.test` gives "Sign in with Google" first and "Use an app password instead" second. Enter starts the browser sign-in.
+4. The system browser opens on the mock and lands on "Scriptorium has your sign-in." The app rings the bell, says "Signed in as alice@oauth.scriptorium.test." and fills the pile. Nothing listens on the redirect port afterwards (`ss -ltn`).
+5. `accounts.json` has `"oauth": "google"` for the account and no readable token. `window.mail` has no method that returns a token. The app's log has no token, code or verifier.
+6. Quit and start again: signed in with no sheet and no browser. The mock's log shows one refresh.
+7. With the mock set to `deny`, `policy`, `silent` and a missing mail scope in turn: each gives its sentence, and the sheet is back with both ways offered. "Stop" in `browser` returns at once with no sentence. "Open the browser again" opens the same sign-in.
+8. With the token changed on the server while the app runs, F5 fetches the inbox with no error. With the mock revoked as well, F5 gives "Google no longer accepts Scriptorium's sign-in..." with the testing sentence, the letters object says "Letters: sign in again", and signing in again restores the inbox.
+9. "Remove this account" hits the mock's `/revoke` once, and the status line says access was withdrawn. With the mock stopped first, the account is still removed and the status line names myaccount.google.com/connections.
+10. The password accounts of step 3a still work: its checks 5, 6, 15 and 16.
+11. **The owner's check, with a real Google account.** Nobody else can run it. `tools/mail-test/google-oauth-setup.md` has the steps: the Google Cloud project, the Desktop client, `.env.local`, then the sign-in, the restart, the 7 day expiry and the removal.
+
+Not checked in the prototypes, so check first:
+
+- Whether `shell.openExternal` opens the default browser from Electron on Hyprland with the sandbox on. If it rejects, show the "could not open your browser" sentence.
+- Whether Node's `fetch` in Electron's main process reaches `oauth2.googleapis.com` past the request filter. Discovery already uses `fetch` in main, so it should.
+- Everything under "Not confirmed by Google's pages" above. The owner's check records each one.
+
+## Step 3c spec (pictures in letters)
+
+Goal: a letter shows its pictures, printed on the parchment in sepia like photographs in an old newspaper. A click shows a picture in its own colours. Steps 3b and 3c do not depend on each other and can be built in either order. Read "Step 3a spec" first, "HTML mail" and "Nothing leaves the app" above all: this step changes both.
+
+Facts marked "measured" were settled on the owner's machine on 2026-12-14, in headless Chromium and in Electron 45.7.0 with the step 3a window settings, content security policy and request filter.
+
+Starting state: a letter lists its attachments by name and size. The sanitiser removes every `img`. The renderer cannot load anything that is not in the bundle.
+
+Step 3c adds no dependency.
+
+### Which pictures show
+
+| Where the picture is | Shown | Why |
+|---|---|---|
+| A MIME part of the message: an image attachment, or an inline image the HTML refers to by `cid:` | Always, with no question | It comes over the IMAP connection the letter came over. No third party learns anything. |
+| On a web server, linked from the HTML by `https:` or `http:` | Only after the user asks, for that one letter. Main then fetches the `https:` ones and refuses the `http:` ones. | Fetching it tells the server that the letter was opened, when, and from which internet address. A link with an id in it tells the sender who opened it. |
+| Given as `data:` or by any other scheme | Never | Not worth a second parser. Mail services strip them anyway. |
+
+**Remote pictures are fetched per letter, on request, by main, and never remembered.** This replaces step 3a's rule "No remote content, with no switch to allow it". The new rule is: nothing remote loads until the user asks for it in that letter, and the renderer still cannot load anything remote at all.
+
+- Not "never": the owner asked for pictures, and most pictures in mail are remote. A newsletter without them is a column of captions.
+- Not "always": a tracking pixel is a remote picture. Loading by default turns every opened letter into a read receipt.
+- Not "trust this sender": a From line is not proof of the sender, so the trust would be given to whoever writes that name. It also needs a list on disk and a place to edit the list. See "Open decisions".
+- The choice is not kept. Opening the letter again in the same session shows the pictures already fetched, from memory. After a restart the letter asks again.
+- **Built and switched on: the owner said yes on 2026-12-14.** The trade-off the owner accepted: with each click on "Fetch the pictures", the servers that hold the pictures learn that this letter was opened, when, and from which internet address, and a link with an id in it tells the sender who opened it. The constant `REMOTE_PICTURES` in `src/pictures.ts` is `true` as shipped. Nothing remote is fetched until the user asks in that letter, and the choice is not remembered. In dev, `scriptorium.mail.allowRemotePictures(on)` still overrides the offer for the session.
+
+**Formats.** JPEG, PNG, GIF and WebP, decided by the first bytes of the file and never by its declared type or its name.
+
+- No SVG. An SVG is a document with its own scripts, styles and links, not a photograph. It stays in the attachment list by name.
+- No HEIC, AVIF, TIFF or BMP. Chromium decodes some of them, and each one is another decoder given a stranger's bytes. They stay in the attachment list.
+- An animated GIF or WebP shows its first frame on the page. Nothing moves on the parchment while the user reads. The picture plays in the original-colours view.
+
+**Where pictures sit.**
+
+- A letter shown as plain text: every picture part follows the body, in the order of the message, one under the other.
+- A letter shown as HTML: a `cid:` picture stands where its `img` stood. Picture parts that no `img` refers to follow the body. Remote pictures stand where their `img` stood, as an empty place until they are fetched.
+- Step 3a's rule stays: plain text wins when the letter has any. So the remote pictures of a newsletter that also has a plain part are not offered. See "Open decisions".
+
+### Limits
+
+| Limit | Value | What happens beyond it |
+|---|---|---|
+| Bytes of one picture part | 10 MB decoded (a `bodyStructure` size up to 14,000,000 for base64) | The part is an attachment, listed by name. |
+| Bytes of one remote picture | 5 MB | Counted as "could not be fetched". |
+| Pixels of one picture | 40 million, and 16,384 on a side | "{name} is too large to show here." |
+| Smallest picture shown | 48 px on both sides | Dropped without a word: it is an icon, a spacer or a tracking pixel. |
+| Picture parts fetched for one letter | 12, then a button "Show 12 more pictures" (or the number left) | |
+| Remote pictures in one letter | 20 different addresses. The same address in two places is fetched once and shown twice. | The rest are dropped, and the offer says so. |
+| Remote fetches at once | 2, and 60 a minute | The rest wait. |
+| Time for one remote picture | 15 s | "Could not be fetched". |
+| Pictures kept in memory | 150 MB of original bytes and plates together | The letters opened longest ago lose theirs first. |
+
+### The contract
+
+Changes to `src/shared/ipc.ts`:
+
+```ts
+export type PictureType = 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp';
+/** A picture the message carries. `part` is its IMAP part number. `cid` has no angle brackets. */
+export interface PicturePart { part: string; name: string; bytes: number; cid: string | null }
+/** What main gives back: the bytes as they are, with what their header says. */
+export interface Picture { type: PictureType; width: number; height: number; data: Uint8Array }
+
+export type MailErrorKind = /* ... */ | 'not-a-picture' | 'picture-too-large' | 'picture-unreachable';
+
+export interface LetterBody { /* as before, and: */ pictures: PicturePart[] }
+
+export interface MailApi {
+	/* ... */
+	picture(id: AccountId, ref: LetterRef, part: string, request: RequestId): Promise<Result<Picture>>;
+	remotePicture(url: string, request: RequestId): Promise<Result<Picture>>;
+}
+```
+
+- A picture part is no longer in `attachments`. A part is a picture part when its declared type is `image/jpeg`, `image/jpg`, `image/pjpeg`, `image/png`, `image/gif` or `image/webp`, or its type is `application/octet-stream` and its file name ends in `.jpg`, `.jpeg`, `.png`, `.gif` or `.webp`, and it is within the byte limit. Its disposition does not matter.
+- `LetterSummary.attachments` keeps its step 3a meaning.
+- `name` is the part's file name, with control characters and path separators removed and cut at 120 characters. With no file name it is "picture".
+- Main checks `part` against `/^\d{1,3}(\.\d{1,3}){0,9}$/` and `url` for a length up to 2,048.
+- Measured: a 254 kB `Uint8Array` crosses `ipcRenderer.invoke` whole and arrives as a `Uint8Array`.
+
+### Pictures in the main process
+
+`src/main/pictures.ts`, with no `electron` import.
+
+**Reading the header.** `sniff(bytes): { type: PictureType; width: number; height: number } | null` is one pure function. It reads fixed places and never decodes a pixel.
+
+| Format | First bytes | Where the size is |
+|---|---|---|
+| JPEG | `FF D8 FF` | Walk the segments to the first `SOFn` marker (`C0` to `CF` without `C4`, `C8` and `CC`): height then width, 16 bits each, big-endian, 5 bytes into the segment. Stop at the end of the bytes. |
+| PNG | `89 50 4E 47 0D 0A 1A 0A` | Bytes 16 to 23: width then height, 32 bits each, big-endian. |
+| GIF | `GIF87a` or `GIF89a` | Bytes 6 to 9: width then height, 16 bits each, little-endian. |
+| WebP | `RIFF`, four bytes, `WEBP` | By the next chunk name. `VP8 `: 14 bits each at bytes 26 and 28. `VP8L`: 14 bits each, packed, from byte 21. `VP8X`: 24 bits each plus one, at bytes 24 and 27. |
+
+- `null` is `not-a-picture`. A size over the pixel limit is `picture-too-large`. The check runs before any byte goes to the renderer. A PNG of a few kilobytes can claim 30,000 by 30,000 pixels and would take 3.6 GB to decode.
+- The renderer is told the sniffed type. It never sees the declared one.
+
+**A picture part.** `client.download(String(uid), part, { uid: true, maxBytes: 10 * 1024 * 1024 + 1 })` under the inbox lock, as the body is read. More than 10 MB arriving is `picture-too-large`. A changed `uidValidity` or a missing UID is `letter-gone`, as for the body.
+
+**A remote picture.** `fetchRemote(url, deps)` uses `node:https` directly, not `fetch`, because the request must be bound to the address that was checked.
+
+1. Parse the address. Refuse it unless the scheme is `https:`, the port is the default one, and it has no user name or password.
+2. Refuse a host that is an IP address (`net.isIP`). Measured: Node does not call the `lookup` function for a literal address, so the check in step 3 would never run for one.
+3. Pass `https.get` a `lookup` function that resolves the name with `dns.lookup(host, { all: true })` and fails when any address it returns is not public. Use a `net.BlockList` with these ranges: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `224.0.0.0/3`, `::/127`, `fc00::/7`, `fe80::/10`, `ff00::/8`, and the IPv4 ranges again in their `::ffff:` form. Measured: a name that resolves to 127.0.0.1 is stopped this way before a socket opens. A letter must not make the app ask the user's router or a service on the user's own machine for a picture.
+4. Send these headers and no others: `User-Agent: Mozilla/5.0` and `Accept: image/webp,image/png,image/jpeg,image/gif`. Measured: `node:http` adds only `Host` by itself. So there is no cookie, no referrer, and no header that names Scriptorium or the letter. Use a new `https.Agent({ keepAlive: false })`, so one server cannot tie two letters together by the connection.
+5. Follow up to 3 redirects (301, 302, 303, 307, 308). Every hop goes through steps 1 to 4 again.
+6. Take status 200 only. Refuse a `content-length` over 5 MB, stop reading at 5 MB, and stop everything at 15 s.
+7. `sniff` the bytes, with the same limits as a picture part.
+
+- Certificates are verified as usual. There is no loopback exception here.
+- Every failure is `picture-unreachable`, except the two that `sniff` gives.
+- The request filter and the content security policy do not change. Main's `https` module is Node's network code, not Chromium's, so the filter never sees these requests, as it never saw discovery's.
+- **For the checks only.** In dev, when `SCRIPTORIUM_PICTURE_TEST_ORIGIN` is set (for example `http://127.0.0.1:1981`), an address with exactly that origin skips steps 1 to 3. In a built app the variable does nothing. The tests pass the same origin as an option.
+
+"Nothing leaves the app except IMAP and discovery" becomes "except IMAP, discovery, and the remote pictures the user asked for in the open letter". The three layers of step 3a stay as they are, and they still stop every remote load the renderer could try.
+
+### The sanitiser
+
+`sanitiseHtml` returns the fragment and the pictures it found. No `img` leaves it with an address.
+
+```ts
+export type PictureSource = { kind: 'cid'; cid: string } | { kind: 'remote'; url: string };
+export interface FoundPicture { slot: number; source: PictureSource; alt: string; width: number | null; height: number | null }
+export function sanitiseHtml(html: string): { fragment: DocumentFragment; pictures: FoundPicture[] };
+```
+
+- Add `img` to `ALLOWED_TAGS` and `alt`, `width`, `height` to `ALLOWED_ATTR`. **`src` is not an allowed attribute and never becomes one.** `srcset`, `picture`, `source` and `background` stay out.
+- A `uponSanitizeAttribute` hook sees every `src` on an `IMG` before the allow-list runs. It keeps the value in a `WeakMap` and sets `data.keepAttr = false`.
+- An `afterSanitizeAttributes` hook on each `IMG` reads that value, the `alt` and the declared size, and decides:
+  - `cid:` followed by anything: a `cid` picture.
+  - An address that parses with the scheme `https:` or `http:`: a `remote` picture. Dropped instead when the declared `width` or `height` is 2 or less: that is a tracking pixel, and it is never fetched and never counted. The sanitiser does not judge `http:`. Main is the one place that decides what may be fetched, and it refuses `http:`.
+  - Anything else, or no `src`: dropped.
+- A kept `img` is replaced by `<span class="picture-slot" data-picture="{slot}">`. A dropped one is removed. After `sanitiseHtml` the fragment holds no `img` at all.
+- Measured in Electron with this hook pair: the hook saw a `cid:`, an `http:`, a `data:`, a `javascript:` and an upper-case `SRC`, no `src`, `srcset`, `style` or `onerror` was left on any `img`, the canary got 0 requests and the filter blocked 0. The control without the hooks returned an `img` that still had its remote address. Both hooks run on DOMPurify's inert document, before the fragment is imported into the page, so no load can start.
+- Use a DOMPurify instance of the module's own (`DOMPurify()`), so the hooks cannot leak into another caller.
+- **A step 3a defect to fix in the same change.** Measured: with the custom `ALLOWED_URI_REGEXP`, DOMPurify removes `dir="rtl"` and `lang="he"`, because it tests every attribute value against that expression unless the attribute is on its safe list. So no `dir` from a sender has ever survived. Add `ADD_URI_SAFE_ATTR: ['dir', 'lang', 'width', 'height']`. Keep the expression as it is: widening it to `cid:` would also let `<a href="cid:...">` through (measured).
+- A link that held a picture: the slot moves out of the `a`, to just after it. An `a` left with no text gets its host as its text, so the link is still there to follow.
+
+### From bytes to a plate
+
+A plate is the sepia picture as it lies on the page. The renderer makes it once, off the main thread, at the size it has on the page, and the page then shows an ordinary image.
+
+1. `src/pictures.ts` asks main for the bytes, one picture at a time, in the order of the letter, and only while that letter is shown. The body is fetched first.
+2. It posts the bytes to one module worker, `src/plate.worker.ts`, made with `new Worker(new URL('./plate.worker.ts', import.meta.url), { type: 'module' })`.
+3. The worker makes a `Blob` with the sniffed type, decodes and scales it with `createImageBitmap(blob, { resizeWidth, resizeHeight, resizeQuality: 'high' })`, draws it on an `OffscreenCanvas`, reads the pixels, runs `printPlate` over them, and returns `canvas.convertToBlob({ type: 'image/png' })`.
+4. The page shows the plate as `<img src="blob:...">` and keeps the original bytes as a second `Blob` for the original-colours view.
+5. Both object URLs are revoked when the letter leaves the page.
+
+- Measured in Electron under the step 3a policy: the module worker starts from `'self'`, a `blob:` address loads in an `img`, and the request filter does not see it. For a 1600 x 1067 JPEG the worker took 81 ms to decode, scale and print and 58 ms to encode, and the plate was 1.4 MB.
+- Why a worker: `printPlate` alone took 29 to 45 ms for a 1060 x 707 plate and up to 65 ms for 975 x 1300 on the main thread (measured in headless Chromium, three runs). That is two to four frames in which a key would wait, before the decode and the encode are counted.
+- Why bake the plate, and not put a CSS `filter` on the original: the filter would run on a 12 megapixel photograph inside the 3D layer on every repaint. A plate is at most 1060 x 1300 px, and showing it costs what any image costs.
+- Why PNG: the plate needs its alpha channel, and the PNG encoder was 5 times faster than WebP here (58 ms against 295 ms).
+- A worker that fails to start or to decode gives "{name} is not a picture Scriptorium can show." Do not fall back to the main thread.
+- `printPlate` and `plateSize` live in `src/plate.ts` as pure functions with no DOM, so the worker imports them and nothing else.
+
+### The sepia plate
+
+**A picture is ink on the page.** Every pixel of a plate has the same colour, the plate ink, and the picture is in the alpha channel. Where the photograph is dark, the ink is dense. Where it is light, there is no ink and the parchment shows. So a picture has no white rectangle behind it, the lamp's flicker and falloff reach its highlights as they reach the page, and a chart on a white ground becomes an engraving in the letter.
+
+`tools/picture-samples/plate.js` is the reference, with the numbers below as its `plate` treatment. `node tools/picture-samples/generate.mjs` renders it on four test pictures drawn by script (a landscape, a portrait, a chart with small text, a night street). The builder writes `src/plate.ts` to give the same pixels and does not import from `tools/`.
+
+For a picture already scaled to its size on the page:
+
+1. **Luma.** Put each pixel on white by its own alpha, then `luma = 0.2126 R + 0.7152 G + 0.0722 B` on the sRGB values, 0 to 255.
+2. **Levels.** `lo` is the 1st percentile of luma and `hi` the 99th, limited so that `lo` is at most 40 and `hi` at least 150. `tone = clamp((luma - lo) / (hi - lo), 0, 1)`. A night picture is opened up until its shadows can be read and stays a dark picture. A chart keeps its white ground.
+3. **Density.** `density = 0.86 * (1 - tone) ** 1.1`. The ink never reaches full cover, as a print never does.
+4. **Grain.** Add `(random - 0.5) * 2 * 0.035 * (0.4 + density)` from a seeded generator (mulberry32, seed `width * 31 + height`). There is more grain in the ink than on bare paper. It breaks the banding of smooth skies and reads as print.
+5. **Edge.** Over the outer 10 px the ink thins: multiply the density by `0.35 + 0.65 * (distance / 10)` plus a random `±0.075`. A photograph gets a soft, slightly uneven border in place of a ruled line. A picture with a white ground gets no visible edge at all.
+6. **Pixel.** Red 66, green 38, blue 15 (`#42260f`, a little warmer than the writing ink `#3a2210`), alpha `round(density * 255)`.
+
+Tried and rejected, each in `tools/picture-samples/out/sheet.png` beside the plate:
+
+- **A CSS filter chain** (`grayscale(1) sepia(0.85) contrast(0.95) brightness(0.97)`). It gives cold grey shadows and an opaque cream rectangle that matches the parchment at one lamp level only.
+- **An opaque duotone** from ink to a fixed paper colour. Better tones, the same rectangle.
+- **A halftone screen** (45 degrees, 7 px pitch). It reads as newsprint in a still, but it makes the chart's text unreadable, and under the page's perspective it draws moiré bands across a sky (`out/desk-halftone.png`). The bands would crawl with the parallax.
+
+**Size on the page.** `plateSize(naturalWidth, naturalHeight)`: `k = min(1.8, 1060 / naturalWidth, 1300 / naturalHeight)`, and the plate is the natural size times `k`, rounded. 1.8 is the page's 1080 px over a mail layout's usual 600 px, so a small picture keeps its proportion to the text. No plate is wider than the text column or taller than about one page. In an HTML letter, when the `img` declared a `width`, use that width in place of the natural one, and keep the picture's own proportions.
+
+**On the page.**
+
+```html
+<figure class="plate">
+  <button type="button" class="plate-view" aria-label="Picture: lake-evening.jpg. Show it in its own colours.">
+    <img src="blob:..." width="1060" height="707" alt="" decoding="async" draggable="false">
+  </button>
+  <figcaption>lake-evening.jpg</figcaption>
+</figure>
+```
+
+- `figure.plate`: `margin: 0.5em 0 0.7em`, a column, centred. The button has no border, no background and no padding, and `cursor: zoom-in`. Its focus ring is the one `#letter button` already has.
+- `figcaption`: 40 px, line height 1.2, ink at 70% opacity, centred, 6 px under the picture. The caption is the file name for a picture part and the `alt` text for a picture in HTML. No caption when that text is empty. Set it with `textContent` and cut it at 120 characters.
+- A plate is a block of its own, also where the sender put the `img` inside a sentence.
+- Nothing fades or slides in. A plate appears when it is ready.
+- While picture parts are on their way, one line under the body says "Fetching 3 pictures." and counts down. A failed one adds its sentence there. The plates of a plain-text letter arrive under the text the user is reading, so nothing the user reads moves.
+- In an HTML letter a slot is empty until its plate is ready. When the `img` declared both sizes, the slot holds that space from the start.
+
+`tools/picture-samples/out/desk-plate.png` and `desk-plate-chart-night.png` show the result on the real desk render: the mock letter is laid on the parchment with the same matrix `CSS3DRenderer` gives the page.
+
+**The offer of remote pictures** stands at the top of the body, in the `aside` style:
+
+- "This letter has 6 pictures kept on other servers: img.example.com, cdn.example.net and 2 more. Fetching them tells those servers that you opened this letter, when, and from which internet address."
+- One button: "Fetch the pictures". With one picture: "Fetch the picture".
+- Name up to three hosts, most pictures first.
+- After the click the offer becomes "Fetching 6 pictures." and counts down, then goes. Pictures that failed leave one line: "2 pictures could not be fetched."
+- The status line shows nothing for pictures. The offer is its own place.
+
+### The original colours
+
+A click, Enter or Space on a plate opens that picture in its own colours, flat on the screen and as large as the window allows. The page shows a plate at about half its size and at a slant, where a chart's small print cannot be read in any colour (`out/desk-plate-chart-night.png`). So the original goes above the scene, not on the page.
+
+- `#picture` is plain DOM above the scene, a sibling of `#reading`: `role="dialog"`, `aria-modal="true"`, `aria-label="Picture: {caption}"`. The ground is `rgba(5, 3, 2, 0.86)`.
+- The picture is an `<img>` on the object URL of the original bytes, with `max-width: 86vw` and `max-height: 82vh`, never enlarged, and a 1 px line in `rgba(201, 168, 120, 0.35)` round it.
+- Under it, in the plain type of the status line: the caption, "2 of 5", and three real buttons: "Previous" (Left arrow), "Next" (Right arrow), "Back to the letter" (Escape). A click on the ground also closes.
+- Focus goes to "Back to the letter" on opening and back to the plate's button on closing. Tab stays inside the dialog.
+- The scene goes on drawing underneath. Nothing is animated, and there is no sound.
+- An animated picture plays here. With `prefers-reduced-motion` it shows its first frame, drawn on a canvas.
+- The letter keys K, J and L do nothing while the dialog is open.
+- `tools/picture-samples/out/desk-original-view.png` shows the layout.
+
+### Performance in the 3D layer
+
+- The 3D layer never holds an original. It holds plates, each at most 1060 x 1300 px, as ordinary images inside the letter's scrolling box.
+- A plate decodes to at most 5.5 MB. Twelve of them are 66 MB at worst, and Chromium decodes an image only when it comes near the view.
+- The originals are held as compressed bytes and decoded only in the original-colours view.
+- The worker does one picture at a time, so memory for decoding is one picture's worth: at the 40 megapixel limit, 160 MB for a moment, outside the page's thread.
+- Not measured: the frame time of the real scene while a letter with twelve plates scrolls. Check it first with the `pictures-many` fixture. The budget is step 3a's: 60 fps at 1920 x 1080, and a key typed while plates arrive appears with no delay. If scrolling drops frames, try in this order: `content-visibility: auto` with `contain-intrinsic-size` on `figure.plate`, then a plate width limit of 800 px, then 6 pictures a time in place of 12.
+
+### Fixtures and tests
+
+**The test pictures** are in `tools/picture-samples/source/`, written by `generate.mjs`: `landscape.jpg` (1600 x 1067), `portrait.jpg` (900 x 1200), `chart.png` (1200 x 800), `night.jpg` (1600 x 900), `landscape-small.webp` (800 x 533), `animated.gif` (two frames) and `icon-32.png`.
+
+**The picture letters are built by `tools/mail-test/server.mjs` at seed time** from those files, so no megabyte of base64 goes into git. Small hand-made parts are in `tools/mail-test/fixtures/pictures/`.
+
+| Letter | What it is | What must show |
+|---|---|---|
+| `pictures-attached` | A plain body, `landscape.jpg` and `chart.png` as attachments, and the PDF of `attachment.eml` | Two plates under the body with their names. The PDF by name and size. |
+| `pictures-plain-related` | `multipart/alternative` with a plain part and a `multipart/related` HTML part that shows `portrait.jpg` by `cid:` | The plain words, then one plate. |
+| `pictures-inline-html` | HTML only. `portrait.jpg` by `cid:` between two paragraphs with `alt="Miriam at the lake"`. `night.jpg` by `cid:` inside a link to `https://example.com/`. `icon-32.png` by `cid:`. `landscape-small.webp` as a part nothing refers to. | The portrait between the paragraphs with its caption. The night street after its link, and the link reads "example.com". No icon. The WebP after the body. |
+| `pictures-remote` | HTML only. Three `img` on `http://{{PICTURES}}/` (`landscape.jpg`, `chart.png`, and `landscape.jpg` again). One `img` on `http://{{CANARY}}/pixel.gif` with `width="1" height="1"`. One `img` on `http://{{CANARY}}/banner.jpg` with no size. One `img` with `src="data:image/gif;base64,..."`. | The offer counts 3 pictures on 2 servers: the pixel and the `data:` picture are not counted, and the same address twice counts once. Nothing is fetched before the click. After it: three plates (the landscape twice, from one fetch) and "1 picture could not be fetched." The canary's count stays 0, because main refuses its address. |
+| `pictures-hostile` | A plain body with: `fake.jpg` (HTML text declared `image/jpeg`), `bomb.png` (a 100-byte PNG whose header claims 30,000 x 30,000), `vector.svg` (with a `<script>` and an `<image href>` on the canary), `animated.gif`, and `big.jpg` (`landscape.jpg` padded to 12 MB) | "fake.jpg is not a picture Scriptorium can show." "bomb.png is too large to show here." `vector.svg` and `big.jpg` by name in the attachment list. One still plate for the GIF. |
+| `pictures-many` | A plain body with 14 picture attachments | Twelve plates and a button "Show 2 more pictures". |
+
+- `server.mjs` starts one more plain HTTP server, the picture server, which serves `tools/picture-samples/source/` and counts requests by path. It records the headers of each request. `startTestServer` returns its port, `pictureHits()` and `pictureHeaders()`. Run directly, it listens on port 1981.
+- `{{PICTURES}}` is replaced like `{{CANARY}}`.
+- The inbox tests of step 3a count the seeded letters. Six more letters change those counts.
+
+`npm test` gains `pictures.test.ts`:
+
+- `sniff` gives the right type and size for each of the seven source files, `null` for `fake.jpg` and for an SVG, and a size over the limit for `bomb.png`. It does not throw on an empty buffer, on the first 10 bytes of each file, or on a JPEG cut in the middle of a segment.
+- The body of each picture letter lists the picture parts and the attachments that the table above implies.
+- `picture` returns bytes equal to the source file, with the sniffed type. For `fake.jpg` it returns `not-a-picture`, for `bomb.png` `picture-too-large`.
+- `fetchRemote` refuses, with no request made: an `http:` address, a port, a user name in the address, an IP address, and a name whose injected lookup returns 127.0.0.1, 10.0.0.1, 169.254.169.254 or `::1`.
+- With the picture server as the test origin, `fetchRemote` returns `landscape.jpg`, and the server saw exactly the headers `host`, `user-agent`, `accept` and `connection`. It refuses a redirect to the canary, a body over 5 MB, a 404, and a page of HTML.
+
+`npm test` also gains `src/main/plate.test.ts`. `src/plate.ts` has no DOM in it, so Node runs it. For three made-up pictures of 64 x 48 px (a gradient, a mostly black one, one with transparent pixels), `printPlate` from `src/plate.ts` and from `tools/picture-samples/plate.js` give the same bytes. `plateSize` gives 1060 x 707 for 1600 x 1067, 975 x 1300 for 900 x 1200, and 58 x 58 for 32 x 32. A test may import the reference. App code may not.
+
+The sanitiser runs in the renderer, so its cases are acceptance checks, not `node:test` tests.
+
+**Dev hook.** `window.scriptorium.mail` gains `allowRemotePictures(on)` (the offer for this session, whatever `REMOTE_PICTURES` says), `pictures` (for the open letter: each picture's name or address, its state out of `waiting`, `shown`, `dropped` and `failed`, its plate size and the worker's time) and `remoteFetches` (how many remote requests main has made, asked from main).
+
+### Step 3c acceptance checks
+
+Run them in Electron with `SCRIPTORIUM_USER_DATA` set to an empty temporary folder, `npm run mail:server` running, and `SCRIPTORIUM_PICTURE_TEST_ORIGIN=http://127.0.0.1:1981 npm run dev`.
+
+1. `npm run build` and `npm test` pass. `node tools/picture-samples/generate.mjs` runs and rewrites `out/`.
+2. `pictures-attached` shows two plates under the body with their file names, and names the PDF. The plates look like `tools/picture-samples/out/desk-plate.png` and `desk-plate-chart-night.png`: sepia ink, the parchment showing through the light parts, no white rectangle, no hard border.
+3. The app's plate is the reference's plate: `plate.test.ts` passes, and the `chart.png` plate in the app looks like the chart in `out/desk-plate-chart-night.png`, with its title and axis numbers readable.
+4. Every `img` in `#letter` has a `blob:` address. `#letter` holds no `src` that starts with `http`, `cid` or `data`, and no `srcset`.
+5. `pictures-plain-related` shows the plain words and one plate. `pictures-inline-html` shows what its row says, with the plate between the two paragraphs.
+6. `pictures-hostile` shows its two sentences, one still plate, and two names in the attachment list. The app stays responsive and the renderer's memory does not jump by gigabytes. The canary's count is 0.
+7. `pictures-remote` as shipped shows its words and the offer. Before any click: the offer counts 3 pictures on 2 servers, `remoteFetches` is 0, the picture server's count is 0, the canary's count is 0, and `blocked` is 0.
+8. After "Fetch the pictures": three plates and "1 picture could not be fetched." The picture server counts 2 requests with only the four headers, the canary's count is 0, and `blocked` is still 0. Leafing away and back shows the plates with no new request. After a restart the letter asks again.
+9. Without `SCRIPTORIUM_PICTURE_TEST_ORIGIN`, "Fetch the pictures" gives "3 pictures could not be fetched." and the picture server's count stays 0: main refuses `http:` and a loopback address.
+10. In the shipped build (`REMOTE_PICTURES` is `true`), the offer shows without the dev hook. Opening a letter with remote pictures makes no request to any picture server until the user asks, and then only that letter's pictures load.
+11. The hostile letter of step 3a still passes its check 11, read with the new rule for `img`. A sender's `dir="rtl"` on a paragraph now survives.
+12. A click on a plate opens the original colours. Left and Right go through the letter's pictures, Escape closes, and focus is back on the plate. The GIF plays there and is still on the page. Tab reaches every plate in the letter, and each has a name that says what it is.
+13. `pictures-many` shows twelve plates and the button, and the button shows the other two. While the plates arrive, typing in the draft (after "Back to writing") is never held up, and no frame takes longer than 50 ms.
+14. Scrolling `pictures-many` from top to bottom holds 60 fps at 1920 x 1080 on the machine at hand. Say which GPU. Parallax over a letter with plates shows no shimmer on them.
+15. Leafing through all six picture letters twice does not grow the renderer's memory without bound: the second round ends within 20 MB of the first.
+16. Step 3a's checks 9, 10 and 12 still hold.
+17. **The owner's look.** Open three real letters with photographs, one with a chart or a screenshot, and one newsletter. Say whether the sepia is right: too dark, too faint, too brown, too soft. Each answer is one number in `src/plate.ts` and in `tools/picture-samples/plate.js`.
+
+Not checked in the prototypes, so check first:
+
+- Whether Vite 8 builds `new Worker(new URL(...), { type: 'module' })` into a file under `dist/` that `app://bundle/` serves with a JavaScript content type. The prototype used a hand-written worker file.
+- Whether `createImageBitmap` with `resizeWidth` decodes a 40 megapixel JPEG inside the worker's memory limit. If it fails, lower the pixel limit until it does not, and say the number here.
+- The frame time while scrolling, as "Performance in the 3D layer" says.
+- Whether a `figure` inside a `p` (an HTML letter's inline `img`) lays out as a block in Chromium when it is put there with the DOM. If not, split the paragraph at the slot.
+- How real mail looks through the plate. The four test pictures are drawings, not photographs.
+
+## Step 4 spec (sealing and sending)
+
+Goal: the user writes a letter on the parchment, says who it is for, presses the seal, and the letter goes out over SMTP from the account of step 3. A read letter can be answered or forwarded. A letter that cannot go is kept, and the user is told why in one plain sentence. Read "Step 3a spec" (the contract, errors, the sheet), "Token lifecycle" in "Step 3b spec", "Desk objects" and "Sound" first.
+
+Facts marked "measured" were settled by throwaway prototypes on the owner's machine on 2026-12-14 with nodemailer 10.6.7, smtp-server 3.21.12, imapflow 2.12.4, hoodiecrow-imap 3.3.1 and Node 26. Provider facts come from the providers' own pages and from their servers' greetings, read on the same day. "Not confirmed" marks what neither said.
+
+Starting state: steps 3a, 3b and 3c are built. The seal stamps and says "This build cannot send yet." The page holds one editor and no heading. `accounts.json` knows each account's IMAP server and nothing about SMTP. A letter's body carries no Message-ID and no recipients. Nothing the user writes is saved.
+
+New dependency: `nodemailer` 10.6.7. New dev dependency: `smtp-server` 3.21.12. Both are in `node_modules` already, older, because hoodiecrow pulls them in. Depend on them by name, so that a hoodiecrow update cannot take them away. nodemailer 10 ships its own types: do not add `@types/nodemailer`. It needs Node 20, and Electron 45.7.0 runs Node 24.
+
+### What step 4 leaves out
+
+- **Attachments.** A letter that leaves is words. Nothing can be attached, and a forward carries no picture and no file. See "Security" for how main makes sure of it. A later step.
+- **Bcc.** The heading has To, Cc and Subject. A hidden recipient is rare in a letter, and it needs a second copy of the message, with the Bcc line, for the Sent folder.
+- **Drafts on the server.** Drafts are kept on this computer. See "Drafts and the Unsent list".
+- **More than one account, aliases, a signature.** The letter goes from the one account, under its own address.
+- **An address book on disk.** Suggestions come from the mail read in this session and are forgotten when the app closes.
+- **Rich text.** The plain-text rule of the editor stands. The HTML part of "The message" carries direction and nothing else.
+- **Delivery reports.** A letter refused after the server took it comes back as a bounce in the inbox, like any letter.
+- **Microsoft.** Deferred with its sign-in.
+
+### Provider facts
+
+Each greeting was read by connecting, sending `EHLO [127.0.0.1]` and nothing else.
+
+| Provider | Server | Measured in the greeting | Sent copy |
+|---|---|---|---|
+| Gmail, Google Workspace | `smtp.gmail.com`, port 465, TLS. Port 587 with STARTTLS also answers. | `AUTH LOGIN PLAIN XOAUTH2 PLAIN-CLIENTTOKEN OAUTHBEARER XOAUTH`, `SIZE 35882577`, `SMTPUTF8` | **Gmail files it.** Google's help page (support.google.com/mail/answer/78892): "Sent messages are automatically copied to the Gmail/Sent folder if your email client uses SMTP", and it tells clients not to save sent messages on the server. |
+| iCloud | `smtp.mail.me.com`, port 587, STARTTLS. Port 465 does not answer (measured: no greeting in 9 s). | `AUTH LOGIN PLAIN ... XOAUTH2`, `SIZE 28319744`, `SMTPUTF8` | Not confirmed. Apple's page does not say. |
+| Fastmail | `smtp.fastmail.com`, port 465, TLS | `AUTH PLAIN LOGIN XOAUTH2 OAUTHBEARER`, `SIZE 71000000` | Not confirmed. Fastmail has a per-identity setting that saves SMTP mail to Sent, described in a 2009 blog post. Its name and default today were not found. |
+| Yahoo | `smtp.mail.yahoo.com`, port 465, TLS | `AUTH PLAIN LOGIN XOAUTH2 OAUTHBEARER`, `SIZE 41697280` | Not confirmed by Yahoo. Forum reports say Yahoo files it. |
+| AOL | `smtp.aol.com`, port 465, TLS. It greets as `smtp.mail.yahoo.com`: the same service. | The same as Yahoo | Not confirmed. |
+| Proton | Proton Mail Bridge on 127.0.0.1. Port 1025 with STARTTLS by third-party guides. Proton's settings page confirms only that the port and the mode can be changed. | Not measured: no Bridge here | Not confirmed. |
+
+Other facts:
+
+- Google's XOAUTH2 page: "The scope for IMAP, POP, and SMTP access is `https://mail.google.com/`." Step 3b's token is the token SMTP takes. No new scope and no new consent.
+- Limits from the providers' pages. Google Workspace: 2,000 messages a day, 100 recipients in one message sent by SMTP, 25 MB. iCloud: 500 recipients in one message, 20 MB. Fastmail: 4,000 messages a day on its smallest plan, 70 MB. Yahoo "does not disclose" its limits. The daily limit of a personal Gmail account was not found on Google's pages.
+- Google's SMTP error page lists `550 5.4.5` "Daily user sending limit exceeded" and `552 5.3.4` for a message over the size limit.
+- RFC 5322, section 2.1.1: a line "MUST be no more than 998 characters, and SHOULD be no more than 78 characters, excluding the CRLF". RFC 8314, section 3.3: clients "SHOULD implement both STARTTLS on port 587 and Implicit TLS on port 465".
+- The quoted sentences were read through a tool that summarises pages, so a word may differ. The greetings were read directly.
+
+Not confirmed, so the owner's check records them:
+
+- Whether Gmail keeps the `Message-ID` Scriptorium writes or puts its own in its place.
+- Whether Gmail rewrites `From` when the display name is not the one in the Google account.
+- What Gmail answers to a stale access token on SMTP. The local server answers `535`.
+- Whether iCloud, Fastmail, Yahoo, AOL and Proton Bridge file the sent copy. The design below does not need to know: see "The copy in Sent".
+- How Outlook and other clients lay out a Hebrew `text/plain` part. The HTML part exists so that this does not matter.
+
+### Decisions in one place
+
+| Question | Decision | Why |
+|---|---|---|
+| Where the heading is | On the parchment, above the body: three one-line fields the quill writes in | It is part of the letter. Step 3a's address line already proved the one-line field with the quill. |
+| How an address is checked by eye | A strip in plain type under the page repeats the recipients as Scriptorium read them | A handwriting font at a slant is a poor place to tell `l` from `1`. A wrong address sends a private letter to a stranger. |
+| Contacts | Suggestions from senders and recipients of mail read in this session. In memory only. | Typing an address by hand is where the errors are. Nothing new goes to disk. |
+| The moment of sending | 10 seconds after the seal is pressed. A second press sends at once. | The press is the gesture. The wait is the one moment a wrong recipient can still be caught. |
+| Undo | Escape, "Take it back", or any edit breaks the seal while the wax is warm | Editing already broke the seal in step 2. It fails safe: a letter not sent can be sent again. |
+| MIME | `multipart/alternative`: `text/plain` in UTF-8, and an HTML part made from the same text that gives each line its direction | Plain text cannot say which way a line runs. The HTML part can, and carries no style. |
+| Line length | No hard wrap, no `format=flowed`. The transfer encoding keeps every line at 76 bytes or less. | Measured. A hard wrap breaks a Hebrew paragraph at the wrong side, and few clients read `format=flowed`. |
+| `Message-ID` | `<uuid@domain of the account's address>`, made once per letter in main | It names no machine. It is the same on every retry, which is what makes a retry safe. |
+| `Date` | The moment the letter left the page, written in UTC | That is when the user sent it. UTC does not give away the time zone. |
+| Sent copy | Gmail: never. Every other server: look in Sent for the `Message-ID`, append only if it is missing. | Gmail is the one provider whose page says it files the copy. For the rest the server itself answers the question. |
+| Offline | The letter waits and goes when the connection is back, also after a restart | It is what the user asked for when sealing. |
+| Drafts | In `papers.json` on this computer. Not synced to the Drafts folder. | IMAP has no update: each save is an append and a delete, and Scriptorium shows no folder but the inbox. |
+| Bcc, attachments | Left out | See above. |
+
+### The heading on the parchment
+
+The draft becomes a heading and a body. `#editor` stays the body, with everything step 1 gave it.
+
+```html
+<div id="draft">
+  <div id="heading" role="group" aria-label="Letter heading">
+    <div class="line"><span class="tag" id="to-tag">To</span>
+      <div id="to" class="field" contenteditable="plaintext-only" role="textbox" aria-labelledby="to-tag" spellcheck="false" inputmode="email" autocapitalize="off" aria-autocomplete="list" aria-controls="suggestions"></div>
+      <button type="button" id="add-cc">Cc</button></div>
+    <div class="line" id="cc-line" hidden><span class="tag" id="cc-tag">Cc</span>
+      <div id="cc" class="field" contenteditable="plaintext-only" role="textbox" aria-labelledby="cc-tag" spellcheck="false" inputmode="email" autocapitalize="off" aria-autocomplete="list" aria-controls="suggestions"></div></div>
+    <div class="line"><span class="tag" id="subject-tag">Subject</span>
+      <div id="subject" class="field" contenteditable="plaintext-only" role="textbox" aria-labelledby="subject-tag" spellcheck="true"></div></div>
+  </div>
+  <div id="editor" ...as now...></div>
+</div>
+```
+
+- `#draft` takes the place `#editor` has in `src/page.ts`: it is what is hidden and made inert under the sheet and under a letter. It fills the page box as a column. `#heading` takes its own height and `#editor` takes the rest and scrolls.
+- **The fields are step 3a's address line, three times.** Each is a one-line `plaintext-only` element. Pass all three to `mountEditor` in its `fields` list, and the quill, the ink fade and the scratch follow the caret into them with no other change. The caret, selection, IME, spellcheck and undo stay the browser's own.
+- **Look.** Tags in the handwriting font at 48 px, ink at 60% opacity, in a column 150 px wide. Field text at 56 px, line height 1.3. Under the heading, a rule: 2 px, ink at 30% opacity, with 14 px above and below. The plain words "To", "Cc" and "Subject": readability beats mood. The heading takes about 180 px, or 250 px with Cc, and leaves the body ten lines.
+- **One line, with no script edit.** `white-space: nowrap; overflow-x: auto` with the scrollbar hidden. A pasted line break then shows as a space, and the value is read with every run of `\r`, `\n` and `\t` turned into one space. Do not clean the DOM: a script edit inside the field breaks undo and IME.
+- **Direction.** `unicode-bidi: plaintext; text-align: start` on each field, as on the body. A Hebrew subject runs from the right edge of its field. The tags stay on the left: the layout is English.
+- **Enter** in a field goes to the next one, and from Subject to the start of the body. Handle it in `beforeinput` for `insertParagraph` and `insertLineBreak`, never in `keydown`: the Enter that confirms an IME candidate must not move the caret. ArrowDown and ArrowUp also step between the fields. Tab order is the DOM order: To, Cc when shown, Subject, the body, then the seal.
+- **Cc** is hidden until the "Cc" button is used, or the letter has one. The button is underlined text like the sheet's buttons.
+- **Focus.** A new letter starts in the body, as now: writing comes first, and the seal asks for the recipient if there is none. A reply starts in the body. A forward starts in To.
+- Refresh the caret on a field's `scroll`, as on the editor's.
+
+**Addresses.** `src/shared/address.ts` is one pure module with no import, used by the renderer for the strip and by main at the boundary. `src/shared/ipc.ts` stays types only. This file is the one exception to "no code that runs" in `src/shared`, because a rule about what an address is must not exist twice.
+
+```ts
+export interface Parsed { name: string; address: string }           // address is ASCII, lower-case domain
+export type Token = { ok: true; value: Parsed; raw: string } | { ok: false; raw: string };
+/** Splits a To or Cc line on commas and semicolons outside quotes and angle brackets. */
+export function parseRecipients(line: string): Token[];
+```
+
+- A token is `address` or `name <address>`. Quotes round the name are dropped.
+- The local part is 1 to 64 characters of `A-Z a-z 0-9 . ! # $ % & ' * + / = ? ^ _ { | } ~ -` and a backtick, with no dot first, last or doubled. Letters outside ASCII before the `@` are refused: sending to them needs `SMTPUTF8`, which Fastmail and Yahoo do not offer (measured).
+- The domain may be in any script. Convert it to ASCII (`new URL('http://' + domain).hostname` works in both processes), then require two or more labels of `a-z 0-9 -`, each 1 to 63 long, 253 in all, and a last label that is not all digits. Measured: nodemailer puts a Unicode domain into `RCPT TO` unconverted, so the conversion must be ours.
+- No quoted local part, no comment, no group, no address literal. The whole address is at most 254 characters, the name at most 100 with control characters removed.
+- The same address twice counts once. To and Cc together hold at most 50.
+- **Never hand nodemailer a line of text as an address.** Measured: the string `b@x.test\r\nRCPT TO:<evil@x.test>` is read as a group and the letter goes to `evil@x.test`. Main passes `{ name, address }` objects made from `Parsed`, and nothing else.
+
+**The recipients strip.** `#recipients` is plain DOM at the bottom centre, above the status line, in the status line's plain type. It shows while To or Cc has focus and through the seal's wait.
+
+- It repeats what `parseRecipients` read: "To: David Levy <david@example.com>, miriam@example.org. Cc: ...". A token that is not an address is underlined in `#e0745c` and followed by "(not an address)". The mark is not colour alone.
+- It is not a live region. It mirrors a field that the screen reader already reads.
+
+**Suggestions.** Under the same strip, `<ul id="suggestions" role="listbox">`, with up to five `role="option"` rows.
+
+- The source is a `Map` from address to `{ name, address, last }` in the renderer: the sender of every letter in the fetched inbox, the To, Cc and Reply-To of every letter opened, and everyone written to in this session. It is never saved and never sent to main. The account's own address is left out.
+- It opens when the token under the caret has two characters or more and matches the start of a name, of a word in a name, or of an address. Case is ignored. Newest first.
+- ArrowDown and ArrowUp choose (`aria-activedescendant` on the field). Enter or Tab takes the chosen row. Escape closes the list and does nothing else. With no row chosen, Enter and Tab keep their meaning.
+- Taking a row replaces the token with `Name <address>, ` by setting the field's text and putting the caret after it. That is a script edit, and the field's undo history starts again there. It never runs during an IME composition (`isComposing`).
+- Build this last. If it does not come out clean, leave it out and say so: the strip is what guards the address.
+
+### Reply and forward
+
+The reading bar gets three buttons after "Older": "Reply" (R), "Reply to all" (A) and "Forward" (F), by `event.code` (`KeyR`, `KeyA`, `KeyF`) like K, J and L. "Reply to all" shows only when the letter has a recipient other than the user and the sender.
+
+What a letter must bring for this. `LetterBody` gets one field, and `readBody` fills it from the same `fetchOne`, with `envelope: true` and `headers: ['references']` added. Measured: imapflow then gives `envelope.messageId`, `inReplyTo`, `to`, `cc` and `replyTo`, and `headers` as a buffer of the raw `References` lines.
+
+```ts
+export interface LetterBody { /* as before, and: */
+	heading: { messageId: string | null; references: string[]; replyTo: Correspondent[]; to: Correspondent[]; cc: Correspondent[] };
+}
+```
+
+- Main keeps only ids that match `/^<[^\s<>@]{1,200}@[^\s<>@]{1,200}>$/`. The same test runs again when an id comes back from the renderer in a paper.
+- IMAP fills an absent `Reply-To` with the sender (measured), so `replyTo` is never empty for a letter with a sender.
+
+`src/reply.ts` holds pure functions from a letter to a `PaperContent`. No DOM.
+
+| | Reply | Reply to all | Forward |
+|---|---|---|---|
+| To | `replyTo` | `replyTo`, then the letter's `to` without the user's own address | empty |
+| Cc | empty | the letter's `cc` without the user's own address and without anyone in To | empty |
+| Subject | `Re: ` and the subject, unless it starts with `re:` in any case | the same | `Fwd: ` and the subject, unless it starts with `fwd:` or `fw:` |
+| `In-Reply-To` | the letter's `messageId` | the same | none |
+| `References` | the letter's `references`, then its `messageId` | the same | the same |
+| Body | two empty lines, the attribution, the quote | the same | two empty lines, the forwarded block |
+
+- A subject of "(no subject)" becomes `Re: ` or `Fwd: ` with nothing after it. One prefix, never `Re: Re:`. No translated prefixes: `Re:` is what mail in every language uses.
+- `References` keeps the first id and the last 20.
+- **The quote** is the letter's text as the page showed it: the plain text, or for an HTML letter the `innerText` of its sanitised body. Each line gets `> ` in front, or `>` when it already starts with `>`. Lines are not rewrapped. Beyond 16,000 characters the quote ends with a line `> [...]`.
+- **The attribution** is one line: `On 14 December 2026 at 10:02, David Levy wrote:`. The date is formatted with `Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeStyle: 'short' })`, because the sentence round it is English.
+- **The forwarded block** is `---------- Forwarded letter ----------`, then `From: Name <address>`, `Date:`, `Subject:` and `To:` lines, an empty line, and the same text unquoted.
+- Direction needs nothing: the attribution starts with a Latin letter and runs left to right, and a quoted Hebrew line starts with `>` and then Hebrew, so it runs right to left with its `>` on the right.
+- When the letter has pictures or attachments, the status line says "Forwarding the words only. Scriptorium cannot forward pictures or attachments yet."
+- **The letter on the page is never lost.** If the page holds an unfinished letter, it is saved and set aside first, and the status line says "Your unfinished letter is set aside under Unsent." Then the reply lies on the page, the caret on its first line, above the quote.
+- Setting the fields of a new paper is a script edit of an empty sheet. Its undo history starts there, which is right.
+
+### Papers: the contract
+
+A paper is a letter the user has written that has not left. Main owns every paper. Changes to `src/shared/ipc.ts`:
+
+```ts
+export type PaperId = string & { readonly __brand: 'PaperId' };
+/** What the user wrote, as typed. `to` and `cc` are the lines' own text: main parses them again. */
+export interface PaperContent { to: string; cc: string; subject: string; text: string; thread: Thread | null }
+/** What ties a reply or a forward to the letter it answers. */
+export interface Thread { kind: 'reply' | 'forward'; inReplyTo: string | null; references: string[] }
+export type PaperStatus =
+	| { kind: 'draft' }
+	| { kind: 'sealed'; leavesAt: string }                                        // the wax is warm
+	| { kind: 'waiting'; since: string; nextTry: string | null; error: MailError | null } // will be tried again
+	| { kind: 'sending' }
+	| { kind: 'returned'; error: MailError };                                      // needs the user
+export interface Paper { id: PaperId; account: AccountId; content: PaperContent; status: PaperStatus; changed: string }
+export type PaperEvent =
+	| { kind: 'changed'; paper: Paper }
+	| { kind: 'sent'; id: PaperId; to: Correspondent[]; refused: Correspondent[]; copy: 'provider' | 'filed' | 'later' | 'none' };
+
+export type MailErrorKind = /* ... */ | 'bad-letter' | 'no-outgoing-server' | 'recipient-refused' | 'send-refused' | 'too-large' | 'sending-limit' | 'too-many' | 'not-sent';
+
+export interface AccountSummary { /* as before, and: */ name: string }
+
+export interface MailApi {
+	/* ... */
+	papers(): Promise<Paper[]>;
+	/** Makes a draft, or changes one. A sealed or returned paper becomes a draft again. Refused while it is waiting or sending. */
+	savePaper(input: { id: PaperId | null; account: AccountId; content: PaperContent }): Promise<Result<Paper>>;
+	discardPaper(id: PaperId): Promise<Result<null>>;
+	/** Checks the letter and marks it sealed. Sends nothing. */
+	seal(id: PaperId, leavesAt: string): Promise<Result<Paper>>;
+	/** A sealed or waiting paper becomes a draft. Refused while it is sending. */
+	takeBack(id: PaperId): Promise<Result<Paper>>;
+	/** A sealed or waiting paper goes now. Resolves when it is queued. What happens next comes through `onPaper`. */
+	send(id: PaperId): Promise<Result<null>>;
+	onPaper(listener: (event: PaperEvent) => void): void;
+	/** The outgoing server, or what to put in the form when none is known. */
+	outgoing(id: AccountId): Promise<Result<{ server: ServerSettings | null; suggestion: Omit<ServerSettings, 'username'> | null }>>;
+	/** Signs in to the outgoing server once, then keeps it. */
+	saveOutgoing(id: AccountId, server: Omit<ServerSettings, 'username'>, request: RequestId): Promise<Result<null>>;
+	setName(id: AccountId, name: string): Promise<Result<AccountSummary>>;
+}
+```
+
+- `onPaper` is the app's first message from main to the renderer: `webContents.send(CHANNEL.paper, event)` to the one window, and in the preload `ipcRenderer.on` wrapped so that the page gets the event object and never the `IpcRendererEvent`. Step 5 will use the same road for the knock.
+- Main checks every argument as step 3a says: a line up to 4,000 characters, a subject up to 255, a text up to 500,000, at most 30 ids in `references`, each by the expression above.
+- A paper's life, and nothing outside this table can happen:
+
+| From | On | To |
+|---|---|---|
+| none, `draft`, `sealed`, `returned` | `savePaper` | `draft` |
+| `draft` | `seal`, when the letter is valid | `sealed` |
+| `sealed`, `waiting` | `takeBack` | `draft` |
+| `sealed`, `waiting` | `send` | `sending` |
+| `sending` | the server took it | gone, with a `sent` event |
+| `sending` | a failure that may pass | `waiting`, with the time of the next try |
+| `sending` | a failure that will not pass | `returned` |
+| `waiting` | 72 hours since it was sealed | `returned` |
+| `sealed` | the app starts | `returned`, kind `not-sent` |
+| `sending` | the app starts | `waiting` |
+| any but `sending` | `discardPaper` | gone |
+
+- **Only a sealed letter can be sent.** `send` on a draft is refused. So no call can send a letter that did not pass `seal`'s checks.
+- `sealed` is stored so that a letter cannot vanish between the press and the leaving. If Scriptorium closes in those 10 seconds, the letter is not sent, and the next launch says so: "Scriptorium closed before the letter to {name} left. It was not sent."
+- A paper that was `sending` when the app died may or may not have gone. It is tried again with the same `Message-ID`. The recipient may get it twice. A letter lost in silence is worse than a letter twice.
+
+### Drafts and the Unsent list
+
+**Where papers live.** `src/main/papers.ts`, with no `electron` import, shaped like `accounts.ts`. One file, `papers.json` in `userData`: `{ version: 1, papers: [...], toFile: [...] }`, written to a temporary name and renamed over the old one, with mode `0600`. A file that does not parse is set aside, not overwritten.
+
+- The text is stored as it is, readable by the user's own account on this computer, like the mail store of any desktop client. It is not encrypted with the keyring: a keyring that is reset must not take the user's unsent letters with it.
+- A paper is deleted when it is sent or discarded. Removing an account discards its papers, and the button's second label says so when there are any: "Remove {address}? Your letters stay on the server. 2 unsent letters on this computer will be thrown away."
+- With no bridge (`npm run dev:web`) nothing is saved, as now.
+
+**Saving.** The renderer calls `savePaper` 1 s after the last `input` in the body or the heading, and at once when a letter or the list is opened, when the window is hidden, and before `seal`. A sheet with four empty fields is not a paper: it is not saved, and a paper that becomes empty is discarded.
+
+**At launch** the page gets the paper that changed last among the drafts and the `not-sent` returns. Set the fields before the first focus. Every other paper is in the Unsent list.
+
+**Not synced to the Drafts folder.** IMAP cannot change a message: each save would append a new draft and delete the last one, with `UIDPLUS` to know which, and a draft edited on a phone in between would have to be merged or lost. Scriptorium shows no folder but the inbox, so it could not show a draft made elsewhere either. The `\Drafts` path is found and kept, as step 3a left it. See "Open decisions".
+
+**The Unsent list** is plain DOM, `#unsent`, in `#corner` before `#account`, built like the account control: a button "Unsent: 2" and a panel. It is hidden when every paper is on the page. It holds the papers that are not on the page: drafts set aside, letters waiting, letters that came back.
+
+| Paper | The row says | Buttons |
+|---|---|---|
+| `draft` | "To David Levy. Re: Friday." then "Set aside." | "Open", "Throw away" |
+| `waiting` | the same first line, then "Waiting for a connection." or the error's sentence, then "Next try at 14:32." | "Send now", "Take back", "Throw away" |
+| `sending` | "On its way." | none |
+| `returned` | the first line, then the error's sentence and the server's words small | "Open", "Throw away" |
+
+- "Open" and "Take back" put the paper on the page. The letter that was there is saved and set aside first.
+- "Throw away" needs a second activation within 5 s: "Throw away the letter to David Levy?", as account removal does.
+- A letter with no recipient reads "To nobody yet." One with no subject reads "No subject."
+- Escape closes the panel and returns focus to the editor.
+
+### Sending in the main process
+
+Keep `src/main/smtp.ts`, `compose.ts`, `papers.ts` and `outbox.ts` free of `electron` imports. The clock, the timers, the online test and the window to notify are passed in.
+
+**The provider table.** Each row of `src/main/providers.ts` gets `smtp: Omit<ServerSettings, 'username'>` and `sentCopy: 'provider' | 'check'`, from the table in "Provider facts". Gmail and the mock row are `provider`. Every other row is `check`. The mock row's SMTP is 127.0.0.1 port 1465 with TLS. The Proton row has no `smtp`: Bridge's port is the user's to copy.
+
+**Finding the outgoing server.** An account of step 3a or 3b has none stored. `accounts.json` gets two optional fields per account, `smtp` and `name`, and its version stays 1. `save` must keep both when it replaces an account that signs in again.
+
+1. The stored `smtp`.
+2. The table row of the account's IMAP host.
+3. For any other server, discovery by the address's domain, as in "Finding server settings": the first `outgoingServer` of type `smtp` in the autoconfig XML, then the MX host, then SRV (`_submissions._tcp` is TLS, `_submission._tcp` is STARTTLS). A reserved domain skips this, as in step 3a.
+4. Nothing: the letter comes back with `no-outgoing-server`.
+
+- Main looks for it in the background after the inbox is first fetched, so the first letter does not wait for discovery. What steps 2 and 3 find is stored once a send through it has worked.
+- **Never guess a host.** A guess such as `smtp.` and the domain would hand the password to a server nobody named. The form may suggest one: the IMAP host with `imap` changed to `smtp`, or 127.0.0.1 port 1025 with STARTTLS for a loopback IMAP host. The user confirms it.
+- **The form** is one more state of the letter of introduction, `outgoing`: "To send letters, Scriptorium needs the outgoing mail server of {domain}." Host, port, and the TLS or STARTTLS choice, with the suggestion filled in, and "Save". `saveOutgoing` signs in with `transport.verify()` (measured: it resolves `true`, or rejects with the same errors a send gives), stores the server, and the status line says "Outgoing server saved. Seal the letter again." A failure shows its sentence on the sheet and keeps the fields. The user name and the password are the account's own. A server that wants others for sending cannot be used yet.
+- **An OAuth account sends through the table's host only.** Main never sends an access token to a discovered or a typed server, as in step 3b.
+
+**The transport.** One per attempt, closed afterwards. No pool.
+
+```ts
+nodemailer.createTransport({
+	host, port,
+	secure: security === 'tls',                  // 465
+	requireTLS: security === 'starttls',         // 587, 1025: fail if the server will not upgrade
+	auth: credential.kind === 'password'
+		? { user: username, pass: credential.password }
+		: { type: 'OAuth2', user: username, accessToken: await credential.tokens.get(signal) },
+	name: '[127.0.0.1]',                         // what EHLO says: never the machine's name
+	tls: isLoopback(host) ? { rejectUnauthorized: false } : {},
+	connectionTimeout: 15_000, greetingTimeout: 10_000, socketTimeout: 60_000, dnsTimeout: 10_000,
+	disableFileAccess: true, disableUrlAccess: true,
+});
+```
+
+- **TLS always.** Measured: with `secure: false` and no `requireTLS`, nodemailer signed in and sent in the clear to a server with no STARTTLS. With `requireTLS: true` the same server gives `ETLS` and no password leaves. A server that supports STARTTLS without announcing it is upgraded anyway (measured).
+- `Credential` and `TokenSource` are step 3b's, unchanged. Read `src/main/oauth.ts` as it stands: `get(signal)` returns a token good for 5 more minutes and refreshes first when it is not, `invalidate()` forgets it. nodemailer is given the token and no client ID, so it cannot refresh by itself and all refreshing stays in `TokenSource`. Measured: nodemailer signs in with `AUTH XOAUTH2` from `{ type: 'OAuth2', user, accessToken }`.
+- **A refused token is retried once**, as IMAP does it: on `EAUTH` with an `oauth` credential, call `tokens.invalidate()` and try once more. A refresh that throws `expired` goes the step 3b way: the secret is forgotten, the account needs its sign-in again, and the letter comes back with `sign-in-expired`.
+- `name` pins what nodemailer 10.6.7 already does (measured: it says `EHLO [127.0.0.1]`). The machine's host name must never be what `EHLO` says: a server may copy it into a `Received` line that every recipient can read.
+- Measured: `transport.close()` does not stop a send that is waiting for the server's answer. So a send cannot be cancelled once it has started, and nothing offers to.
+
+**The message.** `src/main/compose.ts` is pure: from a `PaperContent`, the account's address and name, an id and a date, to an envelope and the bytes. It is the one place a letter becomes MIME.
+
+```ts
+export interface Letter { from: Parsed; to: Parsed[]; cc: Parsed[]; subject: string; text: string; thread: Thread | null }
+/** Parses and checks what the user wrote. The error is the sentence the seal shows. */
+export function toLetter(content: PaperContent, account: { address: string; name: string }): { ok: true; letter: Letter } | { ok: false; error: MailError };
+export function letterHtml(text: string): string;
+export function build(letter: Letter, messageId: string, date: Date): Promise<{ envelope: { from: string; to: string[] }; raw: Buffer }>;
+```
+
+- Build the bytes once, with nodemailer's `MailComposer` (`import MailComposer from 'nodemailer/lib/mail-composer'`, then `new MailComposer(mail).compile()`, `getEnvelope()` and `build()`), and send exactly those bytes with `sendMail({ envelope, raw })`. Measured: the server receives them byte for byte. The same bytes go to Sent. They are kept in the paper, in base64, while it is `sending` or `waiting`, so every retry is the same message.
+- **The mail object is made field by field from a `Letter`:** `from`, `to`, `cc`, `subject`, `text`, `html`, `messageId`, `date`, `inReplyTo`, `references`, `disableFileAccess`, `disableUrlAccess`. No object from the renderer is ever spread into it.
+- **`text/plain`** is the user's text: line ends made `\n`, `NUL` and the other C0 controls except tab and line feed removed, nothing wrapped, no signature added, no bidi control character added. The text is stored in logical order, which is all a plain part can do for Hebrew. nodemailer writes `charset=utf-8`, turns every line end into CRLF and picks the transfer encoding. Measured: `7bit` for short ASCII, `quoted-printable` for a 1,200 character ASCII line, `base64` for Hebrew and Russian, and no line over 76 bytes in any of them. Leave the choice to it. English text forced into `base64` is a third larger and cannot be read in the raw message.
+- **`text/html`** exists to carry direction. `letterHtml` turns each line into `<div dir="rtl">` or `<div dir="ltr">` by its first strong character, the rule the editor shows with `unicode-bidi: plaintext`. A line with no strong character takes the direction of the line before it. An empty line is `<div><br></div>`. The text is escaped (`&`, `<`, `>`, `"`). The document is `<!DOCTYPE html><html><body>` and the lines: no `style`, no `class`, no font, no colour, no link, no picture. A quoted line stays a line that starts with `&gt;`. So the recipient sees the letter in their own type with each line running the way it ran on the parchment, in a client that would lay out the plain part left to right. Explicit `rtl` and `ltr`, not `dir="auto"`: whether every mail client's HTML engine knows `auto` was not confirmed, and the explicit values are right either way.
+- Measured: with both parts nodemailer writes `multipart/alternative` with the plain part first, and the letter read back through `readBody` gives the plain text unchanged, Hebrew, Russian and a 1,500 character line included.
+- **`Subject`**: control characters, CR and LF become spaces, then trim, 255 characters at most. nodemailer encodes it as UTF-8 encoded words and folds it (measured).
+- **`From`**: `{ name, address }`. The name is the account's `name`, set in the account panel in a text field "Your name, as your letters show it", up to 100 characters. With none, the address stands alone.
+- **`Message-ID`**: `<` + `crypto.randomUUID()` + `@` + the ASCII domain of the account's address + `>`. Made on the first `send` and stored in the paper.
+- **`Date`**: the time of that first `send`. nodemailer writes it as `+0000` (measured). A letter that waited for a connection keeps the date it was sent on, which is the truth.
+- **`In-Reply-To` and `References`** from `thread`, each id checked again.
+- **Nothing else.** nodemailer adds only `MIME-Version`, `Content-Type` and `Content-Transfer-Encoding` (measured). No `User-Agent`, no `X-Mailer`: the letter does not say what wrote it.
+- No `Bcc` header can be written, because no field feeds one.
+
+**The outbox.** `src/main/outbox.ts` runs one attempt at a time per account, in the order sealed.
+
+1. `send(id)`: the paper must be `sealed` or `waiting`. On the first send, check the rate limits, build the bytes, store the id, the date and the bytes, and mark it `sending`.
+2. Find the outgoing server and the credential. Open the transport and send.
+3. Sort the outcome:
+
+| What nodemailer gives (measured) | Outcome |
+|---|---|
+| Resolves, `rejected` empty | sent |
+| Resolves, some of `rejected` | sent to the others. The paper stays, `returned` with `recipient-refused`, its To cut down to the refused addresses and its Cc emptied, so the user can correct them and seal again. |
+| `EENVELOPE`, all recipients refused (`responseCode` 550 on `RCPT TO`) | `returned`, `recipient-refused` |
+| `EDNS`, with `net.isOnline()` false | `waiting`, `offline` |
+| `ETIMEDOUT` "Connection timeout", `ECONNECTION` | `waiting`, `timeout` |
+| `ESOCKET` with `originalCode` `ENETUNREACH`, `EHOSTUNREACH`, `ECONNRESET` or `EPIPE` (not measured) | `waiting`: `offline` when `net.isOnline()` is false, else `timeout` |
+| Any `responseCode` from 400 to 499, for example `EMESSAGE` with 451 | `waiting`, `send-refused` with the server's words |
+| `EMESSAGE` with 552 | `returned`, `too-large` |
+| A response that holds `5.4.5` | `returned`, `sending-limit` |
+| Any other `responseCode` from 500 to 599 | `returned`, `send-refused` |
+| `EAUTH` (535) | `returned`, `sign-in-refused`, or the retry above for OAuth |
+| `ETLS` | `returned`, `no-encryption` |
+| `ESOCKET` with `originalCode` of a certificate error | `returned`, `certificate` |
+| `ESOCKET` with `originalCode` `ERR_SSL_WRONG_VERSION_NUMBER`, or `ETIMEDOUT` "Greeting never received" | `returned`, `wrong-security` |
+| `ESOCKET` with `originalCode` `ECONNREFUSED` | `returned`, `refused` |
+| `EDNS`, online | `returned`, `host-not-found` |
+| Anything else | `returned`, `unknown` |
+
+4. A waiting letter is tried again 30 s later, then after 2 minutes, then 10, then every 30. While anything waits, look at `net.isOnline()` every 15 s and try at once when it turns true. "Send now" tries at once.
+5. At launch, waiting letters are tried as soon as the account has its credential. The status line says "1 letter is still waiting to go." first.
+6. When the app is asked to quit while a letter is `sending`, hold the quit for up to 10 s so the attempt can end. A waiting letter does not hold it.
+
+- nodemailer's errors carry `code`, `command`, `responseCode`, `response`, and for socket errors `originalCode`, the code Node gave. `src/main/errors.ts` gets one more pure function, `mapSmtpError`, that reads those fields and returns the kinds above with step 3a's sentences where the kind is step 3a's. In those sentences the ports are SMTP's: "Port 465 goes with TLS. Ports 587 and 1025 go with STARTTLS."
+- **Rate limits**, kept in memory in main: one attempt at a time per account, at most 20 letters accepted in any 10 minutes and 150 in any 24 hours. A letter over the limit comes back with `too-many`. A person writing letters never meets these numbers. A fault or a hostile page that calls `send` in a loop does, long before a provider's own limit locks the account.
+
+**The copy in Sent.** After the server took the letter, when the row says `check`:
+
+1. Wait 5 s, so a provider that files the copy itself has done it.
+2. Through the account's IMAP session: lock the `\Sent` folder found in step 3a, and search it for the letter's id, `client.search({ header: { 'message-id': id } }, { uid: true })`.
+3. Found: done, the provider filed it. Not found: `client.append(path, raw, ['\\Seen'], date)`.
+
+- Measured on hoodiecrow: the search finds nothing before the append and the one message after it, and the copy has `\Seen`.
+- So the question "does this provider file the copy" is put to the server each time, and a provider that changes its mind, or a user who changes Fastmail's setting, gets one copy either way. Running the step twice gives one copy.
+- The copy can still double when a provider files its own later than 5 s. Accepted: a second copy in Sent harms nothing.
+- With `provider` (Gmail) nothing is searched or appended.
+- An account with no `\Sent` folder gets no copy, and the `sent` event says `none`.
+- **A copy that cannot be filed never fails the letter.** The letter has gone. The job `{ account, id, raw, since, tries }` goes to `toFile` in `papers.json` and is tried again at the next IMAP operation that works and at launch. It is dropped after 5 tries or 7 days, with a line in the log.
+
+### Errors as plain sentences
+
+New kinds. The others are step 3a's table, with the outgoing host and port.
+
+| Kind | Sentence |
+|---|---|
+| `bad-letter` | One of: "Write who the letter is for on the To line." "\"{token}\" is not an email address. Check the To line." (or "the Cc line") "A letter can go to 50 people at most. This one has {n}." "This letter is too long to send." |
+| `no-outgoing-server` | "Scriptorium does not know the outgoing mail server of {domain}." With a button "Set the outgoing server". |
+| `recipient-refused` | "{host} does not accept the address {address}. Check it and seal the letter again." With more than one: "these addresses: {a}, {b}". After a letter that went to the others: "The letter went to the others. {host} does not accept {address}. Correct it to send this copy." |
+| `send-refused` | "{host} refused to take the letter." While waiting: "{host} cannot take the letter now. Scriptorium will try again." |
+| `too-large` | "{host} says this letter is too large." |
+| `sending-limit` | "{name} says this account has sent as much as it may today. The letter is kept. Try again tomorrow." |
+| `too-many` | "Scriptorium sends 20 letters in 10 minutes at most. Try again in {n} minutes." |
+| `not-sent` | "Scriptorium closed before the letter to {name} left. It was not sent." |
+| `offline`, for a letter | "No connection. The letter to {name} waits and will go when the connection is back." |
+| `sign-in-refused`, for a letter | Step 3a's sentence for the provider, then "The letter is kept." |
+
+- The server's own words go in `detail`, shown small after "The server said:", cut at 200 characters, as in step 3a. For `send-refused`, `recipient-refused` and `sending-limit` they are often the real reason.
+- `{name}` for a letter is the first recipient's name, or address, and "and 2 others" when there are more.
+
+### The seal
+
+The stamp's animation is step 2's and does not change: the arc, the press, the return, the impression. Step 4 gives it something to do.
+
+**Pressing the seal.** Everything in this list happens inside the click or key handler, before any answer from main.
+
+1. A letter or the list is on the page: `seal-rock`, "Go back to your letter first. The seal is for what you write."
+2. No bridge: step 2's stamp, and "Sealed. Open Scriptorium as an app with a mail account to send." No account, or the account needs its sign-in: `seal-rock`, "Sign in before you send.", and the sheet shows.
+3. The page is empty, body and subject: `seal-rock`, "Nothing to seal. The page is empty."
+4. The account has no outgoing server, and the search for one has ended: `seal-rock`, the `no-outgoing-server` sentence, and the form shows. The renderer knows this from `outgoing`, asked once after the inbox is first fetched and again after the form is saved.
+5. `parseRecipients` on To and Cc. A fault: `seal-rock`, the `bad-letter` sentence, and focus goes to the field at fault.
+6. Otherwise the letter is sealed. The stamp goes, `seal-stamp` sounds at the press, the impression appears. The status line says "Sealed for David Levy and 2 others. It leaves in 10 seconds. Escape takes it back." and holds it for the whole wait. With no subject, add "It has no subject." The strip shows the recipients and a button "Take it back". The renderer saves the paper and calls `seal`.
+
+- If `seal` answers with an error, which only a difference between the two processes could cause, the seal breaks with main's sentence.
+- `createStatus` gets a way to hold a sentence until told otherwise. The 4 s fade stays the default.
+
+**While the wax is warm.** The 10 seconds run on the clock (`Date.now()`), with a `setTimeout` for the end, as the candle does.
+
+- **The impression glows and cools.** At the press its material gets `emissive` `#ff5a1e` at intensity 0.9, and the intensity falls in a straight line to 0 over the 10 seconds. The cooling wax is the countdown: while it glows, the seal can be lifted. No number ticks anywhere, and the status line is not rewritten every second. With `prefers-reduced-motion` the glow still fades: a light changing is not motion, as "Desk objects" says.
+- The seal's label is "Seal: send now".
+- **Taking it back:** Escape while the focus is in the draft, on the seal's button or on `body`; the "Take it back" button; or any `input` in the body or the heading. The impression shrinks away as in step 2, `takeBack` is called, and the status line says "The seal is broken. The letter was not sent." No sound.
+- **Sending now:** the seal activated again, by click or Ctrl+Enter, 600 ms or more after the press. Sooner than that it is a double click and does nothing.
+- Opening a letter or the list does not stop the wait. The strip and its button stay.
+- Escape elsewhere keeps its own meaning: it closes a panel, or leaves a letter.
+
+**Leaving.** At the end of the wait, at once:
+
+1. `send(id)` is called.
+2. `letter-close` sounds. The four fields are emptied and the impression shrinks away. 350 ms later a fresh sheet is there and `sheet` sounds. With reduced motion, `letter-close` alone, and the fields are empty at once.
+3. The status line says "The letter is on its way."
+4. The page is a new, empty letter with the caret in the body. The user can write the next one while the first is still going.
+
+**What comes back**, through `onPaper`:
+
+| Event | What the user gets |
+|---|---|
+| `sent` | "Sent to David Levy and 2 others." No sound: the stamp was the sound of sending. |
+| `sent`, with `refused` | The `recipient-refused` sentence for a letter that went to the others, `thud`, held 10 s. The copy for the refused address is in Unsent. |
+| `changed` to `waiting` | The error's sentence, `thud`. The Unsent button appears with its count. Only the first time a letter starts to wait: later tries say nothing. |
+| `changed` to `returned` | The error's sentence, `thud`, held 10 s. If the page is still empty, the letter is put back on it with its fields as they were, and focus goes to the field at fault when there is one. If the user has begun another letter, the returned one is in Unsent, and the sentence ends "It is under Unsent." |
+
+- A returned letter is a draft the moment the user edits it.
+- `sending-limit`, `too-large` and `sign-in-expired` come back the same way. For `sign-in-expired` the letters object also says "Letters: sign in again", as in step 3b.
+
+**Sounds.** No new file. These rows are added to the table in "Sound in the app":
+
+| Moment | Sound |
+|---|---|
+| The seal presses a valid letter | `seal-stamp`, at the press, as now |
+| The seal is refused (empty page, no recipient, a bad address, a letter on the page) | `seal-rock`, at once |
+| The letter leaves the page | `letter-close`, at once. `sheet` 350 ms later. With reduced motion, `letter-close` alone. |
+| A letter starts to wait, or comes back | `thud`, by step 3a's rule for error sentences |
+| A reply or a forward is laid on the page | `sheet` |
+| The seal is taken back; the letter is sent | none |
+
+**Dev hook.** `window.scriptorium.papers`: `list()` (from main), `page` (the id on the page), `sealed` (the wait's end time or null), `wait(ms)` (sets the length of the wait for this session, so a check need not take 10 s), `contacts` (the suggestion map's size).
+
+### Security
+
+- **Header injection.** Every header value is made in main from a checked field. Addresses are `Parsed` objects and never text. The subject and the names lose their control characters. Message ids pass one strict expression. Measured on nodemailer 10.6.7: a CR LF in a subject becomes spaces, in a name it is encoded inside the encoded word, and in an `In-Reply-To` it becomes a space. So nodemailer alone already keeps a new header out. The checks are there so that the letter is also right, and so that an address string is never parsed by anyone but `address.ts`.
+- **No attachment can leave.** The mail object is built from named fields, so `attachments`, `alternatives`, `headers`, `raw`, `envelope`, `icalEvent`, `list` and `dkim` cannot arrive from the renderer. `disableFileAccess` and `disableUrlAccess` are set on the composer and on the transport. Measured: with them, an attachment given by path is refused with `ESTREAM` and `originalCode` `EFILEACCESS`. If a later change did let an attachment field through, nodemailer still could not read a file or fetch an address.
+- **The renderer shows mail from strangers, and it can call `send`.** What stands between a hostile letter and the user's outbox: the sanitiser and the content security policy of step 3a, which keep a letter from running script; the rule that only a paper that passed `seal` can be sent; and the rate limits in main. A hostile page that got through all of step 3a could still send 20 letters. It could not send 2,000.
+- **Passwords and tokens** go only to the outgoing server found by the rules above, over TLS, with the certificate checked. The one exception is step 3a's: a loopback host, for Proton Mail Bridge.
+- **What leaves the app** is now IMAP, discovery, the remote pictures the user asked for, and SMTP to the account's own outgoing server. nodemailer uses Node's sockets, so the request filter does not see it and needs no change.
+- **Nothing about the machine is in the letter:** no host name in `EHLO` or in the `Message-ID`, no time zone in `Date`, no client name in any header. The provider still writes the sender's internet address into a `Received` line, as it does for every client.
+- **Logs** never hold a password, a token, an address line, a subject or a body. A failure logs the paper's id, the error's `code` and the `responseCode`.
+- `papers.json` has mode `0600`.
+
+### Testing without a real account
+
+**The local SMTP server is `tools/mail-test/smtp.mjs`**, built on `smtp-server`, about 120 lines. It exports `startSmtpServer({ port, secure, imap, filesSent, starttls })`.
+
+- `secure: true` is TLS from the first byte. `secure: false` offers STARTTLS, and `starttls: false` takes STARTTLS away (`disabledCommands: ['STARTTLS']`, measured to give `ETLS`). Measured: smtp-server's built-in certificate has expired. The loopback exception accepts it, and with the exception switched off it is the certificate test.
+- It signs in `alice` with `s3cret` by `PLAIN` and `LOGIN`, and by `XOAUTH2` with the token the OAuth mock last gave out, set through `setToken` as on the IMAP server.
+- It behaves by the recipient's local part, so a test needs no switch:
+
+| Recipient | What the server does |
+|---|---|
+| `nobody@...` | refuses the address: `550 5.1.1 No such user` |
+| `full@...` | refuses the message: `552 5.3.4 Message too big` |
+| `limit@...` | refuses the message: `550 5.4.5 Daily user sending limit exceeded` |
+| `later@...` | answers `451 4.7.0 Try again later` the first time, then takes it |
+| `slow@...` | takes it after 3 s |
+| `drop@...` | closes the connection after the message and before the answer, once |
+| anyone else | takes it |
+
+- A message for `alice@scriptorium.test` or `alice@oauth.scriptorium.test` is put in that user's inbox with hoodiecrow's `imap.appendMessage('INBOX', [], false, raw)`, the call hoodiecrow's own SMTP helper uses. So a letter sent to oneself can be read back with the app's own reader. With `filesSent: true` the server also puts a copy in Sent, as Gmail does.
+- It records every message: `messages` holds the envelope, the bytes, whether the session was encrypted, what `EHLO` said and how the client signed in.
+- `startTestServer` starts it too and returns its port. `npm run mail:server` listens on 1465 (TLS) and 1587 (STARTTLS) and prints both. With `--files-sent` it files a copy of every letter in Sent.
+- One more fixture, `thread.eml`: a letter to `alice@scriptorium.test` and one other address, with a Cc, a `Reply-To` that is not its sender, a `Message-ID`, and `References` with two ids. One more seeded letter changes the counts in the inbox tests.
+
+`npm test` gains:
+
+- `address.test.ts`: good and bad addresses, a name with a comma in quotes, both separators, a Hebrew domain turned to ASCII, a Hebrew local part refused, a group and an address literal refused, the same address twice, 51 recipients.
+- `compose.test.ts`: `toLetter` gives each `bad-letter` sentence. `letterHtml` gives `rtl` for a Hebrew line, `ltr` for an English and a Russian one, the line before for a line of digits, and escapes `<script>`. The built message has the id, the date in `+0000`, `In-Reply-To` and `References` as given, no line over 78 bytes for a Hebrew, a Russian and a 1,500 character line, and no header named `Bcc`, `User-Agent` or `X-Mailer`. A subject and a name with CR LF in them produce no extra header.
+- `smtp.test.ts`, each against its own server: a letter goes by TLS and by STARTTLS with a password, and by TLS with a token. The server saw an encrypted session and `EHLO [127.0.0.1]`. The letter sent to oneself, read through `readBody`, has the text that was written, Hebrew and Russian included. A wrong password, a closed port, TLS to the STARTTLS port, a server with no STARTTLS and a certificate refused each give their kind, and with no STARTTLS the server saw no `AUTH`. A stale token is refreshed once and the letter goes. A revoked one gives `sign-in-expired`.
+- `outbox.test.ts`, with a clock and timers passed in: `nobody` gives `recipient-refused`. One good and one refused recipient give a `sent` event and a returned paper for the refused one. `later` waits and goes on the next try. `full` and `limit` give their kinds. Offline waits, and goes when the online test turns true. The 21st letter in 10 minutes gives `too-many`. `send` on a draft is refused. A paper left `sealed` by a dead process is `returned` with `not-sent` after a restart, and one left `sending` is `waiting` and then goes with the same `Message-ID`.
+- The Sent copy: with `check` and a plain server, Sent holds one copy with `\Seen`, and running the step again leaves one. With `filesSent`, nothing is appended and Sent holds one. With `provider`, the IMAP server sees no search and no append. With IMAP down after the send, the event says `later`, the job is in `toFile`, and it is filed when IMAP is back.
+- `papers.test.ts`: saved papers read back; the file has mode `0600`; a corrupt file is set aside; removing an account discards its papers.
+- `imap.test.ts`: `readBody` gives `heading` with the id, the references and the recipients of `thread.eml`, and a null id and an empty `references` for `no-subject.eml`.
+- `src/main/reply.test.ts` runs `src/reply.ts`, which has no DOM: each cell of the table in "Reply and forward", `Re:` not doubled, a quote of a quote, the 16,000 character cut, the references cut.
+
+Tests assert what a caller of these modules sees and what the server received. None reaches into nodemailer.
+
+### Work order
+
+Suggested files. Main: `smtp.ts`, `compose.ts`, `papers.ts`, `outbox.ts`, and changes to `providers.ts`, `discover.ts`, `accounts.ts`, `errors.ts`, `imap.ts` and `handlers.ts`. Shared: `ipc.ts`, `address.ts`. Preload: the new channels and `onPaper`. Renderer: `heading.ts` (the fields, the strip, suggestions), `papers.ts` (the page's paper, saving, the seal's wait as one discriminated union), `unsent.ts`, `reply.ts`, and changes to `objects.ts` (the seal), `reading.ts`, `sheet.ts`, `account.ts`, `page.ts`, `main.ts`, `index.html` and `style.css`.
+
+Each unit ends in something that can be run.
+
+1. `address.ts` and `compose.ts`, with their tests. No network.
+2. `tools/mail-test/smtp.mjs`, `smtp.ts`, the provider table and `mapSmtpError`, with `smtp.test.ts`.
+3. `papers.ts` and `outbox.ts`, the Sent copy, the contract and the handlers, with their tests. A letter can now be sent from the dev hook.
+4. The heading and the strip. Step 1's checks again, in all four fields.
+5. The seal: pressing, the wait, leaving, what comes back.
+6. The Unsent list, saving, and the launch states.
+7. Reply and forward.
+8. The outgoing server form and the name field.
+9. Suggestions.
+
+### Step 4 acceptance checks
+
+Run 2 to 20 in Electron with `SCRIPTORIUM_USER_DATA` set to an empty temporary folder, `npm run mail:server` running, and `SCRIPTORIUM_OAUTH_MOCK=http://127.0.0.1:1982 npm run dev`. Sign in as `alice@scriptorium.test`.
+
+1. `npm run build` and `npm test` pass. Every test of steps 3a, 3b and 3c still passes.
+2. The page shows To, Subject and the body. The quill writes in each, the ink fades in, and the caret is where the nib is. Tab, Shift+Tab and Enter move through the fields in order. "Cc" adds its line.
+3. Step 1 holds in all four fields: typing, paste, selection and undo in English, Russian and Hebrew. A Hebrew subject runs from the right. With an IME, the Enter that confirms a candidate does not leave the field. A pasted line break does not make a second line.
+4. With `david@example.com, "Levy, Miriam" <miriam@example.org>; nobody` in To, the strip shows two recipients and marks `nobody`. The seal rocks, names `nobody`, and focus is in To.
+5. The seal with an empty To says to write who the letter is for. With an empty page it says so. With a letter open it says to go back first. None of the three seals anything.
+6. The first seal with a valid letter rocks and says "Scriptorium does not know the outgoing mail server of scriptorium.test.", and the form shows. Port 1466 gives the refused sentence and keeps the fields. 127.0.0.1, 1465 and TLS are saved, and the letter is still on the page.
+7. A letter to `alice@scriptorium.test` with an English, a Hebrew and a Russian paragraph: the stamp, the glow, the sentence with the name, the strip with "Take it back". After 10 s the page is empty, the two sounds play, and then "Sent to alice@scriptorium.test." A key typed during any of it appears with no delay.
+8. F5: the letter is in the pile. Opened, it reads as written, each paragraph in its direction. In the SMTP server's record: an encrypted session, `EHLO [127.0.0.1]`, a `Message-ID` on `scriptorium.test`, a `Date` in `+0000`, two parts, no line over 78 bytes, and no header that names Scriptorium or this machine.
+9. The Sent folder of the test account holds the letter once, read. Start the mail server again with `--files-sent`, which makes its SMTP side file a copy as some providers do, and send another letter: Sent holds that one once too.
+10. Escape in the wait breaks the seal, and the server's record does not grow. So does typing a character. So does "Take it back". A second Ctrl+Enter one second after the first sends at once. A double click on the seal does not.
+11. With `prefers-reduced-motion`: no travel, the impression and its fading glow, `letter-close` alone, and the same sentences.
+12. Quit during the wait. At the next launch the letter is on the page with "Scriptorium closed before the letter ... left. It was not sent.", and the server's record did not grow.
+13. To `nobody@scriptorium.test`: the letter comes back on the page with the refused-address sentence and the server's words. To `alice` and `nobody` together: `alice` gets it, and Unsent holds a copy for `nobody` alone.
+14. To `full@` and `limit@`: each sentence, and the letter is kept. To `later@`: the waiting sentence, "Unsent: 1", then "Sent to ..." within a minute with no action.
+15. Stop the SMTP server and seal a letter: it waits. Start the server: it goes within 30 s. Stop it, seal, quit, start the server, start the app: "1 letter is still waiting to go.", then it goes.
+16. With a letter half written, open a letter and press R. The reply is on the page: To is the sender, the subject has one `Re:`, the body has the attribution and the quote, the caret is above them. Unsent holds the unfinished letter, and "Open" brings it back as it was. Seal the reply: the server's record has `In-Reply-To` and `References` with the first letter's id.
+17. "Reply to all" on the `thread` fixture fills To with its Reply-To address and its other To recipient, and Cc with its Cc, without the user's own address. F forwards with `Fwd:`, the block and an empty To with the caret in it. On `pictures-attached` the status line says that only the words go.
+18. As `alice@oauth.scriptorium.test`, signed in through the browser: a letter goes with no form and no question. With the token changed on the servers, the next letter still goes and the mock saw one refresh. With the mock revoked, the letter comes back with the sign-in sentence, and the letters object says "Letters: sign in again".
+19. Type `al` in To after opening a letter from Alice: the suggestion shows. ArrowDown and Enter take it. Escape closes the list and leaves the letter unsealed.
+20. `papers.json` holds no paper after everything is sent. `accounts.json` holds the outgoing server and no readable password. The app's log holds no address, subject or body. `scriptorium.mail.blocked` is 0. Removing the account with a paper in Unsent names it in the question and then discards it.
+21. Steps 1 to 3 still hold: step 2's checks 3 to 10, step 3a's 7 to 14, and frame time inside the budget with the heading on the page. Say which GPU.
+22. **The owner's check, with a real Gmail account.** Nobody else can run it. Use a normal profile (`npm run dev`, no `SCRIPTORIUM_USER_DATA`), signed in with an app password.
+    1. In the account panel, set your name.
+    2. Write to your own Gmail address. Subject: a few words in English and in Hebrew. Body: a paragraph in English, one in Hebrew, one in Russian, and one very long line. Press the seal. No form may ask for a server.
+    3. While the wax glows, read the strip, then press Escape. Expect "The seal is broken." and no letter in Gmail.
+    4. Seal again and let it go. Expect "Sent to ..." within a few seconds.
+    5. Press F5. The letter is in the pile and reads as written.
+    6. In Gmail on the web: the Sent folder has the letter exactly once. The letter in the inbox shows your name, and its Hebrew paragraph is right-aligned.
+    7. Open "Show original" there. Write down: whether `Message-ID` ends in `@gmail.com` with Scriptorium's id or Google replaced it, whether SPF and DKIM pass, and that no line names Scriptorium or your computer.
+    8. In Scriptorium, reply to that letter and send. In Gmail the two are one conversation.
+    9. Switch the network off, seal a letter, and expect the waiting sentence. Switch it on: the letter goes within 30 s with no action.
+    10. Send one letter to an address at another provider and read it there. Say whether the Hebrew reads right.
+    11. If the account also signs in with Google (step 3b): sign in that way and repeat 2 and 4. This is the only check of XOAUTH2 against Gmail's SMTP server.
+    12. If you have an iCloud, Fastmail or Yahoo account: send one letter from it and count the copies in its Sent folder. One is right. Two means that provider files late: say which.
+
+Not checked in the prototypes, so check first:
+
+- Whether three more one-line fields cost anything in the 3D layer, and whether the caret maps right in a field that has scrolled sideways.
+- Whether `beforeinput` with `insertParagraph` fires for Enter in a `plaintext-only` element in Electron 45, and stays silent for the Enter that ends an IME composition. If not, use `keydown` with `!event.isComposing && event.keyCode !== 229`.
+- Whether `white-space: nowrap` shows a pasted line break as a space in a `plaintext-only` element. If it shows a break, turn the paste into one line in `beforeinput` (`insertFromPaste`, with `getTargetRanges()`), and accept that this one edit is the script's.
+- Whether setting `emissive` on the impression's material needs anything from `seal-impression.glb`. It is a standard material. If the glow does not read against the lamp light, add the hover light's trick: a small additive sprite over the impression.
+- Whether `tsc` 7 finds nodemailer's types for `nodemailer/lib/mail-composer`. The files are there, beside the code. The import itself was measured in Node 26.
+- Whether `webContents.send` to a sandboxed page with this preload delivers a `PaperEvent` whole.
+- Whether `net.isOnline()` turns false on this machine when the network goes. If it does not, the 30 s retry still covers it.
+- Whether Electron holds `before-quit` for 10 s cleanly on Hyprland.
+- What a real server says for each row of the outcome table. The codes were measured against smtp-server. Gmail's words go in `detail` whatever they are.
+- Everything under "Not confirmed" in "Provider facts".
+
 ## Mail and accounts
 
-Must work with Gmail and Outlook (Outlook.com and Microsoft 365); should work with Yahoo, iCloud, Proton, Fastmail and any IMAP server. Provider facts below were checked on 2026-12-13 and they change: recheck before building step 3.
+Must work with Gmail; should work with Yahoo, iCloud, Proton, Fastmail and any IMAP server. Outlook (Outlook.com and Microsoft 365) is deferred by the owner's decision of 2026-12-14: it cannot sign in until its OAuth is built, and the sheet says so. Provider facts below were checked on 2026-12-13 and they change: recheck before building step 3. The Google facts were rechecked on 2026-12-14: see "Facts about Google" in "Step 3b spec".
 
 ### Protocol
 
@@ -976,15 +2110,15 @@ Must work with Gmail and Outlook (Outlook.com and Microsoft 365); should work wi
   - Cost accepted: a Microsoft 365 tenant can switch IMAP or SMTP AUTH off, and then that account cannot connect. Say so plainly in the error. Graph as a fallback for those tenants is a later decision, not built now.
 - **Folders, not labels.** Find Inbox, Sent, Archive and Trash by their special-use flags (RFC 6154), never by name. The chest (archive) moves a letter to Archive; on Gmail that is All Mail. The fireplace (delete) moves it to Trash; never expunge directly. Gmail labels show up as folders and are otherwise ignored.
 - **Threading:** group by `References` / `In-Reply-To`. On Gmail use the thread id the server gives (`X-GM-THRID`, exposed by `imapflow`).
-- **Send:** SMTP submission, port 465 or 587 with STARTTLS. Gmail and Microsoft file the sent copy themselves; for everyone else, append it to Sent over IMAP.
+- **Send:** SMTP submission, port 465 with TLS or port 587 with STARTTLS, by provider. Gmail files the sent copy itself, and Scriptorium leaves its Sent folder alone. For every other server, look in Sent for the letter first and append it only when it is not there. See "Step 4 spec".
 - **TLS only.** Refuse a server that offers no TLS. One exception: Proton Bridge on 127.0.0.1, whose certificate is self-signed.
 
 ### Auth per provider
 
 | Provider | Auth | Notes |
 |---|---|---|
-| Outlook.com, Microsoft 365 | OAuth2 only | Basic auth is gone for IMAP (Outlook.com since 2024-09-16, Exchange Online earlier). Exchange Online turns basic SMTP AUTH off by default at the end of December 2026. Scopes `https://outlook.office.com/IMAP.AccessAsUser.All`, `https://outlook.office.com/SMTP.Send`, `offline_access`; authority `common`. IMAP `outlook.office365.com:993`, SMTP `smtp.office365.com:587`. Work accounts may need their admin to approve the app or enable SMTP AUTH. |
-| Gmail, Google Workspace | OAuth2, or app password | App passwords still work for accounts with 2-Step Verification (not with Advanced Protection, and a Workspace admin can disable them). OAuth scope `https://mail.google.com/`, a restricted scope. IMAP `imap.gmail.com:993`, SMTP `smtp.gmail.com:465`. |
+| Outlook.com, Microsoft 365 | OAuth2 only. **Deferred, not built.** | Basic auth is gone for IMAP (Outlook.com since 2024-09-16, Exchange Online earlier). Exchange Online turns basic SMTP AUTH off by default at the end of December 2026. Scopes `https://outlook.office.com/IMAP.AccessAsUser.All`, `https://outlook.office.com/SMTP.Send`, `offline_access`; authority `common`. IMAP `outlook.office365.com:993`, SMTP `smtp.office365.com:587`. Work accounts may need their admin to approve the app or enable SMTP AUTH. |
+| Gmail, Google Workspace | OAuth2 (step 3b), or app password (step 3a) | App passwords still work for accounts with 2-Step Verification (not with Advanced Protection, and a Workspace admin can disable them). OAuth scopes `https://mail.google.com/`, a restricted scope, plus `openid email`. IMAP `imap.gmail.com:993`, SMTP `smtp.gmail.com:465`. |
 | iCloud | App-specific password | Needs two-factor on the Apple Account. `imap.mail.me.com:993`, `smtp.mail.me.com:587`. Username is the full address. |
 | Fastmail | App password | The normal password is rejected for IMAP. Fastmail has OAuth, but clients are registered by hand with Fastmail; not worth it yet. `imap.fastmail.com:993`, `smtp.fastmail.com:465`. |
 | Yahoo, AOL | App password | Yahoo OAuth for IMAP needs an application and a signed commercial agreement. Not pursued. |
@@ -993,11 +2127,13 @@ Must work with Gmail and Outlook (Outlook.com and Microsoft 365); should work wi
 
 ### OAuth in Electron
 
+These are the decisions. "Step 3b spec" is how Google is built on them. Microsoft is deferred, and nothing below is built for it.
+
 - All of it runs in the main process. The renderer never sees a token or a password; it asks for mail operations over IPC.
 - Flow: authorization code with PKCE (S256) and a `state` value, in the **system browser** (`shell.openExternal`), redirecting to a one-shot listener on `http://127.0.0.1:<random port>`. No embedded webview: Google refuses them, and a login page inside our window teaches users to type passwords into apps.
-- Written by hand on `fetch` (two endpoints per provider), not with MSAL or Google's SDK: both providers follow the same standard flow, and two SDKs are more code than the flow itself.
-- Client IDs live in one provider table in the source (`src/main/providers.ts`): authority URLs, scopes, hosts, client ID. They are public identifiers, not secrets. Google also issues a "client secret" for desktop clients and says itself that it is not confidential; it ships in the same table. Until the owner has registered the apps, read both IDs from `.env.local`.
-- XOAUTH2: pass the access token to `imapflow` (`auth: { user, accessToken }`) and `nodemailer` (`auth: { type: 'OAuth2', user, accessToken }`). Refresh it in our own code before it expires, and reconnect IDLE with the new token.
+- Written by hand on `fetch` (two endpoints per provider, and a third to revoke), not with MSAL or Google's SDK: both providers follow the same standard flow, and two SDKs are more code than the flow itself.
+- Client IDs live in one provider table in the source (`src/main/providers.ts`): authority URLs, scopes, hosts, client ID. They are public identifiers, not secrets. Google also issues a "client secret" for desktop clients and says itself that it is not confidential; it ships in the same table. Until Google has verified the app, read the Google client ID and secret from `.env.local` (`SCRIPTORIUM_GOOGLE_CLIENT_ID`, `SCRIPTORIUM_GOOGLE_CLIENT_SECRET`). With neither set, Gmail offers the app password alone.
+- XOAUTH2: pass the access token to `imapflow` (`auth: { user, accessToken }`) and `nodemailer` (`auth: { type: 'OAuth2', user, accessToken }`). imapflow uses `OAUTHBEARER`, the standard form of the same exchange, when the server offers it, and Gmail does (measured). Refresh the token in our own code before it expires, and reconnect IDLE with the new token.
 - Storage: only the refresh token (or the app password) is persisted, encrypted with Electron's `safeStorage`, in a file under `userData`. Access tokens stay in memory. No `keytar`: it is an archived native module, and `safeStorage` uses the same OS keyring.
 - Linux caveat, and it applies to the owner's Hyprland setup: with no keyring running, `safeStorage` falls back to a hard-coded key. On Hyprland it does so even with gnome-keyring running, until the app passes `--password-store=gnome-libsecret` (measured, see "Step 3a spec"). If `safeStorage.getSelectedStorageBackend()` returns `basic_text`, do not persist anything; keep the credential in memory for the session and tell the user to install and unlock a keyring (gnome-keyring or KWallet).
 
@@ -1015,7 +2151,7 @@ From the address the user types, in this order, stopping at the first hit:
 ### Account setup in the scene
 
 - First launch: a single sheet lies on the desk, a letter of introduction. The user writes their address on it with the quill. That is the only question asked up front.
-- OAuth providers: a line on the sheet says the browser will open so they can sign in with Microsoft or Google, and it opens. The desk waits, candle burning, with a visible way to cancel. On return, the first letters arrive.
+- OAuth providers: the sheet offers "Sign in with Google", and the browser opens when the user chooses it. The desk waits with a visible way to stop. On return, the first letters arrive. Gmail also offers the app password, second. Microsoft is deferred.
 - App-password providers: the sheet says in plain words that this provider needs an app password, with a link to the provider's page for making one, and shows one field for it. The field is a real `<input type="password">`, not the handwriting editor.
 - Unknown servers: the sheet shows what autodiscovery found and lets the user correct it; with nothing found, it asks for host and port.
 - Errors are plain sentences naming the cause and the next step ("Your organisation has not allowed this app. Ask your administrator to approve it."). No in-character riddles: readability beats mood.
@@ -1027,9 +2163,11 @@ From the address the user types, in this order, stopping at the first hit:
 2. Desk scene with clickable objects: seal, letters, candle, coffer, brazier, with hover, keyboard access and stub behaviours. The candle's timer works. See "Step 2 spec".
 3. Read the inbox over IMAP, shown as letters. Electron shell added here. In two parts:
    - 3a. Accounts that sign in with a password or app password: Gmail (app password), iCloud, Fastmail, Yahoo, Proton Bridge, any IMAP server. Includes the setup sheet, autodiscovery and `safeStorage`. Needs nothing registered, so the owner can use it at once. See "Step 3a spec". Sound is built in the same step: see "Sound".
-   - 3b. OAuth: Microsoft first (Outlook cannot connect any other way), then Google with the same code.
-4. Write and send over SMTP with the wax seal, for every account type from step 3.
-5. Knock and delivery on new mail (IMAP IDLE), including token refresh on long-lived connections.
+   - 3b. Sign in with Google: OAuth2 in the system browser, then IMAP with the access token. Google only. See "Step 3b spec".
+   - 3c. Pictures in letters, printed in sepia, with the original colours one click away. Independent of 3b. See "Step 3c spec".
+   - Deferred: Microsoft OAuth. The owner's decision of 2026-12-14 is to leave Outlook for now. Outlook.com and Microsoft 365 cannot connect any other way, so until this is built they cannot be used. When it is taken up, it reuses `src/main/oauth.ts`: one more row in the provider table, and the Microsoft-specific errors.
+4. Write and send over SMTP with the wax seal, for every account type from step 3: the heading on the parchment (To, Cc, Subject), reply and forward, the 10 second wait under the warm seal, letters that wait for a connection, the copy in Sent, and drafts kept on this computer. No attachments and no Bcc yet. Needs 3b for Google accounts that sign in through the browser, and 3c only for its fixtures. See "Step 4 spec".
+5. Knock and delivery on new mail (IMAP IDLE), including token refresh on long-lived connections: see "Token lifecycle" in "Step 3b spec" for what Gmail needs.
 6. Batching, sender types, the coffer and brazier acting on real letters, the candle's length setting, end sound and holding back deliveries.
 
 ## Open decisions
@@ -1037,9 +2175,21 @@ From the address the user types, in this order, stopping at the first hit:
 - How long the candle burns. Step 2 fixes it at 25 minutes. Recommendation: keep one length until the timer has been used for a while, then add a setting only if the owner misses it.
 - Whether the lamp's chimney goes back into `lamp.glb`. It is a separate file only so the step 1 code keeps running. Recommendation: fold it in when the final art is commissioned, since the shadow rule in "Lighting" then covers it.
 - Source of the final art. Recommendation only, because it is a budget call for the owner: commission one 3D artist for the whole desk once step 2 has fixed the layout, so every model and texture comes from one hand, briefed with the "Asset pipeline" rules and the asset and anchor tables above. The step 2 placeholders are closer to the mood reference than step 1's but are still computed shapes with computed paint: see the gaps listed under "Known gaps in the placeholder art". Until then the procedural placeholders stand in.
-- Microsoft app registration. Needed for step 3b. Registering an app in Microsoft Entra is free and takes a Microsoft account; register it for "any organisation and personal accounts", as a public client with the redirect `http://localhost`. Recommendation: the owner registers it under an account they will keep, since the client ID ships in the app.
-- Microsoft publisher verification. Without it the consent screen says "unverified", and many work tenants block their users from consenting to such apps. It needs a Microsoft partner account for a verified business. Recommendation: skip it until Microsoft 365 work accounts matter; tell those users to ask their admin for approval.
-- Google OAuth verification. `https://mail.google.com/` is a restricted scope. An unverified app is limited to test users the owner lists by hand, with sign-ins that expire after a week (from memory, not rechecked). Public use needs Google's restricted-scope verification: a privacy policy, a home page on a verified domain, a demo video, and a yearly re-verification. Google's text ties the paid CASA security assessment to apps that send mail data to or through a server; Scriptorium keeps everything on the user's machine, so it may be exempt, but Google does not say so outright and no fee is published. Recommendation: for personal use and a small beta, use app passwords and the test-user mode; start verification only when going public, and get Google's written answer on CASA before paying an assessor.
+- Microsoft app registration. **Deferred with Microsoft OAuth: nothing to do now.** Needed when Microsoft is built. Registering an app in Microsoft Entra is free and takes a Microsoft account; register it for "any organisation and personal accounts", as a public client with the redirect `http://localhost`. Recommendation: the owner registers it under an account they will keep, since the client ID ships in the app.
+- Microsoft publisher verification. **Deferred with Microsoft OAuth.** Without it the consent screen says "unverified", and many work tenants block their users from consenting to such apps. It needs a Microsoft partner account for a verified business. Recommendation: skip it until Microsoft 365 work accounts matter; tell those users to ask their admin for approval.
+- Google OAuth verification. `https://mail.google.com/` is a restricted scope. Step 3b runs the client in testing mode, and Google's help page gives its limits (read 2026-12-14): at most 100 test users, listed by hand, and "authorizations by a test user will expire seven days from the time of consent". So the owner signs in again every week. Public use needs Google's restricted-scope verification: a privacy policy, a home page on a verified domain, a demo video, and a yearly re-verification. Google's text ties the paid CASA security assessment to apps that send mail data to or through a server; Scriptorium keeps everything on the user's machine, so it may be exempt, but Google does not say so outright and no fee is published. Recommendation: for personal use and a small beta, stay in testing mode and keep the app password as the way that does not expire; start verification only when going public, and get Google's written answer on CASA before paying an assessor.
+- The weekly sign-in in Google's testing mode. A test user's refresh token dies 7 days after consent, and the app then shows "Sign in again". Publishing the app "In production" without verification may lift the 7 day limit, at the price of the unverified-app warning for everyone and a cap of 100 users. Google's pages read on 2026-12-14 do not say this plainly. Recommendation: stay in testing mode, and use the app password on the machine where a weekly sign-in is a nuisance.
+- Google's button rules. Verification asks that a "Sign in with Google" control follows Google's branding guidelines: its logo, colours and wording. Step 3b uses the sheet's own underlined text. Recommendation: leave it until verification is started, then make the one button Google's and keep the rest of the sheet as it is.
+- Trusting a sender's pictures ("always show pictures from this sender"). Not built. A From line can be forged, so the trust would go to whoever writes that name, and it needs a list on disk and a place to edit the list. Recommendation: do not build it until the per-letter button has been used for a while and the owner finds it tiresome. If it is built, tie the trust to a DKIM-verified domain, not to the From line.
+- Remote pictures in letters shown as plain text. Step 3a shows the plain part when a letter has one, so most newsletters show as words and their remote pictures are never offered. Offering them would mean one more download for every such letter, to read its HTML and count the pictures, and the pictures would be banners and product shots under a text that does not refer to them. Recommendation: leave it. The pictures a letter carries always show, whichever part is shown.
+- The sepia by eye. The plate was tuned on four drawn test pictures, on a still render of the placeholder desk. Recommendation: the owner looks at real photographs in the built app (step 3c check 17) and says what is wrong. Each answer is one number: `maxDensity` for too dark, `gamma` for too flat, the ink colour for too brown, `grain` and `edge` for too rough.
+- Drafts in the server's Drafts folder. Step 4 keeps drafts on this computer only, so a letter begun here cannot be finished on a phone. Syncing costs an append and a delete for every save, and a rule for a draft changed in two places. Recommendation: leave it until step 6 gives Scriptorium folder views, then decide with the coffer.
+- The length of the seal's wait. Step 4 fixes it at 10 seconds, and a second press sends at once. Recommendation: keep one length until the owner has sent letters for a week, then change the one number if it feels long.
+- Letters that wait across a restart. A letter sealed with no connection goes when the connection is back, also at the next launch, after the status line has said that one is waiting. The other choice is to ask first. Recommendation: keep it. It is what the user asked for when sealing, and "Take back" under Unsent is there until it goes.
+- Unsent letters on disk. `papers.json` holds drafts and waiting letters as readable text with mode `0600`, like the mail store of any desktop client. Encrypting them with the keyring would lose them when the keyring is reset. Recommendation: leave them readable, and revisit only if the owner shares this computer's account.
+- Bcc and attachments. Both are left out of step 4. Recommendation: attachments next, with the coffer in step 6 or as their own step, since reading already lists them. Bcc only if the owner misses it.
+- A sound for a letter that has gone. Step 4 is silent on success: the stamp and the folding are the sounds of sending. Recommendation: wait for the owner's ear. If a confirmation is missed, make one effect in `tools/audio/` (a door closing across the room) with the knock of step 5.
+- The HTML part. Step 4 sends each letter as plain text and as an HTML part that only says which way each line runs. Recommendation: keep it, and let the owner's check with Hebrew at another provider say whether it earns its place.
 - Yahoo OAuth. It needs a signed commercial agreement with Yahoo. Recommendation: do not pursue; app passwords work.
 - Sound by ear. Every effect and the music were made and measured by an agent that cannot listen. Recommendation: the owner listens once before or right after the step 3a build and names what is wrong; each fix is a number or a function in `tools/audio/` and a rebuild. See "What was not judged by ear".
 - Whether the quill scratch is on by default. It is on, at -38 LUFS and at most nine a second. Recommendation: keep it on unless the owner finds it tiring in the first evening of use.

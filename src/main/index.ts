@@ -2,7 +2,7 @@ import { app, BrowserWindow, ipcMain, Menu, protocol, session } from 'electron';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEV_BLOCKED, DEV_FLAG } from '../shared/ipc.ts';
+import { DEV_BLOCKED, DEV_FLAG, DEV_REMOTE_FETCHES } from '../shared/ipc.ts';
 import { registerMailHandlers } from './handlers.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -10,6 +10,13 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../dist');
 const DEV_URL = process.env['VITE_DEV_SERVER_URL'];
 const PAGE_ORIGINS = ['app://bundle/', ...(DEV_URL ? [new URL(DEV_URL).origin + '/'] : [])];
+
+// The Google client ID and secret, until Google has verified the app. A missing file is not an error.
+try {
+  process.loadEnvFile(path.join(app.getAppPath(), '.env.local'));
+} catch {
+  // no .env.local: Gmail offers the app password alone
+}
 
 const userData = process.env['SCRIPTORIUM_USER_DATA'];
 if (userData) app.setPath('userData', userData);
@@ -98,7 +105,10 @@ function serveBundle(): void {
   });
 }
 
-/** Nothing leaves the app but IMAP and discovery, which run in main and never pass through here. */
+/**
+ * Nothing leaves the app but IMAP, discovery, and the remote pictures the user asked for in the open
+ * letter, which all run in main and never pass through here.
+ */
 function filterRequests(): () => number {
   const allowed = ['app://bundle/', 'devtools://'];
   if (DEV_URL) {
@@ -178,8 +188,11 @@ function start(): void {
   lockDown();
   const blocked = filterRequests();
   session.defaultSession.setSpellCheckerLanguages(['en-US', 'he', 'ru']);
-  registerMailHandlers(fromOurPage);
-  if (DEV_URL) ipcMain.handle(DEV_BLOCKED, (e) => (fromOurPage(e.senderFrame?.url) ? blocked() : 0));
+  const mail = registerMailHandlers({ fromOurPage, dev: DEV_URL !== undefined });
+  if (DEV_URL) {
+    ipcMain.handle(DEV_BLOCKED, (e) => (fromOurPage(e.senderFrame?.url) ? blocked() : 0));
+    ipcMain.handle(DEV_REMOTE_FETCHES, (e) => (fromOurPage(e.senderFrame?.url) ? mail.remoteFetches() : 0));
+  }
 
   const win = createWindow();
   // tools/dev.mjs asks for a reload when the preload is rebuilt

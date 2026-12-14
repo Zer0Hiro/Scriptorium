@@ -556,3 +556,105 @@ body.pointing {
 #letter::-webkit-scrollbar {
   display: none;
 }
+
+#introduction .fine {
+  font-size: 44px;
+  opacity: 0.85;
+}
+
+/* ---- pictures in a letter: sepia plates, ink on the page */
+#letter .picture-slot {
+  display: block;
+}
+
+#letter figure.plate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 0.5em 0 0.7em;
+}
+
+#letter .plate-view {
+  display: block;
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: zoom-in;
+  text-decoration: none;
+}
+
+#letter .plate-view img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+#letter figure.plate figcaption {
+  margin-top: 6px;
+  font-size: 40px;
+  line-height: 1.2;
+  opacity: 0.7;
+  text-align: center;
+  unicode-bidi: plaintext;
+  overflow-wrap: anywhere;
+}
+
+#letter .picture-line span {
+  display: block;
+}
+
+#letter .offer {
+  margin: 0 0 0.8em;
+}
+
+#letter .offer p {
+  margin: 0 0 0.3em;
+}
+
+/* ---- a picture in its own colours, flat above the scene */
+#picture {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: rgb(5 3 2 / 0.86);
+  font: 500 15px/1.35 system-ui, sans-serif;
+  color: #fbe9d0;
+  z-index: 10;
+}
+
+#picture[hidden] {
+  display: none;
+}
+
+#picture .frame > :is(img, canvas) {
+  display: block;
+  max-width: 86vw;
+  max-height: 82vh;
+  border: 1px solid rgb(201 168 120 / 0.35);
+}
+
+#picture .caption {
+  margin: 0;
+  max-width: 86vw;
+  text-align: center;
+  unicode-bidi: plaintext;
+}
+
+#picture .bar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+#picture .counter {
+  padding: 4px 9px;
+}
+
+#picture .corner-button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
