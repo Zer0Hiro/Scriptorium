@@ -13,6 +13,7 @@ const HOVER_PER_S = HOVER_INTENSITY / 0.15;
 const STATUS_MS = 4000;
 const OUTLINE = 6; // CSS px: the focus outline's width plus its offset
 const LABEL_ROOM = 44; // CSS px under a button that its label needs
+const EMPTY_PLACE = new THREE.Vector3(0.115, 0.004, 0.078); // one letter
 
 export interface Desk {
   /** The object under the pointer, else the one whose button has focus. */
@@ -47,9 +48,12 @@ export function createStatus(el: HTMLElement): (text: string) => void {
 export function mountDesk(
   stage: Stage,
   objects: DeskObjects,
-  editor: HTMLElement,
+  /** What lies on the parchment: a pointer over it means no object is hot. */
+  page: HTMLElement,
   group: HTMLElement,
   say: (text: string) => void,
+  /** Back to the page: the draft, or whatever lies on it. */
+  home: () => void,
 ): Desk {
   const { camera, hoverLight } = stage;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -71,7 +75,10 @@ export function mountDesk(
   let focusHot: Slot | null = null;
   let pressedOn: Slot | null = null;
 
-  const activate = (slot: Slot) => say(slot.object.activate(performance.now()));
+  const activate = (slot: Slot) => {
+    const text = slot.object.activate(performance.now());
+    if (text) say(text);
+  };
   const skipAll = () => {
     for (const s of slots) s.object.skip();
   };
@@ -99,7 +106,7 @@ export function mountDesk(
     pointer.x = e.clientX;
     pointer.y = e.clientY;
     pointer.present = true;
-    pointer.overPage = e.target instanceof Node && editor.contains(e.target);
+    pointer.overPage = e.target instanceof Node && page.contains(e.target);
     pointer.moved = true;
   };
   addEventListener('pointermove', track);
@@ -133,7 +140,7 @@ export function mountDesk(
   }
   // Escape also ends every animation, through the window's own keydown listener
   group.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') editor.focus();
+    if (e.key === 'Escape') home();
   });
 
   // each frame: hot state, rise, hover light, button boxes and labels
@@ -141,8 +148,15 @@ export function mountDesk(
   const corner = new THREE.Vector3();
   const lightAt = new THREE.Vector3();
 
+  /** The object's box; an empty pile keeps a letter-sized place, so its button stays for the keyboard. */
+  const boundsOf = (root: THREE.Object3D) => {
+    bounds.setFromObject(root);
+    if (bounds.isEmpty()) bounds.setFromCenterAndSize(root.getWorldPosition(lightAt), EMPTY_PLACE);
+    return bounds;
+  };
+
   const placeButton = (slot: Slot) => {
-    bounds.setFromObject(slot.object.root);
+    boundsOf(slot.object.root);
     let left = Infinity;
     let top = Infinity;
     let right = -Infinity;
@@ -208,7 +222,7 @@ export function mountDesk(
       // the hover light: over the top centre of the hot object, a little toward the viewer
       const lit = pointerHot ?? focusHot;
       if (lit) {
-        bounds.setFromObject(lit.object.root);
+        boundsOf(lit.object.root);
         bounds.getCenter(lightAt);
         hoverLight.position.set(lightAt.x, bounds.max.y + 0.06, lightAt.z + 0.03);
       }

@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import type { ServerSettings } from '../shared/ipc.ts';
+import { createAccountStore, type Cipher } from './accounts.ts';
+
+const SERVER: ServerSettings = { host: '127.0.0.1', port: 1993, security: 'tls', username: 'alice' };
+const PASSWORD = 's3cret-password';
+
+/** Reverses the bytes: enough to prove the file never holds the clear text. */
+const working: Cipher = {
+  usable: () => true,
+  encrypt: (s) => Buffer.from(s).reverse(),
+  decrypt: (b) => Buffer.from(b).reverse().toString(),
+};
+const unusable: Cipher = {
+  usable: () => false,
+  encrypt: () => assert.fail('must not encrypt without a keyring'),
+  decrypt: () => assert.fail('must not decrypt without a keyring'),
+};
+
+const fresh = () => path.join(mkdtempSync(path.join(tmpdir(), 'scriptorium-accounts-')), 'accounts.json');
+
+describe('the accounts file', () => {
+  it('holds no clear password and reads it back through the cipher', () => {
+    const file = fresh();
+    const saved = createAccountStore(file, working).save('alice@scriptorium.test', SERVER, PASSWORD);
+    assert.equal(saved.remembered, true);
+    const raw = readFileSync(file, 'utf8');
+    assert.ok(!raw.includes(PASSWORD));
+    const [again] = createAccountStore(file, working).list();
+    assert.equal(again?.password, PASSWORD);
+    assert.deepEqual(again?.server, SERVER);
+  });
+
+  it('writes no secret at all when the keyring is unusable', () => {
+    const file = fresh();
+    const saved = createAccountStore(file, unusable).save('alice@scriptorium.test', SERVER, PASSWORD);
+    assert.equal(saved.remembered, false);
+    const data = JSON.parse(readFileSync(file, 'utf8'));
+    assert.equal(data.version, 1);
+    assert.equal(data.accounts.length, 1);
+    assert.equal('secret' in data.accounts[0], false);
+    assert.equal(createAccountStore(file, unusable).list()[0]?.password, null);
+  });
+
+  it('treats a secret that will not decrypt as missing', () => {
+    const file = fresh();
+    createAccountStore(file, working).save('alice@scriptorium.test', SERVER, PASSWORD);
+    const broken: Cipher = { ...working, decrypt: () => { throw new Error('bad key'); } };
+    assert.equal(createAccountStore(file, broken).list()[0]?.password, null);
+  });
+
+  it('replaces an account with the same address, and removes', () => {
+    const file = fresh();
+    const store = createAccountStore(file, working);
+    const first = store.save('alice@scriptorium.test', SERVER, PASSWORD);
+    const second = store.save('alice@scriptorium.test', { ...SERVER, port: 993 }, 'new');
+    assert.equal(second.id, first.id);
+    assert.equal(store.list().length, 1);
+    assert.equal(store.remove(first.id), true);
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).accounts, []);
+  });
+
+  it('sets a corrupt file aside and starts empty, without overwriting it', () => {
+    const file = fresh();
+    writeFileSync(file, '{ not json');
+    const store = createAccountStore(file, working);
+    assert.deepEqual(store.list(), []);
+    const aside = readdirSync(path.dirname(file)).filter((f) => f.startsWith('accounts.json.unreadable-'));
+    assert.equal(aside.length, 1);
+    assert.equal(readFileSync(path.join(path.dirname(file), aside[0]!), 'utf8'), '{ not json');
+  });
+});

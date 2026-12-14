@@ -41,21 +41,27 @@ interface Fade {
   readonly born: number;
 }
 
+/**
+ * Lays `page` on the parchment and follows the caret in whichever of `fields` has it: the letter
+ * being written, or the address line of the letter of introduction. Focus anywhere else on the
+ * page sends the quill to rest.
+ */
 export function mountEditor(
-  el: HTMLElement,
+  page: HTMLElement,
+  fields: readonly HTMLElement[],
   scene: THREE.Scene,
   camera: THREE.Camera,
   textArea: THREE.Object3D,
   hooks: Hooks,
 ): Editor {
-  const object = new CSS3DObject(el);
+  const object = new CSS3DObject(page);
   textArea.getWorldPosition(object.position);
   textArea.getWorldQuaternion(object.quaternion);
   object.scale.setScalar(PX);
   scene.add(object);
-  // CSS3DObject makes its element unselectable and non-draggable; this one is a text editor.
-  el.style.userSelect = '';
-  el.removeAttribute('draggable');
+  // CSS3DObject makes its element unselectable and non-draggable; this one holds text editors.
+  page.style.userSelect = '';
+  page.removeAttribute('draggable');
 
   object.updateMatrixWorld();
 
@@ -69,13 +75,16 @@ export function mountEditor(
   const caret = { point: null as THREE.Vector3 | null, rtl: false, movedAt: -Infinity };
   let pending = false;
 
-  const focusRange = (): Range | null => {
+  /** The collapsed caret and the field it is in, or null when no field has it. */
+  const focusRange = (): { range: Range; field: HTMLElement } | null => {
     const sel = getSelection();
-    if (!sel || !sel.focusNode || !el.contains(sel.focusNode)) return null;
+    const node = sel?.focusNode;
+    const field = node ? fields.find((f) => f.contains(node)) : undefined;
+    if (!sel || !node || !field) return null;
     const range = document.createRange();
-    range.setStart(sel.focusNode, sel.focusOffset);
+    range.setStart(node, sel.focusOffset);
     range.collapse(true);
-    return range;
+    return { range, field };
   };
 
   /**
@@ -94,7 +103,7 @@ export function mountEditor(
   };
 
   /** A range over the character just before the caret, if that is a line break. */
-  const newlineBefore = (caretAt: Range): Range | null => {
+  const newlineBefore = (el: HTMLElement, caretAt: Range): Range | null => {
     let last: Text | null = null;
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -115,20 +124,25 @@ export function mountEditor(
   /**
    * Middle of the caret's line, in layer px. A collapsed range on an empty line has no rectangle,
    * and a plaintext-only editor has no <br> to measure: use the line break before the caret, one
-   * line up, or the first line when there is no text. Never the editor's own box.
+   * line up, or the first line when there is no text. Never the editor's own box. An empty
+   * one-line field is the one exception: its own box is exactly its first line.
    */
-  const caretLine = (caretAt: Range): THREE.Vector3 | null => {
+  const caretLine = (el: HTMLElement, caretAt: Range): THREE.Vector3 | null => {
     const rect = caretAt.getClientRects()[0];
     if (rect) return toLayer(rect);
-    const newline = newlineBefore(caretAt);
+    const newline = newlineBefore(el, caretAt);
     const above = newline && toLayer(newline.getBoundingClientRect());
     if (above) return above.set(-WIDTH_PX / 2, above.y - LINE_PX, 0);
-    if (el.textContent === '') return new THREE.Vector3(-WIDTH_PX / 2, HEIGHT_PX / 2 - LINE_PX / 2 + el.scrollTop, 0);
-    return null;
+    if (el.textContent !== '') return null;
+    if (el !== fields[0]) {
+      const box = el.getBoundingClientRect();
+      return toLayer(new DOMRect(box.left, box.top, 0, box.height));
+    }
+    return new THREE.Vector3(-WIDTH_PX / 2, HEIGHT_PX / 2 - LINE_PX / 2 + el.scrollTop, 0);
   };
 
   /** Direction of the last strong character before the caret; null when there is none. */
-  const rtlBefore = (range: Range): boolean | null => {
+  const rtlBefore = (el: HTMLElement, range: Range): boolean | null => {
     const before = document.createRange();
     before.setStart(el, 0);
     before.setEnd(range.startContainer, range.startOffset);
@@ -142,14 +156,14 @@ export function mountEditor(
   };
 
   const refresh = (now: number) => {
-    const range = focusRange();
-    const line = range && caretLine(range);
-    if (!range || !line) return;
+    const at = focusRange();
+    const line = at && caretLine(at.field, at.range);
+    if (!at || !line) return;
     line.y -= BASELINE_DROP_PX;
     const point = object.localToWorld(line);
     if (caret.point && caret.point.distanceToSquared(point) > 1e-8) caret.movedAt = now;
     caret.point = point;
-    caret.rtl = rtlBefore(range) ?? caret.rtl;
+    caret.rtl = rtlBefore(at.field, at.range) ?? caret.rtl;
   };
 
   // ink fade: each typed run moves through the five ink highlights, then drops out
@@ -160,7 +174,9 @@ export function mountEditor(
   });
   let fades: Fade[] = [];
 
-  el.addEventListener('input', (e) => {
+  const inField = (target: EventTarget | null) => target instanceof Node && fields.some((f) => f.contains(target));
+  page.addEventListener('input', (e) => {
+    if (!inField(e.target)) return;
     const now = performance.now();
     const ev = e as InputEvent;
     const typed = ev.inputType === 'insertText' || ev.inputType === 'insertCompositionText';
@@ -178,9 +194,15 @@ export function mountEditor(
     refresh(now);
     hooks.stroke(ev.inputType === 'insertText' ? data.length : 0, now);
   });
-  el.addEventListener('compositionend', (e) => hooks.stroke(e.data.length, performance.now()));
+  page.addEventListener('compositionend', (e) => {
+    if (inField(e.target)) hooks.stroke(e.data.length, performance.now());
+  });
+  // a plain input, a link or the letter being read has focus: the quill goes to rest
+  page.addEventListener('focusin', (e) => {
+    if (!inField(e.target)) caret.point = null;
+  });
   document.addEventListener('selectionchange', () => refresh(performance.now()));
-  el.addEventListener('scroll', () => refresh(performance.now()));
+  for (const field of fields) field.addEventListener('scroll', () => refresh(performance.now()));
   document.fonts.addEventListener('loadingdone', () => refresh(performance.now()));
   void document.fonts.ready.then(() => refresh(performance.now()));
   // the Hebrew and Cyrillic faces load on first use; fetch them now so the first letter does not reflow

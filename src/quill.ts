@@ -35,7 +35,13 @@ export interface Quill {
   readonly mode: () => Mode['kind'];
 }
 
-export function createQuill(quill: THREE.Object3D, dip: THREE.Vector3, camera: THREE.Camera): Quill {
+export function createQuill(
+  quill: THREE.Object3D,
+  dip: THREE.Vector3,
+  camera: THREE.Camera,
+  /** The nib reached the ink on a quick dip (not on going to rest). */
+  onDip: () => void,
+): Quill {
   const nib = dip.clone();
   let mode: Mode = { kind: 'rest' };
   let written = 0;
@@ -82,6 +88,7 @@ export function createQuill(quill: THREE.Object3D, dip: THREE.Vector3, camera: T
     update: (dt, now, caret) => {
       const next = nextMode(now, caret);
       if (next.kind === 'rest' && mode.kind !== 'rest') written = 0;
+      if (next.kind === 'dip' && next.arrivedAt !== null && mode.kind === 'dip' && mode.arrivedAt === null) onDip();
       mode = next;
 
       // travel: the nib rises with its distance from the target, so it arcs over the inkwell rim

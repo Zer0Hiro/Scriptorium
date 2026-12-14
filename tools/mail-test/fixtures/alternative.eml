@@ -1,0 +1,19 @@
+From: Tobias Wren <tobias@scriptorium.test>
+To: alice@scriptorium.test
+Subject: Two ways of saying it
+Date: Fri, 11 Dec 2026 10:00:00 +0000
+Message-ID: <alternative@scriptorium.test>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="alt-boundary"
+
+--alt-boundary
+Content-Type: text/plain; charset=utf-8
+
+PLAIN PART WINS: the quill is mended and the ink is ready.
+
+--alt-boundary
+Content-Type: text/html; charset=utf-8
+
+<html><body><p>HTML PART LOSES: this should never be shown.</p></body></html>
+
+--alt-boundary--

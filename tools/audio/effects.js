@@ -1,0 +1,252 @@
+// The sound effects, each built from noise and damped sines. No samples.
+// Every entry: [name, loudest 400 ms in LUFS, seed, build(rand) -> mono samples].
+// The level is the mix: the app plays every effect at the same gain. To rebalance, change the number and run `npm run audio`.
+import { SR, TAU, ad, add, buf, grains, inRoom, modal, pink, scale, shape, svf, swell, white } from './lib.js';
+
+/** A knuckle or a block on wood: a few low modes and a short dull click. */
+function woodHit(rand, { f = 180, tau = 0.05, click = 0.4, bright = 1500 }) {
+  const y = modal(tau * 8, [
+    [f, tau, 1], [f * 1.58, tau * 0.8, 0.6], [f * 2.31, tau * 0.6, 0.4], [f * 3.4, tau * 0.4, 0.22], [f * 5.1, tau * 0.25, 0.1],
+  ], rand);
+  const c = shape(white(Math.round(0.012 * SR), rand), ad(0.0004, 0.002));
+  return add(y, svf(c, 'lp', bright), 0, click);
+}
+
+/** Paper being handled: a hiss of sliding fibre under a cloud of crackles. `body` lowers it toward parchment. */
+function rustle(rand, seconds, { density, body = 1, slide = 0.5 }) {
+  const y = grains(seconds, rand, { rate: density, fLo: 1400 / body, fHi: 9000 / body, durLo: 0.0006, durHi: 0.004, q: 1.2 });
+  const low = grains(seconds, rand, { rate: (t) => density(t) * 0.25, fLo: 350 / body, fHi: 1200 / body, durLo: 0.002, durHi: 0.008, q: 1 });
+  add(y, low, 0, 0.7);
+  const hiss = svf(svf(white(y.length, rand), 'bp', 3200 / body, 0.6), 'lp', 7000);
+  const peakRate = Math.max(...Array.from({ length: 50 }, (_, i) => density(seconds * i / 50)));
+  for (let i = 0; i < y.length; i++) y[i] += hiss[i] * slide * 0.05 * density(i / SR) / peakRate;
+  return y;
+}
+
+/** A soft flat slap: a leaf of paper or a lid of air meeting a surface. */
+function pat(rand, f = 900, tau = 0.012) {
+  return svf(shape(white(Math.round(tau * 8 * SR), rand), ad(0.001, tau)), 'lp', f);
+}
+
+/** Dry hinge: stick-slip pulses through three wood resonances. f0..f1 is the pulse rate in Hz. */
+function creak(rand, seconds, f0, f1) {
+  const x = buf(seconds);
+  let phase = 0;
+  for (let i = 0; i < x.length; i++) {
+    const t = i / x.length;
+    phase += (f0 + (f1 - f0) * t) * (1 + 0.25 * rand.bi()) / SR;
+    if (phase >= 1) { phase -= 1; x[i] = 0.5 + 0.5 * rand(); }
+  }
+  const y = svf(x, 'bp', 640, 9);
+  add(y, svf(x, 'bp', 1320, 12), 0, 0.7);
+  add(y, svf(x, 'bp', 2350, 10), 0, 0.35);
+  return scale(shape(svf(y, 'lp', 3800), swell(seconds * 0.45, seconds)), 8);
+}
+
+/** Fire taking a breath: filtered noise that opens and closes. */
+function whoosh(rand, seconds, { top, f0, f1, f2, q = 0.8 }) {
+  const fc = (t) => (t < top ? f0 * (f1 / f0) ** (t / top) : f1 * (f2 / f1) ** ((t - top) / (seconds - top)));
+  return shape(svf(svf(white(Math.ceil(seconds * SR), rand), 'lp', fc, q), 'hp', (t) => fc(t) * 0.12), swell(top, seconds));
+}
+
+const embers = (rand, seconds, rate, amp = () => 1) =>
+  grains(seconds, rand, { rate, fLo: 900, fHi: 6500, durLo: 0.0004, durHi: 0.003, q: 2.5, amp });
+
+function sealStamp(rand) {
+  const y = buf(0.5);
+  // the matrix lands: the desk answers low, the wax gives under it
+  const thump = buf(0.3);
+  let ph = 0;
+  for (let i = 0; i < thump.length; i++) {
+    const t = i / SR;
+    ph += TAU * (74 + 80 * Math.exp(-t / 0.018)) / SR;
+    thump[i] = Math.sin(ph) * ad(0.002, 0.05)(t);
+  }
+  add(y, thump, 0, 1);
+  add(y, woodHit(rand, { f: 172, tau: 0.045, click: 0.5, bright: 1800 }), 0, 0.55);
+  add(y, svf(shape(pink(Math.round(0.25 * SR), rand), ad(0.012, 0.045)), 'lp', 850), 0.004, 1.6);
+  return inRoom(y, 0.35);
+}
+
+function sealRock(rand) {
+  const y = buf(0.5);
+  [0, 0.085, 0.165, 0.24].forEach((t, i) => add(y, woodHit(rand, { f: 410 + 60 * (i % 2), tau: 0.014, click: 0.25, bright: 2600 }), t, 1 - i * 0.2));
+  return inRoom(y, 0.25);
+}
+
+function letterPick(rand) {
+  const y = rustle(rand, 0.34, { density: (t) => 900 * swell(0.09, 0.34)(t), slide: 1 });
+  add(y, svf(shape(white(Math.round(0.16 * SR), rand), swell(0.05, 0.16)), 'bp', 2400, 0.9), 0.01, 0.06);
+  return inRoom(y, 0.2);
+}
+
+function letterLay(rand) {
+  const y = buf(0.4);
+  add(y, pat(rand, 1100, 0.011), 0, 0.9);
+  add(y, modal(0.12, [[140, 0.022, 0.5], [236, 0.016, 0.3]], rand), 0.001, 0.5);
+  add(y, rustle(rand, 0.22, { density: (t) => 700 * Math.exp(-t / 0.05), slide: 0.6 }), 0.004, 0.8);
+  return inRoom(y, 0.25);
+}
+
+function letterOpen(rand) {
+  const y = buf(0.85);
+  // the wax seal cracks, then two folds open
+  add(y, modal(0.05, [[2300, 0.004, 1], [3900, 0.003, 0.7], [1250, 0.006, 0.6]], rand), 0, 0.05);
+  add(y, pat(rand, 3000, 0.003), 0, 0.06);
+  const folds = (t) => 1100 * (swell(0.1, 0.3)(t - 0.05) + 0.9 * swell(0.12, 0.36)(t - 0.36)) + 120 * swell(0.3, 0.8)(t);
+  add(y, rustle(rand, 0.8, { density: folds, body: 1.25, slide: 0.9 }), 0.02, 1);
+  return inRoom(y, 0.2);
+}
+
+function letterClose(rand) {
+  const y = buf(0.6);
+  add(y, rustle(rand, 0.42, { density: (t) => 1000 * swell(0.14, 0.4)(t), body: 1.25, slide: 0.9 }), 0, 1);
+  add(y, pat(rand, 1400, 0.009), 0.36, 0.35);
+  return inRoom(y, 0.2);
+}
+
+function candleLight(rand) {
+  const y = buf(0.75);
+  add(y, whoosh(rand, 0.55, { top: 0.07, f0: 350, f1: 1900, f2: 420 }), 0, 1);
+  add(y, svf(shape(white(Math.round(0.1 * SR), rand), ad(0.004, 0.022)), 'hp', 3500), 0, 0.08);
+  add(y, embers(rand, 0.5, (t) => 70 * Math.exp(-t / 0.15)), 0.03, 0.35);
+  return inRoom(svf(y, 'hp', 180), 0.2);
+}
+
+function candleOut(rand) {
+  const y = buf(0.7);
+  // a puff of breath, then the wick hisses
+  const puff = svf(pink(Math.round(0.3 * SR), rand), 'bp', (t) => 900 * Math.exp(-t / 0.15) + 260, 0.9);
+  add(y, shape(puff, ad(0.02, 0.07)), 0, 1);
+  const hiss = svf(white(Math.round(0.45 * SR), rand), 'hp', 4800);
+  add(y, shape(hiss, (t) => ad(0.01, 0.11)(t) * (0.6 + 0.4 * Math.sin(t * 190))), 0.07, 0.045);
+  add(y, embers(rand, 0.3, (t) => 45 * Math.exp(-t / 0.09)), 0.08, 0.12);
+  return inRoom(svf(y, 'hp', 200), 0.2);
+}
+
+function cofferOpen(rand) {
+  const y = buf(0.6);
+  add(y, modal(0.06, [[1900, 0.006, 1], [3150, 0.004, 0.6], [5200, 0.003, 0.3]], rand), 0, 0.2); // the hasp
+  add(y, creak(rand, 0.3, 48, 120), 0.02, 1);
+  return inRoom(y, 0.3);
+}
+
+function cofferClose(rand) {
+  const y = buf(0.8);
+  // the lid meets the box 0.27 s in, where the 300 ms swing ends
+  add(y, creak(rand, 0.24, 110, 55), 0, 0.55);
+  add(y, woodHit(rand, { f: 138, tau: 0.06, click: 0.6, bright: 2200 }), 0.27, 1.5);
+  add(y, modal(0.1, [[2140, 0.012, 1], [3420, 0.009, 0.7], [5230, 0.006, 0.4], [7100, 0.004, 0.2]], rand), 0.272, 0.1); // iron straps
+  return inRoom(y, 0.35);
+}
+
+function brazierFlare(rand) {
+  const y = buf(1.5);
+  // follows the coals: up in 120 ms, down over 800 ms
+  add(y, whoosh(rand, 1.05, { top: 0.13, f0: 220, f1: 2300, f2: 300 }), 0, 1);
+  add(y, svf(shape(pink(Math.round(0.9 * SR), rand), swell(0.15, 0.9)), 'lp', 140), 0, 0.7);
+  add(y, embers(rand, 1.3, (t) => 12 + 110 * Math.exp(-t / 0.3), (t) => Math.exp(-t / 0.8)), 0.02, 1.1);
+  return inRoom(svf(y, 'hp', 70), 0.25);
+}
+
+function brazierBurn(rand) {
+  const y = buf(2.9);
+  // a letter on the coals: it catches, flares, curls and is gone
+  add(y, whoosh(rand, 2.2, { top: 0.5, f0: 250, f1: 1800, f2: 320 }), 0.1, 0.8);
+  add(y, svf(shape(pink(Math.round(2.2 * SR), rand), swell(0.6, 2.2)), 'lp', 150), 0.1, 0.6);
+  add(y, embers(rand, 2.7, (t) => 25 + 200 * swell(0.7, 2.6)(t), (t) => 0.5 + 0.5 * swell(0.6, 2.6)(t)), 0, 1.1);
+  add(y, rustle(rand, 1.2, { density: (t) => 350 * swell(0.4, 1.2)(t), slide: 0.2 }), 0.15, 0.4);
+  return inRoom(svf(y, 'hp', 70), 0.25);
+}
+
+function quillDip(rand) {
+  const y = buf(0.5);
+  const tink = (amp) => scale(modal(0.2, [[2640, 0.03, 1], [4180, 0.02, 0.5], [6350, 0.012, 0.25], [1480, 0.012, 0.3]], rand), amp);
+  const plip = buf(0.09);
+  let ph = 0;
+  for (let i = 0; i < plip.length; i++) {
+    const t = i / SR;
+    ph += TAU * (480 * (1150 / 480) ** Math.min(1, t / 0.045)) / SR;
+    plip[i] = Math.sin(ph) * ad(0.003, 0.016)(t);
+  }
+  add(y, plip, 0, 0.7);
+  add(y, tink(0.35), 0.11);
+  add(y, tink(0.2), 0.2);
+  return inRoom(y, 0.2);
+}
+
+/** One stroke of the nib: a narrow hiss, roughened the way a nib catches on fibre. */
+function stroke(rand, seconds, pitch) {
+  const n = white(Math.round(seconds * SR), rand);
+  const rough = svf(white(n.length, rand), 'lp', 140);
+  for (let i = 0; i < n.length; i++) n[i] *= 0.55 + 6 * Math.abs(rough[i]);
+  const y = svf(svf(n, 'bp', (t) => pitch * (1 + 0.25 * t / seconds), 1.4), 'lp', 6500);
+  return shape(y, swell(seconds * 0.35, seconds));
+}
+const quillScratch = (strokes) => (rand) => {
+  const y = buf(0.3);
+  let t = 0;
+  for (const [len, pitch, amp] of strokes) { add(y, stroke(rand, len, pitch), t, amp); t += len * 0.8; }
+  return y;
+};
+
+function sheet(rand) {
+  const y = buf(0.9);
+  // a full sheet of parchment slid onto the desk, then it settles
+  const slide = svf(white(Math.round(0.5 * SR), rand), 'bp', (t) => 1500 + 900 * t, 0.7);
+  add(y, shape(slide, swell(0.22, 0.5)), 0, 0.07);
+  add(y, rustle(rand, 0.6, { density: (t) => 500 * swell(0.2, 0.6)(t), body: 1.7, slide: 0.5 }), 0, 0.8);
+  add(y, pat(rand, 800, 0.014), 0.5, 0.7);
+  add(y, modal(0.12, [[120, 0.025, 0.5], [205, 0.018, 0.3]], rand), 0.5, 0.4);
+  return inRoom(y, 0.25);
+}
+
+function bell(rand) {
+  // a small hand bell on D: hum, prime, tierce, quint, nominal and up
+  const f = 1174.66;
+  const y = modal(2.2, [
+    [f * 0.5, 0.9, 0.35], [f, 0.7, 1], [f * 1.2, 0.5, 0.35], [f * 1.5, 0.4, 0.3], [f * 2.0, 0.3, 0.5],
+    [f * 2.52, 0.18, 0.22], [f * 3.01, 0.12, 0.15], [f * 4.07, 0.07, 0.1],
+  ], rand);
+  add(y, pat(rand, 5000, 0.002), 0, 0.3);
+  return inRoom(svf(y, 'lp', 7000), 0.4, 0.5, 0.5);
+}
+
+function thud(rand) {
+  const y = buf(0.5);
+  add(y, woodHit(rand, { f: 128, tau: 0.05, click: 0.3, bright: 900 }), 0, 1);
+  add(y, woodHit(rand, { f: 118, tau: 0.05, click: 0.25, bright: 800 }), 0.15, 0.7);
+  return inRoom(y, 0.3);
+}
+
+function knock(rand) {
+  // three raps on a heavy door at the far end of the room
+  const y = buf(1.2);
+  [[0, 1], [0.23, 0.8], [0.47, 0.92]].forEach(([t, a]) =>
+    add(y, woodHit(rand, { f: 104 + 8 * rand.bi(), tau: 0.075, click: 0.9, bright: 1400 }), t + 0.01 * rand(), a));
+  return inRoom(svf(y, 'lp', 1700), 1.6, 0.9, 0.72);
+}
+
+export const effects = [
+  ['seal-stamp', -21, 11, sealStamp],
+  ['seal-rock', -30, 12, sealRock],
+  ['letter-pick', -27, 21, letterPick],
+  ['letter-lay', -27, 22, letterLay],
+  ['letter-open', -25, 23, letterOpen],
+  ['letter-close', -26, 24, letterClose],
+  ['candle-light', -25, 31, candleLight],
+  ['candle-out', -27, 32, candleOut],
+  ['coffer-open', -26, 41, cofferOpen],
+  ['coffer-close', -23, 42, cofferClose],
+  ['brazier-flare', -23, 51, brazierFlare],
+  ['brazier-burn', -23, 52, brazierBurn],
+  ['quill-dip', -31, 61, quillDip],
+  ['quill-scratch-1', -38, 71, quillScratch([[0.09, 3600, 1]])],
+  ['quill-scratch-2', -38, 72, quillScratch([[0.12, 3100, 1]])],
+  ['quill-scratch-3', -38, 73, quillScratch([[0.06, 4000, 0.9], [0.07, 3300, 1]])],
+  ['quill-scratch-4', -38, 74, quillScratch([[0.14, 2800, 1]])],
+  ['sheet', -26, 81, sheet],
+  ['bell', -27, 82, bell],
+  ['thud', -26, 83, thud],
+  ['knock', -22, 84, knock],
+];

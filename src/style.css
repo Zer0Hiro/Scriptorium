@@ -30,11 +30,32 @@ canvas,
   pointer-events: none;
 }
 
-#editor {
-  box-sizing: border-box;
+/* The text layer on the parchment: the draft, the letter of introduction or a letter, one box. */
+#page {
   width: 1080px;
   height: 1440px;
+  font: 500 80px/1.4 'Caveat', 'Gveret Levin', cursive;
+  color: #3a2210;
+}
+
+#editor,
+#introduction,
+#letter {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
   margin: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+#introduction[hidden],
+#letter[hidden] {
+  display: none;
+}
+
+#editor {
   padding: 0;
   font: 500 80px/1.4 'Caveat', 'Gveret Levin', cursive;
   color: #3a2210;
@@ -141,4 +162,397 @@ body.pointing {
   color: #ffc387;
   font: 16px/1.5 sans-serif;
   white-space: pre-wrap;
+}
+
+/* The corner controls: plain DOM, bottom right, in the status line's plain type. */
+#corner {
+  position: fixed;
+  right: 14px;
+  bottom: 14px;
+  display: flex;
+  gap: 6px;
+  align-items: flex-end;
+  font: 500 15px/1.35 system-ui, sans-serif;
+}
+
+#corner > [role='group'] {
+  position: relative;
+  display: flex;
+  gap: 4px;
+}
+
+.corner-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 4px;
+  background: rgb(20 11 5 / 0.6);
+  color: #c9a878;
+  font: inherit;
+  opacity: 0.55;
+  cursor: pointer;
+}
+
+.corner-button:hover,
+.corner-button:focus-visible,
+.corner-button[aria-expanded='true'] {
+  opacity: 1;
+}
+
+.corner-button:focus-visible {
+  outline: 2px solid #ffd9a0;
+  outline-offset: 2px;
+}
+
+.mute .slash {
+  display: none;
+}
+
+.mute.muted .slash {
+  display: inline;
+}
+
+.corner-panel {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  display: grid;
+  gap: 8px;
+  min-width: 15em;
+  padding: 10px 12px;
+  border-radius: 4px;
+  background: rgb(20 11 5 / 0.9);
+  color: #fbe9d0;
+}
+
+.corner-panel[hidden] {
+  display: none;
+}
+
+.corner-panel label {
+  display: grid;
+  grid-template-columns: 6em 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.corner-panel label.check {
+  grid-template-columns: auto 1fr;
+}
+
+.corner-panel input[type='range'] {
+  accent-color: #c9a878;
+}
+
+/* ---- the letter of introduction: ink on the page, real controls in the same hand */
+#introduction {
+  padding: 40px 30px;
+  font-size: 64px;
+  line-height: 1.3;
+  outline: none;
+}
+
+#introduction h1 {
+  margin: 0 0 40px;
+  font: inherit;
+  font-size: 80px;
+}
+
+#introduction p {
+  margin: 0 0 32px;
+}
+
+#introduction .note,
+#introduction .say {
+  unicode-bidi: plaintext;
+}
+
+#introduction a,
+#introduction button,
+#letter a,
+#letter button {
+  font: inherit;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+  text-decoration-thickness: 3px;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+#introduction button:focus-visible,
+#introduction a:focus-visible,
+#introduction input:focus-visible,
+#letter button:focus-visible,
+#letter a:focus-visible {
+  outline: 4px solid rgb(58 34 16 / 0.5);
+  outline-offset: 6px;
+}
+
+#introduction .address-line {
+  min-height: 1.4em;
+  font-size: 80px;
+  line-height: 1.4;
+  border-bottom: 3px solid rgb(58 34 16 / 0.45);
+  caret-color: transparent;
+  outline: none;
+  white-space: pre;
+  overflow: hidden;
+  unicode-bidi: plaintext;
+}
+
+#introduction .fields {
+  display: grid;
+  gap: 28px;
+  margin-bottom: 36px;
+}
+
+#introduction .server-fields {
+  display: grid;
+  gap: 28px;
+}
+
+#introduction .server-fields[hidden],
+#introduction .field[hidden],
+#introduction .address-line[hidden],
+#introduction .error[hidden],
+#introduction .note[hidden],
+#introduction small[hidden] {
+  display: none;
+}
+
+#introduction .field {
+  display: grid;
+  gap: 4px;
+  font-size: 52px;
+}
+
+#introduction input[type='text'],
+#introduction input[type='password'] {
+  font: 500 56px/1.3 'Caveat', 'Gveret Levin', cursive;
+  color: inherit;
+  background: rgb(255 248 230 / 0.35);
+  border: 0;
+  border-bottom: 3px solid rgb(58 34 16 / 0.45);
+  padding: 4px 10px;
+  outline: none;
+}
+
+#introduction .security {
+  display: flex;
+  gap: 48px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  font-size: 52px;
+}
+
+#introduction .security legend {
+  float: left;
+  margin-right: 20px;
+  padding: 0;
+}
+
+#introduction .security input {
+  width: 36px;
+  height: 36px;
+  accent-color: #3a2210;
+  margin-right: 12px;
+}
+
+#introduction .error {
+  color: #6e1a10;
+}
+
+#introduction .error small {
+  display: block;
+  margin-top: 12px;
+  font-size: 44px;
+  opacity: 0.85;
+}
+
+#introduction .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 60px;
+}
+
+/* ---- a letter being read, and the list of all letters */
+#letter {
+  padding: 20px 10px;
+  outline: none;
+}
+
+#letter .sender {
+  margin: 0;
+  font-size: 72px;
+  line-height: 1.2;
+}
+
+#letter .meta {
+  margin: 0 0 12px;
+  font-size: 48px;
+  opacity: 0.7;
+}
+
+#letter .subject {
+  margin: 0 0 56px;
+  font-size: 64px;
+  line-height: 1.25;
+}
+
+#letter .sender,
+#letter .meta,
+#letter .subject,
+#letter .body,
+#letter .row span {
+  unicode-bidi: plaintext;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+#letter .content {
+  font-size: 56px;
+  line-height: 1.4;
+}
+
+#letter .body.plain {
+  white-space: pre-wrap;
+}
+
+#letter .body :is(p, div, blockquote, pre, ul, ol, h1, h2, h3, h4, h5, h6) {
+  margin: 0 0 0.6em;
+  font: inherit;
+}
+
+#letter .aside,
+#letter .waiting {
+  opacity: 0.75;
+}
+
+#letter .error {
+  color: #6e1a10;
+}
+
+#letter h1 {
+  margin: 0 0 20px;
+  font: inherit;
+  font-size: 64px;
+}
+
+#letter .look {
+  margin-bottom: 36px;
+  font-size: 52px;
+}
+
+#letter .rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#letter .row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  width: 100%;
+  margin-bottom: 26px;
+  font-size: 48px;
+  line-height: 1.25;
+  text-align: start;
+  text-decoration: none;
+}
+
+#letter .row .from {
+  position: relative;
+}
+
+#letter .row .subject-line,
+#letter .row .subject {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 48px;
+  opacity: 0.8;
+}
+
+#letter .row .date {
+  grid-row: 1;
+  grid-column: 2;
+  opacity: 0.7;
+}
+
+#letter .row .dot {
+  position: absolute;
+  margin-left: -34px;
+  margin-top: 26px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #8c1c13;
+}
+
+/* ---- the reading bar, above the status line */
+#reading {
+  position: fixed;
+  left: 50%;
+  bottom: 60px;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  transform: translateX(-50%);
+  font: 500 15px/1.35 system-ui, sans-serif;
+}
+
+#reading[hidden],
+#account[hidden] {
+  display: none;
+}
+
+#reading .corner-button {
+  opacity: 0.85;
+}
+
+#reading .corner-button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+#reading .counter {
+  padding: 4px 9px;
+  border-radius: 4px;
+  background: rgb(20 11 5 / 0.6);
+  color: #fbe9d0;
+}
+
+#account .corner-panel p {
+  margin: 0;
+}
+
+#account .corner-panel .corner-button {
+  justify-self: start;
+  opacity: 1;
+}
+
+#introduction:not([hidden]) {
+  animation: sheet-in 200ms ease-out;
+}
+
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #introduction:not([hidden]) {
+    animation: none;
+  }
+}
+
+#introduction::-webkit-scrollbar,
+#letter::-webkit-scrollbar {
+  display: none;
 }

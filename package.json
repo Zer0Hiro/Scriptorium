@@ -1,22 +1,36 @@
 {
   "name": "scriptorium",
+  "productName": "Scriptorium",
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "main": "dist-electron/main.js",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit",
+    "dev": "node tools/dev.mjs",
+    "dev:web": "vite",
+    "build": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json && vite build && node tools/dev.mjs build",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
+    "start": "electron .",
+    "test": "node --test \"src/main/**/*.test.ts\"",
+    "mail:server": "node tools/mail-test/server.mjs",
     "preview": "vite preview",
-    "art": "node tools/placeholder-art/generate.mjs"
+    "art": "node tools/placeholder-art/generate.mjs",
+    "audio": "node tools/audio/generate.mjs",
+    "audio:check": "node tools/audio/check-browser.mjs"
   },
   "dependencies": {
     "@fontsource/caveat": "^5.3.1",
     "@fontsource/gveret-levin": "^5.3.1",
+    "dompurify": "^3.5.1",
+    "fast-xml-parser": "^5.12.1",
+    "imapflow": "^2.12.4",
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@types/node": "^26.6.12",
     "@types/three": "^0.187.0",
+    "electron": "^45.7.0",
+    "hoodiecrow-imap": "^3.3.1",
     "typescript": "^7.0.2",
     "vite": "^8.4.2"
   }

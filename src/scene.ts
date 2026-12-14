@@ -56,6 +56,8 @@ export interface Stage {
   readonly model: Readonly<Record<ModelName, THREE.Object3D>>;
   /** The inbox pile, a group of letter.glb clones, bottom letter first. */
   readonly letters: THREE.Group;
+  /** Rebuilds the pile with this many letters, at most five. Nothing animates in. */
+  readonly setPile: (count: number) => void;
   /** Over the hot desk object. Never casts shadows; at intensity 0 when nothing is hot. */
   readonly hoverLight: THREE.PointLight;
   /** The candle's own light and glow, at intensity and opacity 0 while it is out. */
@@ -134,12 +136,23 @@ export async function loadStage(): Promise<Stage> {
   const letters = new THREE.Group();
   letters.name = 'letters';
   letters.position.fromArray(LETTERS_AT);
-  LETTER_PILE.slice(0, DEMO_LETTERS).forEach(([dx, dz, rotY], k) => {
-    const letter = letterGltf.scene.clone();
-    letter.position.set(dx, k * LETTER_RISE, dz);
-    letter.rotation.y = THREE.MathUtils.degToRad(rotY);
-    letters.add(letter);
+  // the letter is opaque and lit: it casts and receives, as the rule below would set
+  letterGltf.scene.traverse((o) => {
+    o.castShadow = o.receiveShadow = o instanceof THREE.Mesh;
   });
+  /** Adds or takes letters off the top only, so a letter that is swinging keeps swinging. */
+  const setPile = (count: number) => {
+    letters.remove(...letters.children.slice(count));
+    const kept = letters.children.length;
+    LETTER_PILE.slice(kept, count).forEach(([dx, dz, rotY], i) => {
+      const letter = letterGltf.scene.clone();
+      letter.position.set(dx, (kept + i) * LETTER_RISE, dz);
+      letter.rotation.y = THREE.MathUtils.degToRad(rotY);
+      letters.add(letter);
+    });
+    letters.updateMatrixWorld(true);
+  };
+  setPile(DEMO_LETTERS);
   scene.add(letters);
 
   // Blended glass and unlit flames neither cast nor receive; everything else does both.
@@ -223,6 +236,8 @@ export async function loadStage(): Promise<Stage> {
 
   const css = new CSS3DRenderer();
   css.domElement.className = 'text-layer';
+  // three sets `hidden`, which focus and scrollIntoView can still scroll, sliding the page off the parchment
+  css.domElement.style.overflow = 'clip';
   renderer.domElement.after(css.domElement);
 
   const quillCanvas = document.createElement('canvas');
@@ -276,6 +291,7 @@ export async function loadStage(): Promise<Stage> {
     quill: model.quill,
     model,
     letters,
+    setPile,
     hoverLight,
     candleLight,
     candleGlow,

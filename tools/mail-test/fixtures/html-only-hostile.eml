@@ -1,0 +1,24 @@
+From: Account Security <security@bank.example>
+To: alice@scriptorium.test
+Subject: Confirm your account
+Date: Fri, 11 Dec 2026 12:00:00 +0000
+Message-ID: <html-only-hostile@scriptorium.test>
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+
+<html><head><title>TITLE TEXT MUST GO</title>
+<style>body { background: url(http://{{CANARY}}/style-bg.gif); } .x { color: red }</style>
+<script>fetch('http://{{CANARY}}/script');</script>
+<link rel="stylesheet" href="http://{{CANARY}}/link.css">
+</head>
+<body style="background:url(http://{{CANARY}}/inline-bg.gif)" onload="alert(1)">
+<p>Dear customer, we noticed unusual activity.</p>
+<img src="http://{{CANARY}}/pixel.gif" width="1" height="1" onerror="fetch('http://{{CANARY}}/onerror')">
+<div style="background-image:url('http://{{CANARY}}/div-bg.gif')">Please confirm your details below.</div>
+<form action="http://{{CANARY}}/form"><input name="password"><button>Send</button></form>
+<p><a href="javascript:alert(document.cookie)">Click to verify</a></p>
+<iframe src="http://{{CANARY}}/frame"></iframe>
+<table><tr><td>First cell words</td><td>Second cell words</td></tr></table>
+<p>Visit <a href="https://evil.example/login">https://bank.example</a> to continue.</p>
+<p>Thank you for banking with us.</p>
+</body></html>

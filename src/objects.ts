@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { approach, easeInOut } from './ease';
 import { createFlame, need, type Stage } from './scene';
+import type { SoundName } from './sound';
 
 export type DeskObjectId = 'seal' | 'letters' | 'candle' | 'coffer' | 'brazier';
 
@@ -28,6 +29,13 @@ export interface Candle extends DeskObject {
   readonly light: (lengthMs: number) => void;
 }
 
+/** What the letters object shows and does: the inbox, or why there is none. */
+export interface LetterPile {
+  readonly label: () => string;
+  /** Does the thing at once and returns the status sentence, or null for none. */
+  readonly activate: () => string | null;
+}
+
 export interface DeskObjects {
   readonly seal: Seal;
   readonly letters: DeskObject;
@@ -43,9 +51,22 @@ interface Env {
   readonly reducedMotion: () => boolean;
   /** For news that does not come from an activation. */
   readonly say: (text: string) => void;
+  readonly play: (name: SoundName, pan: number) => void;
+  readonly pile: LetterPile;
 }
 
 const deg = THREE.MathUtils.degToRad;
+
+const bounds = new THREE.Box3();
+const centre = new THREE.Vector3();
+const PAN = 0.35;
+
+/** Plays a sound panned by where the object is across the screen. */
+function sfx(env: Env, root: THREE.Object3D, name: SoundName): void {
+  bounds.setFromObject(root);
+  const x = bounds.isEmpty() ? 0 : bounds.getCenter(centre).project(env.stage.camera).x;
+  env.play(name, PAN * Math.max(-1, Math.min(1, x)));
+}
 
 /** A timed animation: at rest, or running since `startedAt` (performance.now()). */
 type Motion = { readonly kind: 'rest' } | { readonly kind: 'moving'; readonly startedAt: number };
@@ -131,12 +152,16 @@ function createSeal(env: Env): Seal {
   let motion: StampMotion = { kind: 'rest' };
   let mark: Impression = { kind: 'none' };
 
+  let thumped = true; // whether this stamp has sounded: once, when it meets the page
   const press = (at: number) => {
     if (mark.kind !== 'pressed') mark = { kind: 'pressed', at };
+    if (thumped) return;
+    thumped = true;
+    sfx(env, root, 'seal-stamp');
   };
 
   const skip = () => {
-    if (motion.kind === 'stamp' || mark.kind === 'pressed') mark = { kind: 'pressed', at: -Infinity };
+    if (motion.kind === 'stamp' || mark.kind === 'pressed') press(-Infinity);
     else if (mark.kind === 'breaking') mark = { kind: 'none' };
     motion = { kind: 'rest' };
     stamp.position.copy(restPosition);
@@ -180,8 +205,10 @@ function createSeal(env: Env): Seal {
       skip();
       if (!env.pageHasText()) {
         if (!running && !env.reducedMotion()) motion = { kind: 'rock', startedAt: now };
+        sfx(env, root, 'seal-rock');
         return 'Nothing to seal. The page is empty.';
       }
+      if (!running) thumped = false; // a second activation only ends the running stamp
       if (running || env.reducedMotion()) press(-Infinity);
       else motion = { kind: 'stamp', startedAt: now };
       showMark(now);
@@ -220,25 +247,33 @@ function createSeal(env: Env): Seal {
 
 function createLetters(env: Env): DeskObject {
   const root = env.stage.letters;
-  const top = root.children.at(-1);
-  if (!top) throw new Error('The letter pile is empty');
-  const restY = top.position.y;
+  // the pile is rebuilt when an inbox arrives: tip whichever letter is on top now
+  let top: { letter: THREE.Object3D; restY: number } | null = null;
   const swing = createSwell(env, [250, 500, 250], (amount) => {
-    top.position.y = restY + 0.02 * amount;
-    top.rotation.x = deg(17) * amount; // the far edge lifts: the letter tips toward the viewer
+    if (!top) return;
+    top.letter.position.y = top.restY + 0.02 * amount;
+    top.letter.rotation.x = deg(17) * amount; // the far edge lifts: the letter tips toward the viewer
+    if (amount === 0) top = null;
   });
   return {
     id: 'letters',
     root,
-    label: () => 'Letters: your inbox',
+    label: env.pile.label,
     activate: (now) => {
-      swing.start(now);
-      return 'Three letters wait. This build cannot open them yet.';
+      swing.skip();
+      const letter = root.children.at(-1);
+      if (letter) {
+        top = { letter, restY: letter.position.y };
+        swing.start(now);
+      }
+      return env.pile.activate() ?? '';
     },
     update: (_dt, now) => swing.update(now),
     skip: swing.skip,
   };
 }
+
+const COFFER_CLOSE_MS = 800; // the lid's rise and hold
 
 function createCoffer(env: Env): DeskObject {
   const root = env.stage.model.coffer;
@@ -247,16 +282,36 @@ function createCoffer(env: Env): DeskObject {
   const swing = createSwell(env, [300, 500, 300], (amount) => {
     lid.rotation.x = restX - deg(35) * amount;
   });
+  // the close sounds as the lid starts down, so it lands with the sound; or at once when skipped
+  let closeAt: number | null = null;
+  const close = () => {
+    if (closeAt === null) return;
+    closeAt = null;
+    sfx(env, root, 'coffer-close');
+  };
+  const skip = () => {
+    close();
+    swing.skip();
+  };
   return {
     id: 'coffer',
     root,
     label: () => 'Coffer: keep a letter',
     activate: (now) => {
-      swing.start(now);
+      if (closeAt !== null) skip();
+      else if (env.reducedMotion()) sfx(env, root, 'coffer-close');
+      else {
+        sfx(env, root, 'coffer-open');
+        closeAt = now + COFFER_CLOSE_MS;
+        swing.start(now);
+      }
       return 'Nothing to keep yet.';
     },
-    update: (_dt, now) => swing.update(now),
-    skip: swing.skip,
+    update: (_dt, now) => {
+      if (closeAt !== null && now >= closeAt) close();
+      swing.update(now);
+    },
+    skip,
   };
 }
 
@@ -286,6 +341,7 @@ function createBrazier(env: Env): DeskObject {
     // A flare is a glow, not a movement: it runs with reduced motion too.
     activate: (now) => {
       flare = flare.kind === 'moving' ? REST : { kind: 'moving', startedAt: now };
+      if (flare.kind === 'moving') sfx(env, root, 'brazier-flare');
       return 'Nothing to burn yet.';
     },
     update: (_dt, now) => {
@@ -346,6 +402,7 @@ function createCandle(env: Env): Candle {
     // the timer fires while the window is hidden and the render loop is stopped
     const timer = window.setTimeout(() => {
       putOut();
+      sfx(env, root, 'candle-out');
       setWax(0);
       env.say('The candle has burned down.');
     }, lengthMs);
@@ -353,6 +410,7 @@ function createCandle(env: Env): Candle {
     burntSecond = -1;
     setWax(1);
     flameMesh.visible = true;
+    sfx(env, root, 'candle-light');
   };
 
   return {
@@ -367,6 +425,7 @@ function createCandle(env: Env): Candle {
     activate: () => {
       if (burn.kind === 'lit') {
         putOut();
+        sfx(env, root, 'candle-out');
         return 'The candle is out.';
       }
       light(CANDLE_MS);

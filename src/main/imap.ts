@@ -1,0 +1,252 @@
+// IMAP in the main process. No electron imports, so node --test runs it against a local server.
+import { ImapFlow, type MessageStructureObject } from 'imapflow';
+import type { Attachment, Correspondent, Inbox, LetterBody, LetterRef, LetterSummary, ServerSettings } from '../shared/ipc.ts';
+import { isLoopback, MailFailure } from './errors.ts';
+
+export const INBOX_SIZE = 30;
+const BODY_MAX = 512 * 1024;
+const IDLE_LOGOUT_MS = 30_000;
+
+export interface ConnectOptions {
+  /** Accept a self-signed certificate on a loopback host (Proton Mail Bridge). On unless a test turns it off. */
+  readonly trustLoopback?: boolean;
+}
+
+export type SpecialUse = Record<'sent' | 'drafts' | 'trash' | 'junk' | 'archive', string | null>;
+
+export function createClient(server: ServerSettings, password: string, options: ConnectOptions = {}): ImapFlow {
+  const trust = (options.trustLoopback ?? true) && isLoopback(server.host);
+  return new ImapFlow({
+    host: server.host,
+    port: server.port,
+    secure: server.security === 'tls', // 993
+    doSTARTTLS: server.security === 'starttls' ? true : undefined, // fail if the server offers no STARTTLS
+    auth: { user: server.username, pass: password },
+    tls: trust ? { rejectUnauthorized: false } : {},
+    logger: false, // the default logger prints every command, the password included
+    disableAutoIdle: true,
+    connectionTimeout: 15_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 60_000,
+  });
+}
+
+/** Folders by their special-use flag, never by name. Gmail has no \Archive: its \All stands in. */
+export async function specialUse(client: ImapFlow): Promise<SpecialUse> {
+  const flagged = new Map<string, string>();
+  for (const box of await client.list()) if (box.specialUse && !flagged.has(box.specialUse)) flagged.set(box.specialUse, box.path);
+  const get = (flag: string) => flagged.get(flag) ?? null;
+  return {
+    sent: get('\\Sent'),
+    drafts: get('\\Drafts'),
+    trash: get('\\Trash'),
+    junk: get('\\Junk'),
+    archive: get('\\Archive') ?? get('\\All'),
+  };
+}
+
+async function withInbox<T>(client: ImapFlow, work: () => Promise<T>): Promise<T> {
+  let lock;
+  try {
+    lock = await client.getMailboxLock('INBOX');
+  } catch (err) {
+    if (typeof (err as { code?: unknown }).code === 'string') throw err; // the connection, not the inbox
+    throw new MailFailure('no-inbox');
+  }
+  try {
+    return await work();
+  } finally {
+    lock.release();
+  }
+}
+
+const isAttachment = (node: MessageStructureObject) => node.disposition === 'attachment';
+
+function correspondent(from: { name?: string; address?: string } | undefined): Correspondent {
+  const address = from?.address ?? '';
+  return { name: from?.name?.trim() || address, address };
+}
+
+function countAttachments(node: MessageStructureObject | undefined): number {
+  if (!node) return 0;
+  return (isAttachment(node) ? 1 : 0) + (node.childNodes ?? []).reduce((n, child) => n + countAttachments(child), 0);
+}
+
+/** The newest 30 by arrival, newest first, with the server's totals. */
+export async function readInbox(client: ImapFlow): Promise<Inbox> {
+  return withInbox(client, async () => {
+    const mailbox = client.mailbox;
+    if (!mailbox) throw new MailFailure('no-inbox');
+    const total = mailbox.exists;
+    const uidValidity = String(mailbox.uidValidity);
+    const letters: (LetterSummary & { arrived: number })[] = [];
+    if (total > 0) {
+      const range = `${Math.max(1, total - INBOX_SIZE + 1)}:*`;
+      for await (const m of client.fetch(range, { uid: true, envelope: true, flags: true, internalDate: true, bodyStructure: true })) {
+        const arrived = m.internalDate ? new Date(m.internalDate).getTime() : 0;
+        letters.push({
+          uidValidity,
+          uid: m.uid,
+          from: correspondent(m.envelope?.from?.[0]),
+          subject: m.envelope?.subject?.trim() || '(no subject)',
+          date: new Date(m.envelope?.date ?? arrived).toISOString(),
+          seen: m.flags?.has('\\Seen') ?? false,
+          attachments: countAttachments(m.bodyStructure),
+          arrived,
+        });
+      }
+    }
+    letters.sort((a, b) => b.arrived - a.arrived || b.uid - a.uid);
+    const status = await client.status('INBOX', { unseen: true });
+    return {
+      letters: letters.map(({ arrived: _, ...letter }) => letter),
+      total,
+      unseen: (status ? status.unseen : undefined) ?? letters.filter((l) => !l.seen).length,
+    };
+  });
+}
+
+interface TextParts {
+  plain: string | null;
+  html: string | null;
+  attachments: Attachment[];
+}
+
+/** Depth first, skipping attachments: the first text/plain, the first text/html, and the attachments. */
+function textParts(node: MessageStructureObject, parts: TextParts = { plain: null, html: null, attachments: [] }): TextParts {
+  if (isAttachment(node)) {
+    const name = node.dispositionParameters?.['filename'] ?? node.parameters?.['name'] ?? 'unnamed';
+    // the server gives the encoded size; base64 is 4 bytes for every 3
+    const bytes = node.encoding?.toLowerCase() === 'base64' ? Math.floor(((node.size ?? 0) * 3) / 4) : (node.size ?? 0);
+    parts.attachments.push({ name, type: node.type ?? 'application/octet-stream', bytes });
+    return parts;
+  }
+  const part = node.part ?? '1'; // a single-part message has no part number on its root
+  if (node.type === 'text/plain' && parts.plain === null) parts.plain = part;
+  else if (node.type === 'text/html' && parts.html === null) parts.html = part;
+  for (const child of node.childNodes ?? []) textParts(child, parts);
+  return parts;
+}
+
+/** imapflow has already converted the part to UTF-8. A cut may land inside a character. */
+async function downloadText(client: ImapFlow, uid: number, part: string): Promise<{ text: string; truncated: boolean }> {
+  const { content } = await client.download(String(uid), part, { uid: true, maxBytes: BODY_MAX });
+  if (!content) throw new MailFailure('letter-gone');
+  const chunks: Buffer[] = [];
+  for await (const chunk of content) chunks.push(chunk as Buffer);
+  const bytes = Buffer.concat(chunks);
+  const truncated = bytes.length >= BODY_MAX;
+  let text = bytes.toString('utf8');
+  if (truncated) text = text.replace(/\uFFFD$/, '');
+  // mail lines end in CRLF; a stray \r is a visible gap at the end of a right-to-left line
+  return { text: text.replace(/\r\n?/g, '\n'), truncated };
+}
+
+/** The text of one letter, never the whole message. Plain text wins when it says anything. */
+export async function readBody(client: ImapFlow, ref: LetterRef): Promise<LetterBody> {
+  return withInbox(client, async () => {
+    if (String(client.mailbox && client.mailbox.uidValidity) !== ref.uidValidity) throw new MailFailure('letter-gone');
+    const message = await client.fetchOne(String(ref.uid), { uid: true, bodyStructure: true }, { uid: true });
+    if (!message || !message.bodyStructure) throw new MailFailure('letter-gone');
+    const parts = textParts(message.bodyStructure);
+    const base = { ref, attachments: parts.attachments };
+    if (parts.plain !== null) {
+      const plain = await downloadText(client, ref.uid, parts.plain);
+      if (/\S/.test(plain.text)) return { ...base, content: { kind: 'text', text: plain.text }, truncated: plain.truncated };
+    }
+    if (parts.html !== null) {
+      const html = await downloadText(client, ref.uid, parts.html);
+      return { ...base, content: { kind: 'html', html: html.text }, truncated: html.truncated };
+    }
+    return { ...base, content: { kind: 'empty' }, truncated: false };
+  });
+}
+
+export async function markSeen(client: ImapFlow, ref: LetterRef): Promise<void> {
+  await withInbox(client, async () => {
+    if (String(client.mailbox && client.mailbox.uidValidity) !== ref.uidValidity) throw new MailFailure('letter-gone');
+    await client.messageFlagsAdd(String(ref.uid), ['\\Seen'], { uid: true });
+  });
+}
+
+/**
+ * One connection per account, opened on first use and closed after 30 s without an operation.
+ * Operations run one at a time, in the order asked. Aborting an operation closes the connection,
+ * which is the only way to stop imapflow mid-command; the next operation connects again.
+ */
+export interface Session {
+  run<T>(op: (client: ImapFlow) => Promise<T>, signal?: AbortSignal): Promise<T>;
+  close(): Promise<void>;
+}
+
+export function createSession(server: ServerSettings, password: string, options: ConnectOptions = {}): Session {
+  let client: ImapFlow | null = null;
+  let queue: Promise<unknown> = Promise.resolve();
+  let idle: ReturnType<typeof setTimeout> | undefined;
+
+  const drop = (c: ImapFlow) => {
+    if (client === c) client = null;
+    c.close();
+  };
+
+  const connected = async (): Promise<ImapFlow> => {
+    if (client?.usable) return client;
+    if (client) drop(client);
+    const c = createClient(server, password, options);
+    c.on('error', () => drop(c)); // a dropped socket after connect; the next operation reconnects
+    c.on('close', () => {
+      if (client === c) client = null;
+    });
+    client = c;
+    try {
+      await c.connect();
+    } catch (err) {
+      drop(c);
+      throw err;
+    }
+    return c;
+  };
+
+  const exec = async <T>(op: (client: ImapFlow) => Promise<T>, signal?: AbortSignal): Promise<T> => {
+    clearTimeout(idle);
+    if (signal?.aborted) throw new MailFailure('cancelled');
+    let c: ImapFlow | null = null;
+    const abort = () => {
+      if (c) drop(c);
+      else if (client) drop(client);
+    };
+    signal?.addEventListener('abort', abort, { once: true });
+    try {
+      c = await connected();
+      return await op(c);
+    } catch (err) {
+      if (signal?.aborted) throw new MailFailure('cancelled');
+      throw err;
+    } finally {
+      signal?.removeEventListener('abort', abort);
+      idle = setTimeout(() => {
+        const last = client;
+        client = null;
+        if (last?.usable) last.logout().catch(() => last.close());
+        else last?.close();
+      }, IDLE_LOGOUT_MS);
+      idle.unref?.();
+    }
+  };
+
+  return {
+    run: (op, signal) => {
+      const result = queue.then(() => exec(op, signal));
+      queue = result.catch(() => undefined);
+      return result;
+    },
+    close: async () => {
+      clearTimeout(idle);
+      await queue;
+      const last = client;
+      client = null;
+      if (last?.usable) await last.logout().catch(() => last.close());
+      else last?.close();
+    },
+  };
+}
