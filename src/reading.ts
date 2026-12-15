@@ -264,6 +264,7 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
       fetch: { part: (part) => host.picture(letter, part), remote: host.remotePicture },
       found,
       printed: shown.kind === 'printed',
+      reversed: shown.kind === 'printed' && !!sanitised?.reversed,
       slots,
       offer,
       after,

@@ -25,6 +25,7 @@ import { startSmtpServer } from './smtp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SAMPLES = path.resolve(HERE, '../picture-samples/source');
+const HTML_SAMPLES = path.resolve(HERE, '../html-samples');
 const HOST = '127.0.0.1';
 import { OAUTH_USER, USER } from './users.mjs';
 export { OAUTH_USER, USER };
@@ -277,6 +278,47 @@ async function fileLetters() {
 export const FILE_LETTERS = 5;
 
 /** Appends the seeded inbox, oldest first, to any IMAP server over TLS on the loopback. */
+// ---- the HTML letters of step 8, built at seed time from tools/html-samples/emails
+
+/** The eight HTML letters of "Fixtures and tests" in step 8, oldest first. */
+async function htmlLetters({ canary, pictures }) {
+  const read = (name) => readFile(path.join(HTML_SAMPLES, 'emails', `${name}.html`), 'utf8');
+  const remote = (text) =>
+    text
+      .replaceAll('{{CANARY}}', `http://${HOST}:${canary}`)
+      .replaceAll('https://track.northwind.example/', `http://${HOST}:${canary}/`)
+      .replace(/https:\/\/(img\.northwind|cdn\.volna)\.example\//g, `http://${HOST}:${pictures}/`);
+  const [newsletter, receipt, notification, dark, rtl, personal, hostile, shield] = await Promise.all([
+    ...['newsletter', 'receipt', 'notification', 'dark', 'rtl', 'personal', 'hostile'].map(read),
+    readFile(path.join(HTML_SAMPLES, 'source', 'shield.png')),
+  ]);
+  const html = (body) => leaf({ type: 'text/html', body: remote(body) });
+  const plain = (body) => leaf({ type: 'text/plain', body });
+  const long = newsletter.replace(/<!--row-->[^]*<!--\/row-->/, (row) => row.repeat(40));
+  return {
+    'html-newsletter': letter('html-newsletter', 'Northwind Coffee <news@northwind.example>', 'The winter roast is here', multipart('alternative', [
+      plain('The winter roast is here.\r\n\r\nDark, slow and a little smoky. The first bag ships free until Sunday.\r\n\r\nOrder it: https://northwind.example/winter\r\n'),
+      html(newsletter),
+    ])),
+    'html-receipt': letter('html-receipt', 'Papermill & Sons <orders@papermill.example>', 'Your receipt 2026-118-4471', html(receipt)),
+    'html-notification': letter('html-notification', 'Harbor <no-reply@harbor.example>', 'A new sign-in to your account', multipart('alternative', [
+      plain('Someone signed in to your Harbor account from a new device. If it was not you, change your password.\r\n'),
+      multipart('related', [html(notification), leaf({ type: 'image/png', name: 'shield.png', body: shield, disposition: 'inline', cid: 'shield@harbor' })]),
+    ])),
+    'html-dark': letter('html-dark', '=?utf-8?B?' + Buffer.from('Волна').toString('base64') + '?= <hello@volna.example>', '=?utf-8?B?' + Buffer.from('Ваш вечерний плейлист готов').toString('base64') + '?=', html(dark)),
+    'html-rtl': letter('html-rtl', '=?utf-8?B?' + Buffer.from('עיריית חיפה').toString('base64') + '?= <water@haifa.example>', '=?utf-8?B?' + Buffer.from('חשבון המים שלך מוכן').toString('base64') + '?=', multipart('alternative', [
+      plain('חשבון המים שלך מוכן. אפשר לשלם באתר העירייה.\r\n'),
+      html(rtl),
+    ])),
+    'html-personal': letter('html-personal', 'Miriam Halevi <miriam@example.org>', 'Re: Thursday', multipart('alternative', [
+      plain('Hi David,\r\n\r\nThursday works for me. Shall we say *seven* at the usual place? I will bring the book I told you about.\r\n\r\nMiriam\r\n\r\nOn Mon, 14 Dec 2026 at 10:02, David Levy <david@example.com> wrote:\r\n> Are you free on Thursday?\r\n'),
+      html(personal),
+    ])),
+    'html-hostile-look': letter('html-hostile-look', 'Scriptorium Security <security@evil.example>', 'Act now', html(hostile)),
+    'html-long': letter('html-long', 'Northwind Coffee <news@northwind.example>', 'Everything in the shop this winter', html(long)),
+  };
+}
+
 export async function seed({ port, canary, pictures = 1981, host = HOST, username = USER.username, password = USER.password }) {
   const client = new ImapFlow({
     host,
@@ -291,12 +333,18 @@ export async function seed({ port, canary, pictures = 1981, host = HOST, usernam
   try {
     for (let i = 0; i < FILLERS; i++) await client.append('INBOX', filler(i), [], new Date(Date.UTC(2026, 10, 1, 12, i)));
     let minute = 0;
+    // older than the picture letters, so the newest 30 stay what the tests of steps 3 to 7 expect
+    for (const raw of Object.values(await htmlLetters({ canary, pictures }))) {
+      await client.append('INBOX', Buffer.from(raw), [], new Date(Date.UTC(2026, 11, 5, 10, minute++)));
+    }
+    minute = 0;
     for (const raw of Object.values(await pictureLetters({ canary, pictures }))) {
       await client.append('INBOX', Buffer.from(raw), [], new Date(Date.UTC(2026, 11, 6, 10, minute++)));
     }
     for (const raw of Object.values(await fileLetters())) {
       await client.append('INBOX', Buffer.from(raw), [], new Date(Date.UTC(2026, 11, 6, 10, minute++)));
     }
+
     minute = 0;
     for (const name of FIXTURES) {
       const raw = (await readFile(path.join(HERE, 'fixtures', `${name}.eml`))).toString('latin1');
@@ -374,7 +422,8 @@ export async function startTestServer({
       return void res.end();
     }
     try {
-      const bytes = await readFile(path.join(SAMPLES, path.basename(name)));
+      const file = path.basename(name);
+      const bytes = await readFile(path.join(SAMPLES, file)).catch(() => readFile(path.join(HTML_SAMPLES, 'source', file)));
       res.writeHead(200, { 'content-type': 'application/octet-stream' }).end(bytes);
     } catch {
       res.writeHead(404).end();

@@ -977,6 +977,12 @@ body.pointing {
 
 #letter .body.printed .plate-view {
   display: block;
+  width: 100%;
+}
+
+#letter .body.printed .plate-view img {
+  width: 100%;
+  height: auto;
 }
 
 /* ---- a picture in its own colours, flat above the scene */

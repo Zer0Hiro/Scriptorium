@@ -58,14 +58,14 @@ describe('the inbox', () => {
     inbox = await using(createSession(t.settings(), { kind: 'password', password: USER.password }), (s) => s.run(readInbox));
   });
 
-  it('holds the newest 30 of 65, newest first, with the totals', () => {
+  it('holds the newest 30 of 73, newest first, with the totals', () => {
     assert.equal(inbox.letters.length, 30);
-    assert.equal(inbox.total, 65);
-    assert.equal(inbox.unseen, 64);
+    assert.equal(inbox.total, 73);
+    assert.equal(inbox.unseen, 72);
     assert.equal(inbox.letters[0]!.subject, 'You have read this one');
     const uids = inbox.letters.map((l) => l.uid);
     assert.deepEqual(uids, [...uids].sort((a, b) => b - a));
-    assert.equal(inbox.letters.at(-1)!.subject, 'Short note 36');
+    assert.equal(inbox.letters.at(-1)!.subject, 'Ваш вечерний плейлист готов');
   });
 
   it('gives the watch a mark one above its highest UID', () => {
@@ -160,6 +160,55 @@ describe('letter bodies', () => {
     const ref = { box: 'inbox' as const, uidValidity: inbox.letters[0]!.uidValidity, uid: 9999 };
     await assert.rejects(session.run((c) => readBody(c, 'INBOX', ref)), { kind: 'letter-gone' });
     await assert.rejects(session.run((c) => readBody(c, 'INBOX', { ...ref, uid: inbox.letters[0]!.uid, uidValidity: '777' })), { kind: 'letter-gone' });
+  });
+});
+
+describe('the forms of an HTML letter', () => {
+  const t = withServer();
+  let session: Session;
+  let letters: LetterSummary[];
+  before(async () => {
+    session = createSession(t.settings(), { kind: 'password', password: USER.password });
+    const first = await session.run((c) => readPage(c, 'INBOX', 'inbox', null));
+    const second = await session.run((c) => readPage(c, 'INBOX', 'inbox', first.letters.at(-1)!));
+    letters = [...first.letters, ...second.letters];
+  });
+  after(() => session.close());
+  const body = (subject: string) => {
+    const letter = letters.find((l) => l.subject === subject);
+    assert.ok(letter, `no letter "${subject}"`);
+    return session.run((c) => readBody(c, 'INBOX', letter));
+  };
+
+  it('gives both parts of html-newsletter', async () => {
+    const { content } = await body('The winter roast is here');
+    assert.match(content.text ?? '', /winter roast is here/);
+    assert.match(content.html ?? '', /<table/);
+  });
+
+  it('gives the HTML alone for html-receipt', async () => {
+    const { content } = await body('Your receipt 2026-118-4471');
+    assert.equal(content.text, null);
+    assert.match(content.html ?? '', /<table/);
+  });
+
+  it('gives the text alone for plain-english', async () => {
+    const { content } = await body('The lamp oil has arrived');
+    assert.notEqual(content.text, null);
+    assert.equal(content.html, null);
+  });
+
+  it('gives no text for a plain part of white space', async () => {
+    const raw = [
+      'From: Somebody <somebody@scriptorium.test>', 'To: alice@scriptorium.test', 'Subject: Blank words', 'MIME-Version: 1.0',
+      'Content-Type: multipart/alternative; boundary="b"', '', '--b', 'Content-Type: text/plain; charset=utf-8', '', ' \r\n\t\r\n',
+      '--b', 'Content-Type: text/html; charset=utf-8', '', '<p>Only here.</p>', '--b--', '',
+    ].join('\r\n');
+    await elsewhere(t.server().port, (c: ImapFlow) => c.append('INBOX', raw));
+    const inbox = await session.run(readInbox);
+    const { content } = await session.run((c) => readBody(c, 'INBOX', bySubject(inbox, 'Blank words')));
+    assert.equal(content.text, null);
+    assert.match(content.html ?? '', /Only here/);
   });
 });
 

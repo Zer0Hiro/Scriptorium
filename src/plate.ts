@@ -3,6 +3,8 @@
 // with no DOM: the plate worker imports them and nothing else. tools/picture-samples/plate.js is the
 // reference; plate.test.ts holds the two to the same bytes.
 
+import { luma } from './print.ts'; // .ts: node --test reads this file too
+
 const INK = [66, 38, 15] as const; // #42260f, a little warmer than the writing ink
 const MAX_DENSITY = 0.86;
 const GAMMA = 1.1;
@@ -80,8 +82,40 @@ export function printPlate(data: Uint8ClampedArray, width: number, height: numbe
   return data;
 }
 
-/** The size a picture has on the 1080 px page: never wider than the text column or taller than about a page. */
-export function plateSize(naturalWidth: number, naturalHeight: number): { width: number; height: number } {
-  const k = Math.min(MAIL_TO_PAGE, PAGE_WIDTH / naturalWidth, PAGE_HEIGHT / naturalHeight);
+/**
+ * The size a picture has on the 1080 px page: never wider than the text column or taller than about a page.
+ * In a printed letter, `declared` (the width the sender gave the img) stands in for the natural width, and
+ * `room` (the inner width of the element it stands in) is the most it may take.
+ */
+export function plateSize(naturalWidth: number, naturalHeight: number, declared: number | null = null, room: number | null = null): { width: number; height: number } {
+  const wide = Math.min(PAGE_WIDTH, room ?? PAGE_WIDTH, (declared ?? naturalWidth) * MAIL_TO_PAGE);
+  const k = Math.min(wide / naturalWidth, PAGE_HEIGHT / naturalHeight);
   return { width: Math.max(1, Math.round(naturalWidth * k)), height: Math.max(1, Math.round(naturalHeight * k)) };
+}
+
+/** A cut-out picture: more than a twentieth of its pixels are mostly clear. A logo on nothing. */
+export function cutOut(data: Uint8ClampedArray, width: number, height: number): boolean {
+  let clear = 0;
+  for (let i = 3; i < width * height * 4; i += 4) if (data[i]! < 128) clear++;
+  return clear > (width * height) / 20;
+}
+
+/**
+ * A plate for a cut-out picture the sender set on a dark ground, where printPlate (the picture laid on
+ * white) would print a white logo as nothing. The picture is laid on black. `paper` true: the ground is
+ * still dark here, so where the picture is light there is paper, which the multiply turns into bare
+ * parchment. `paper` false: the letter is printed reversed and the ground is bare, so the light is ink.
+ * No grain and no edge: a logo is line work.
+ */
+export function printCutOut(data: Uint8ClampedArray, width: number, height: number, paper: boolean): Uint8ClampedArray {
+  for (let i = 0; i < width * height * 4; i += 4) {
+    const a = data[i + 3]! / 255;
+    const tone = luma([data[i]! * a, data[i + 1]! * a, data[i + 2]! * a]);
+    const [r, g, b] = paper ? [255, 255, 255] : INK;
+    data[i] = r;
+    data[i + 1] = g;
+    data[i + 2] = b;
+    data[i + 3] = Math.round(255 * (paper ? Math.min(1, tone * 1.05) : MAX_DENSITY * tone ** (1 / GAMMA) * a + 0));
+  }
+  return data;
 }

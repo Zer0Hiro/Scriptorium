@@ -304,7 +304,7 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     play: (name) => env.play(name),
     failed,
   });
-  const pictures = mountPictures(env.pictureDialog, files);
+  const pictures = mountPictures(env.pictureDialog, files, (href) => void mail.openLink(href));
   const reading: Reading = mountReading(env.letterBox, env.readingBar, {
     pictures,
     files,

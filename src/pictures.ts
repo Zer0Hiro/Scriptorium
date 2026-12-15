@@ -15,7 +15,11 @@ export const REMOTE_PICTURES = true;
 
 const PARTS_AT_ONCE = 12;
 const REMOTE_MAX = 20;
+/** A shop's printed letter has this many. */
+const REMOTE_MAX_PRINTED = 40;
 const SMALLEST = 48;
+/** In a printed letter an icon is part of the layout: only a spacer goes. */
+const SMALLEST_PRINTED = 8;
 const MEMORY_MAX = 150 * 1024 * 1024;
 const CAPTION_MAX = 120;
 
@@ -34,6 +38,8 @@ export interface LetterView {
   readonly found: readonly FoundPicture[];
   /** The letter is printed: its pictures stand at their places in the layout, with no caption. */
   readonly printed: boolean;
+  /** The printed letter is reversed: a cut-out picture on a dark ground is printed in ink. */
+  readonly reversed: boolean;
   /** Where each found picture stands, by slot number. */
   readonly slots: ReadonlyMap<number, HTMLElement>;
   /** At the top of the body: the offer of remote pictures. */
@@ -62,6 +68,12 @@ interface Entry {
   readonly name: string;
   readonly caption: string;
   readonly declaredWidth: number | null;
+  /** It stands in the layout of a printed letter: a plate alone, sized to its room. */
+  readonly printed: boolean;
+  /** The plate of printCutOut, for a cut-out picture the sender set on a dark ground. */
+  readonly cut: 'paper' | 'ink' | null;
+  /** Where the link that held this picture alone went. */
+  readonly link: string | null;
   readonly place: HTMLElement;
   state: State;
   plate: { width: number; height: number; ms: number } | null;
@@ -117,7 +129,15 @@ export interface Pictures {
   };
 }
 
-export function mountPictures(dialog: HTMLElement, files: Files): Pictures {
+const hostOf = (href: string): string | null => {
+  try {
+    return new URL(href).host || null;
+  } catch {
+    return null;
+  }
+};
+
+export function mountPictures(dialog: HTMLElement, files: Files, openLink: (href: string) => void): Pictures {
   let remoteAllowed = REMOTE_PICTURES;
   const memory = new Map<string, LetterMemory>();
   let current: { view: LetterView; entries: Entry[]; shown: Entry[]; limit: number } | null = null;
@@ -132,12 +152,12 @@ export function mountPictures(dialog: HTMLElement, files: Files): Pictures {
   const replies = new Map<number, (reply: PlateReply) => void>();
   let baking: Promise<unknown> = Promise.resolve();
   /** One at a time, so decoding never holds more than one picture's memory. */
-  const bake = (picture: Picture, width: number, height: number): Promise<PlateReply> => {
-    const turn = baking.then(() => bakeNow(picture, width, height));
+  const bake = (picture: Picture, width: number, height: number, cut: PlateRequest['cut']): Promise<PlateReply> => {
+    const turn = baking.then(() => bakeNow(picture, width, height, cut));
     baking = turn;
     return turn;
   };
-  const bakeNow = (picture: Picture, width: number, height: number): Promise<PlateReply> => {
+  const bakeNow = (picture: Picture, width: number, height: number, cut: PlateRequest['cut']): Promise<PlateReply> => {
     if (workerBroken) return Promise.resolve({ id: -1, ok: false });
     if (!worker) {
       worker = new Worker(new URL('./plate.worker.ts', import.meta.url), { type: 'module' });
@@ -156,7 +176,7 @@ export function mountPictures(dialog: HTMLElement, files: Files): Pictures {
     // handed over, not copied: main's bytes are used once, and the worker makes the original's Blob
     const whole = picture.data.byteOffset === 0 && picture.data.byteLength === picture.data.buffer.byteLength;
     const bytes = whole ? picture.data.buffer : picture.data.slice().buffer;
-    const request: PlateRequest = { id, bytes, type: picture.type, width, height };
+    const request: PlateRequest = { id, bytes, type: picture.type, width, height, cut };
     return new Promise((resolve) => {
       replies.set(id, resolve);
       worker!.postMessage(request, [bytes]);
@@ -188,10 +208,11 @@ export function mountPictures(dialog: HTMLElement, files: Files): Pictures {
 
   // ---- the plate on the page
   const figureFor = (entry: Entry, baked: Extract<Baked, { kind: 'plate' }>, url: string): HTMLElement => {
-    const figure = el('figure', 'plate');
     const button = el('button', 'plate-view');
+    // in a printed letter the plate stands alone, with no figure and no caption
+    const figure = entry.printed ? button : el('figure', 'plate');
     button.type = 'button';
-    button.setAttribute('aria-label', `Picture: ${entry.caption || entry.name}. Show it in its own colours.`);
+    button.setAttribute('aria-label', entry.printed && !entry.caption ? 'Picture.' : `Picture: ${entry.caption || entry.name}. Show it in its own colours.`);
     const img = el('img');
     img.src = url;
     img.width = baked.width;
@@ -204,6 +225,7 @@ export function mountPictures(dialog: HTMLElement, files: Files): Pictures {
       const owner = owners.get(figure);
       if (owner) openOriginal(owner);
     });
+    if (figure === button) return button;
     figure.append(button);
     if (entry.caption) figure.append(el('figcaption', '', entry.caption));
     return figure;
@@ -218,7 +240,7 @@ export function mountPictures(dialog: HTMLElement, files: Files): Pictures {
     }
     if (baked.kind === 'failed') {
       entry.state = 'failed';
-      entry.place.remove();
+      if (!entry.printed) entry.place.remove(); // in a printed letter the place and its words stay: nothing moves
       return;
     }
     const m = remember(current.view.key);
@@ -248,20 +270,34 @@ export function mountPictures(dialog: HTMLElement, files: Files): Pictures {
     if (!result.ok) {
       if (result.error.kind === 'cancelled') return { kind: 'failed', why: 'cancelled' }; // not kept: try again next time
       baked = { kind: 'failed', why: result.error.kind };
-    } else if (result.value.width < SMALLEST || result.value.height < SMALLEST) {
+    } else if (Math.min(result.value.width, result.value.height) < (entry.printed ? SMALLEST_PRINTED : SMALLEST)) {
       baked = { kind: 'dropped' }; // an icon, a spacer or a tracking pixel
     } else {
       const picture = result.value;
-      // in an HTML letter a declared width stands in for the natural one, with the picture's own proportions
-      const w = entry.declaredWidth ?? picture.width;
-      const size = plateSize(w, (w * picture.height) / picture.width);
-      const reply = await bake(picture, size.width, size.height);
+      let size: { width: number; height: number };
+      if (entry.printed) size = plateSize(picture.width, picture.height, entry.declaredWidth, roomOf(entry.place));
+      else {
+        // in an HTML letter a declared width stands in for the natural one, with the picture's own proportions
+        const w = entry.declaredWidth ?? picture.width;
+        size = plateSize(w, (w * picture.height) / picture.width);
+      }
+      const reply = await bake(picture, size.width, size.height, entry.cut);
       baked = reply.ok ? { kind: 'plate', original: reply.original, plate: reply.plate, width: size.width, height: size.height, ms: reply.ms } : { kind: 'failed', why: 'worker' };
     }
     m.baked.set(entry.fetchKey, baked);
     trim();
     return baked;
   }
+
+  /** The inner width of the block a printed picture stands in: the most its plate may take. */
+  const roomOf = (place: HTMLElement): number | null => {
+    let box = place.parentElement;
+    while (box && getComputedStyle(box).display === 'inline') box = box.parentElement;
+    if (!box) return null;
+    const style = getComputedStyle(box);
+    const inner = box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    return inner > 0 ? Math.floor(inner) : null;
+  };
 
   const sentence = (entry: Entry, why: MailErrorKind | 'worker') => {
     if (why === 'not-a-picture' || why === 'worker') return `${entry.name} is not a picture Scriptorium can show.`;
@@ -397,9 +433,14 @@ export function mountPictures(dialog: HTMLElement, files: Files): Pictures {
     const entry = viewing && current?.shown[viewing.index];
     if (current && entry?.source.kind === 'part') void files.save(current.view.letter, entry.source.part.part, entry.source.part.name);
   });
+  // a picture that was a link and nothing else: the link is followed from here
+  const follow = button('Follow the link', () => {
+    const entry = viewing && current?.shown[viewing.index];
+    if (entry?.link) openLink(entry.link);
+  });
   const savedNote = el('p', 'caption saved-note');
   const bar = el('div', 'bar');
-  bar.append(counter, previous, next, save, back);
+  bar.append(counter, previous, next, save, follow, back);
   dialog.append(frame, caption, savedNote, bar);
   /** The Save button and the line under the caption, for the picture in view. */
   const showSaving = () => {
@@ -435,6 +476,9 @@ export function mountPictures(dialog: HTMLElement, files: Files): Pictures {
     previous.disabled = index === 0;
     next.disabled = index === current.shown.length - 1;
     showSaving();
+    const host = entry.link ? hostOf(entry.link) : null;
+    follow.hidden = !host;
+    follow.textContent = host ? `Follow the link [${host}]` : 'Follow the link';
     // an animated picture plays here, unless motion is reduced: then its first frame, on a canvas
     if (reduced.matches && (baked.original.type === 'image/gif' || baked.original.type === 'image/webp')) {
       const bitmap = await createImageBitmap(baked.original);
@@ -487,7 +531,7 @@ export function mountPictures(dialog: HTMLElement, files: Files): Pictures {
     else if (e.key === 'ArrowRight') step(1);
     else if (e.key === 'Tab') {
       // focus stays inside the dialog
-      const stops = [previous, next, save, back].filter((b) => !b.disabled && !b.hidden);
+      const stops = [previous, next, save, follow, back].filter((b) => !b.disabled && !b.hidden);
       const at = stops.indexOf(document.activeElement as HTMLButtonElement);
       const to = (at + (e.shiftKey ? -1 : 1) + stops.length) % stops.length;
       stops[to]?.focus();
@@ -501,6 +545,10 @@ export function mountPictures(dialog: HTMLElement, files: Files): Pictures {
     const used = new Set<string>();
     const byCid = new Map(view.body.pictures.filter((p) => p.cid).map((p) => [p.cid!.toLowerCase(), p]));
     const inPlace: Entry[] = [];
+    const printedAs = (f: FoundPicture) =>
+      view.printed
+        ? { printed: true, cut: f.on === 'dark' ? (view.reversed ? ('ink' as const) : ('paper' as const)) : null, link: f.link }
+        : { printed: false, cut: null, link: null };
     const remoteAddresses = new Set<string>();
     let droppedRemote = 0;
     for (const f of view.found) {
@@ -514,25 +562,25 @@ export function mountPictures(dialog: HTMLElement, files: Files): Pictures {
           continue;
         }
         used.add(part.part);
-        inPlace.push({ index: inPlace.length, fetchKey: `part:${part.part}`, source: { kind: 'part', part }, name: part.name, caption: alt, declaredWidth: f.width, place: slot, state: 'waiting', plate: null });
+        inPlace.push({ index: inPlace.length, fetchKey: `part:${part.part}`, source: { kind: 'part', part }, name: part.name, caption: alt, declaredWidth: f.width, ...printedAs(f), place: slot, state: 'waiting', plate: null });
       } else {
-        if (!remoteAddresses.has(f.source.url) && remoteAddresses.size >= REMOTE_MAX) {
+        if (!remoteAddresses.has(f.source.url) && remoteAddresses.size >= (view.printed ? REMOTE_MAX_PRINTED : REMOTE_MAX)) {
           droppedRemote++;
           slot.remove();
           continue;
         }
         remoteAddresses.add(f.source.url);
-        inPlace.push({ index: inPlace.length, fetchKey: f.source.url, source: { kind: 'remote', url: f.source.url }, name: f.source.url, caption: alt, declaredWidth: f.width, place: slot, state: 'waiting', plate: null });
+        inPlace.push({ index: inPlace.length, fetchKey: f.source.url, source: { kind: 'remote', url: f.source.url }, name: f.source.url, caption: alt, declaredWidth: f.width, ...printedAs(f), place: slot, state: 'waiting', plate: null });
       }
-      // the declared size holds its space from the start
-      if (f.width && f.height) slot.style.height = `${plateSize(f.width, f.height).height}px`;
+      // the declared size holds its space from the start; a printed slot already has it, from the sanitiser
+      if (f.width && f.height && !view.printed) slot.style.height = `${plateSize(f.width, f.height).height}px`;
     }
     const trailing = view.body.pictures
       .filter((p) => !used.has(p.part))
       .map((part, i): Entry => {
         const holder = el('div', 'picture-slot');
         view.after.append(holder);
-        return { index: inPlace.length + i, fetchKey: `part:${part.part}`, source: { kind: 'part', part }, name: part.name, caption: part.name.slice(0, CAPTION_MAX), declaredWidth: null, place: holder, state: 'waiting', plate: null };
+        return { index: inPlace.length + i, fetchKey: `part:${part.part}`, source: { kind: 'part', part }, name: part.name, caption: part.name.slice(0, CAPTION_MAX), declaredWidth: null, printed: false, cut: null, link: null, place: holder, state: 'waiting', plate: null };
       });
     const all = [...inPlace, ...trailing];
     return {
