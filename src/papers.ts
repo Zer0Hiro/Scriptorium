@@ -13,6 +13,9 @@ const WAIT_MS = 10_000;
 const DOUBLE_CLICK_MS = 600;
 const SAVE_AFTER_MS = 1_000;
 const SHEET_AFTER_MS = 350;
+/** The pigeon leaves by the window on the right, after the fold's pat and the fresh sheet. */
+const PIGEON_AFTER_MS = 600;
+const PIGEON_PAN = 0.5;
 const HELD_MS = 10_000;
 
 /** The seal: at rest, or warm on the page's paper until `leavesAt` (Date.now() clock). */
@@ -36,7 +39,7 @@ export interface PapersHost {
   readonly expired: (error: MailError) => void;
   readonly breakSeal: () => void;
   readonly say: Say;
-  readonly play: (name: SoundName) => void;
+  readonly play: (name: SoundName, pan?: number) => void;
   readonly failed: () => void;
   readonly reducedMotion: () => boolean;
   /** Everyone written to in this session, for the suggestions. */
@@ -246,6 +249,8 @@ export function mountPapers(host: PapersHost): Papers {
     host.play('letter-close');
     clearPage();
     if (!host.reducedMotion()) setTimeout(() => host.play('sheet'), SHEET_AFTER_MS);
+    // at the leaving, never at the late `sent` event: that can come an hour or a launch later
+    setTimeout(() => host.play('pigeon', PIGEON_PAN), PIGEON_AFTER_MS);
     host.say('The letter is on its way.');
     if (host.onDraft()) heading.focus('body');
   };

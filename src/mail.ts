@@ -265,7 +265,7 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     expired: (error) => expire(error),
     breakSeal: env.breakSeal,
     say: env.say,
-    play: (name) => env.play(name),
+    play: (name, pan) => env.play(name, pan),
     failed,
     reducedMotion: env.reducedMotion,
     wroteTo: (people) => env.contacts.add(people, Date.now()),
