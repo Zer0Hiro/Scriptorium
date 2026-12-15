@@ -34,3 +34,4 @@ electronFuses:
   enableNodeOptionsEnvironmentVariable: false
   enableNodeCliInspectArguments: false
   onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
