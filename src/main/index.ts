@@ -10,21 +10,32 @@ import { kicksFor, type Reading } from './tick.ts';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** The built renderer, served as app://bundle/. */
 const ROOT = path.resolve(HERE, '../dist');
-const DEV_URL = process.env['VITE_DEV_SERVER_URL'];
+// An installed app never runs in dev mode, whatever its environment says: the dev hooks, F12 and
+// the mock sign-in rows exist only for runs from the source.
+const DEV_URL = app.isPackaged ? undefined : process.env['VITE_DEV_SERVER_URL'];
 const PAGE_ORIGINS = ['app://bundle/', ...(DEV_URL ? [new URL(DEV_URL).origin + '/'] : [])];
-
-// The Google client ID and secret, until Google has verified the app. A missing file is not an error.
-try {
-  process.loadEnvFile(path.join(app.getAppPath(), '.env.local'));
-} catch {
-  // no .env.local: Gmail offers the app password alone
-}
 
 const userData = process.env['SCRIPTORIUM_USER_DATA'];
 if (userData) app.setPath('userData', userData);
+// A run from the source never opens the installed app's profile: a dev build with a new file
+// format must not touch the owner's real accounts and papers.
+else if (!app.isPackaged) app.setPath('userData', path.join(app.getPath('appData'), 'Scriptorium-dev'));
 // where saved attachments go; the checks point it at a folder of their own
 const downloads = process.env['SCRIPTORIUM_DOWNLOADS'];
 if (downloads) app.setPath('downloads', downloads);
+
+// The Google client ID and secret, until Google has verified the app. A missing file is not an error.
+// From the source they are in .env.local; an installed app reads them from its profile, since the
+// archive holds no .env file.
+try {
+  process.loadEnvFile(
+    app.isPackaged
+      ? path.join(app.getPath('userData'), 'google-client.env')
+      : path.join(app.getAppPath(), '.env.local'),
+  );
+} catch {
+  // no file: Gmail offers the app password alone
+}
 
 // Chromium picks the keyring from the desktop's name and does not know Hyprland and its kin,
 // so it falls back to a hard-coded key. Ask for the Secret Service unless the user chose a store.
