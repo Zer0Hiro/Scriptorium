@@ -2,7 +2,7 @@
 // folders 0700 and files 0600. A file's name on disk is its id; its real name is in the paper and
 // nowhere else. No electron imports: the outbox and the handlers pass the sources in.
 import { randomUUID } from 'node:crypto';
-import { createReadStream, lstatSync } from 'node:fs';
+import { createReadStream, lstatSync, statSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -33,6 +33,16 @@ export interface EnclosureStore {
 }
 
 const NEVER = new AbortController().signal;
+
+/** What a file that did not fit would have weighed, for the sentence: known for bytes and for a file on disk. */
+const sizeOf = (source: Source): { bytes?: number } => {
+  if (source.kind === 'bytes') return { bytes: source.data.byteLength };
+  if (source.kind === 'path') {
+    const stat = statSync(source.path, { throwIfNoEntry: false });
+    if (stat?.isFile() && stat.size > 0) return { bytes: stat.size };
+  }
+  return {};
+};
 
 /** The name the paper will show: cleaned, from the page's word or the file's own. */
 const nameOf = (source: Source) => (source.kind === 'path' ? fileName(path.basename(source.path)) : source.kind === 'bytes' ? fileName(source.name) : source.name);
@@ -74,7 +84,7 @@ export function createEnclosureStore(root: string): EnclosureStore {
           const room = ENCLOSURES_MAX.bytes - used();
           const stream = await open(source, room).catch(() => 'unreadable' as const);
           if (typeof stream === 'string') {
-            left.push({ name, why: stream });
+            left.push(stream === 'too-large' ? { name, why: stream, ...sizeOf(source) } : { name, why: stream });
             continue;
           }
           const id = randomUUID() as EnclosureId;
@@ -84,7 +94,8 @@ export function createEnclosureStore(root: string): EnclosureStore {
             added.push({ id, name, bytes: written.bytes });
           } catch (err) {
             if (signal.aborted || (err instanceof FileFailure && err.kind === 'cancelled')) throw new FileFailure('cancelled');
-            left.push({ name, why: err instanceof FileFailure && err.kind === 'file-too-large' ? 'too-large' : 'unreadable' });
+            if (err instanceof FileFailure && err.kind === 'file-too-large') left.push({ name, why: 'too-large', ...sizeOf(source) });
+            else left.push({ name, why: 'unreadable' });
           }
         }
       } catch (err) {

@@ -40,13 +40,13 @@ test('the 21st file and the byte past 20,000,000 are left out, and a smaller fil
   const small = (i: number) => ({ kind: 'bytes' as const, name: `n${i}.txt`, data: new Uint8Array([i]) });
   const big = { kind: 'bytes' as const, name: 'big.bin', data: new Uint8Array(ENCLOSURES_MAX.bytes - 10) };
   const first = await store.add(P, [], [big, { kind: 'bytes', name: 'over.bin', data: new Uint8Array(11) }, small(1)]);
-  assert.deepEqual(first.left, [{ name: 'over.bin', why: 'too-large' }]);
+  assert.deepEqual(first.left, [{ name: 'over.bin', why: 'too-large', bytes: 11 }]);
   assert.deepEqual(first.added.map((e) => e.name), ['big.bin', 'n1.txt']);
   // a file on the disk that passes the limit is read only as far as one byte past it
   const onDisk = path.join(dir, 'ten.bin');
   writeFileSync(onDisk, new Uint8Array(10));
   const second = await store.add(P, first.added, [{ kind: 'path', path: onDisk }, small(2)]);
-  assert.deepEqual(second.left, [{ name: 'ten.bin', why: 'too-large' }]);
+  assert.deepEqual(second.left, [{ name: 'ten.bin', why: 'too-large', bytes: 10 }]);
   assert.deepEqual(second.added.map((e) => e.name), ['n2.txt']);
   const many = await store.add('p2' as PaperId, [], Array.from({ length: 21 }, (_, i) => small(i)));
   assert.equal(many.added.length, ENCLOSURES_MAX.files);

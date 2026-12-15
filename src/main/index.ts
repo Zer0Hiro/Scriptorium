@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEV_BLOCKED, DEV_FLAG, DEV_HIDE, DEV_REMOTE_FETCHES } from '../shared/ipc.ts';
+import { DEV_BLOCKED, DEV_FLAG, DEV_HIDE, DEV_PICK, DEV_REMOTE_FETCHES } from '../shared/ipc.ts';
 import { registerMailHandlers, type MailHandlers } from './handlers.ts';
 import { kicksFor, type Reading } from './tick.ts';
 
@@ -197,6 +197,9 @@ function start(): void {
   if (DEV_URL) {
     ipcMain.handle(DEV_BLOCKED, (e) => (fromOurPage(e.senderFrame?.url) ? blocked() : 0));
     ipcMain.handle(DEV_REMOTE_FETCHES, (e) => (fromOurPage(e.senderFrame?.url) ? mail.remoteFetches() : 0));
+    ipcMain.handle(DEV_PICK, (e, paths: unknown) => {
+      if (fromOurPage(e.senderFrame?.url) && Array.isArray(paths) && paths.every((p) => typeof p === 'string')) mail.pick(paths as string[]);
+    });
   }
 
   const win = createWindow();

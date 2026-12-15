@@ -1,7 +1,7 @@
 // The bridge: one object on `window.mail`, one ipcRenderer.invoke per method.
 // Built into one self-contained CommonJS file: a sandboxed preload can require only `electron`.
 import { contextBridge, ipcRenderer } from 'electron';
-import { CHANNEL, DEV_BLOCKED, DEV_FLAG, DEV_HIDE, DEV_REMOTE_FETCHES, type MailApi, type MailEvent, type PaperEvent } from '../shared/ipc.ts';
+import { CHANNEL, DEV_BLOCKED, DEV_FLAG, DEV_HIDE, DEV_PICK, DEV_REMOTE_FETCHES, type MailApi, type MailEvent, type PaperEvent } from '../shared/ipc.ts';
 
 const mail: MailApi = {
   accounts: () => ipcRenderer.invoke(CHANNEL.accounts),
@@ -49,5 +49,6 @@ if (process.argv.includes(DEV_FLAG)) {
     blocked: (): Promise<number> => ipcRenderer.invoke(DEV_BLOCKED),
     remoteFetches: (): Promise<number> => ipcRenderer.invoke(DEV_REMOTE_FETCHES),
     hide: (seconds: number): Promise<void> => ipcRenderer.invoke(DEV_HIDE, seconds),
+    pick: (paths: string[]): Promise<void> => ipcRenderer.invoke(DEV_PICK, paths),
   });
 }

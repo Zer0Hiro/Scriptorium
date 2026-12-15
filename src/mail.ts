@@ -12,6 +12,7 @@ import type { Heading } from './heading';
 import type { Contacts } from './suggestions';
 import type { BoxControl, LetterPile, Sealer } from './objects';
 import type { Page } from './page';
+import { mountEnclosing } from './enclosing';
 import { mountPapers, type Papers } from './papers';
 import { answer, type Answer } from './reply';
 import { mountFiles } from './files';
@@ -229,6 +230,7 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     },
   });
 
+  const enclosing = mountEnclosing({ mail, papers: () => papers, say: env.say, play: (name) => env.play(name), failed });
   const papers: Papers = mountPapers({
     mail,
     heading: env.heading,
@@ -257,6 +259,8 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     failed,
     reducedMotion: env.reducedMotion,
     wroteTo: (people) => env.contacts.add(people, Date.now()),
+    showFiles: (list) => enclosing.show(list),
+    fetchingFiles: () => false,
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) papers.saveNow();
@@ -650,6 +654,9 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     filesDev: {
       get saved() {
         return files.dev.saved();
+      },
+      get enclosures() {
+        return papers.files();
       },
       limit: ENCLOSURES_MAX,
     },

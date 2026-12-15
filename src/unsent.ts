@@ -67,7 +67,9 @@ export function mountUnsent(group: HTMLElement, host: UnsentHost): Unsent {
       ...papers.map((paper) => {
         const row = document.createElement('li');
         const subject = paper.content.subject.trim();
-        const first = `${host.to(paper)}. ${subject ? subject.replace(/\.?$/, '.') : 'No subject.'}`;
+        const files = paper.enclosures.length;
+        const first =
+          `${host.to(paper)}. ${subject ? subject.replace(/\.?$/, '.') : 'No subject.'}` + (files === 0 ? '' : files === 1 ? ' 1 file.' : ` ${files} files.`);
         row.append(line(first));
         const s = paper.status;
         const buttons: HTMLButtonElement[] = [];

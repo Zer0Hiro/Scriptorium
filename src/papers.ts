@@ -4,7 +4,8 @@ import type { Say } from './desk';
 import type { Heading, FieldName } from './heading';
 import type { SealAnswer } from './objects';
 import { checkRecipients, PAPER_MAX, parseRecipients } from './shared/address';
-import type { AccountSummary, Correspondent, MailApi, MailError, Paper, PaperContent, PaperEvent, PaperId, Thread } from './shared/ipc';
+import { size } from './files';
+import type { AccountSummary, Correspondent, Enclosed, Enclosure, EnclosureId, MailApi, MailError, Paper, PaperContent, PaperEvent, PaperId, Result, Thread } from './shared/ipc';
 import type { SoundName } from './sound';
 import { mountUnsent } from './unsent';
 
@@ -40,6 +41,10 @@ export interface PapersHost {
   readonly reducedMotion: () => boolean;
   /** Everyone written to in this session, for the suggestions. */
   readonly wroteTo: (people: Correspondent[]) => void;
+  /** The files of the paper on the page, whenever they or the page change. */
+  readonly showFiles: (files: readonly Enclosure[]) => void;
+  /** Files of a forward are still coming. */
+  readonly fetchingFiles: () => boolean;
 }
 
 export interface Papers {
@@ -59,6 +64,13 @@ export interface Papers {
   readonly forgetAccount: () => void;
   /** How many papers are on this computer, for the account removal sentence. */
   readonly count: () => number;
+  /**
+   * Puts files with the paper on the page: saved first, so it has an id, even with four empty fields.
+   * A warm seal breaks, as an edit breaks it. Null when there is no account.
+   */
+  readonly enclose: (run: (id: PaperId) => Promise<Result<Enclosed>>) => Promise<Result<Enclosed> | null>;
+  readonly unenclose: (enclosure: EnclosureId) => Promise<Result<Paper> | null>;
+  readonly files: () => readonly Enclosure[];
   readonly dev: object;
 }
 
@@ -112,7 +124,11 @@ export function mountPapers(host: PapersHost): Papers {
     },
     home: host.home,
   });
+  const pageFiles = (): readonly Enclosure[] => (pageId ? (papers.get(pageId)?.enclosures ?? []) : []);
+  /** No words and no files: a sheet that is no paper. */
+  const blank = () => heading.isEmpty() && pageFiles().length === 0;
   const showUnsent = () => {
+    host.showFiles(pageFiles());
     const away = [...papers.values()].filter((p) => p.id !== pageId && !leaving.has(p.id));
     away.sort((a, b) => b.changed.localeCompare(a.changed));
     unsent.show(away);
@@ -125,12 +141,12 @@ export function mountPapers(host: PapersHost): Papers {
   };
 
   /** Saves the page: a sheet with four empty fields is no paper, and a paper that becomes empty is thrown away. */
-  const persist = (): Promise<PaperId | null> => {
+  const persist = (keep = false): Promise<PaperId | null> => {
     clearTimeout(saveTimer);
     saveTimer = 0;
     const account = host.account();
     const c = content();
-    const empty = heading.isEmpty();
+    const empty = !keep && blank();
     const on = sheet;
     saving = saving.then(async () => {
       if (!account) return null;
@@ -160,6 +176,7 @@ export function mountPapers(host: PapersHost): Papers {
     pageId = null;
     pageThread = null;
     heading.set({ to: '', cc: '', subject: '', text: '' });
+    host.showFiles([]);
   };
 
   /** Puts a paper on the page, the letter there saved and set aside first. */
@@ -174,7 +191,7 @@ export function mountPapers(host: PapersHost): Papers {
   };
 
   const setAside = (): boolean => {
-    if (heading.isEmpty()) return false;
+    if (blank()) return false;
     void persist();
     clearPage();
     return true;
@@ -246,7 +263,9 @@ export function mountPapers(host: PapersHost): Papers {
       return { kind: 'rock', sentence: 'Sign in before you send.' };
     }
     const c = content();
-    if (!c.text.trim() && !c.subject.trim()) return { kind: 'rock', sentence: 'Nothing to seal. The page is empty.' };
+    const files = pageFiles();
+    if (host.fetchingFiles()) return { kind: 'rock', sentence: 'The files are still on their way. Wait a moment.' };
+    if (!c.text.trim() && !c.subject.trim() && files.length === 0) return { kind: 'rock', sentence: 'Nothing to seal. The page is empty.' };
     if (c.text.length > PAPER_MAX.text || c.to.length > PAPER_MAX.line || c.cc.length > PAPER_MAX.line) {
       return { kind: 'rock', sentence: 'This letter is too long to send.' };
     }
@@ -286,7 +305,8 @@ export function mountPapers(host: PapersHost): Papers {
     const seconds = Math.round(waitMs / 1000);
     const sentence =
       `Sealed for ${phraseOf(c)}. It leaves in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}. Escape takes it back.` +
-      (c.subject.trim() ? '' : ' It has no subject.');
+      (c.subject.trim() ? '' : ' It has no subject.') +
+      (files.length === 0 ? '' : ` It carries ${files.length === 1 ? '1 file' : `${files.length} files`}, ${size(files.reduce((n, f) => n + f.bytes, 0))}.`);
     host.say(sentence, true);
     return { kind: 'stamp', sentence, warmUntil: leavesAt };
   };
@@ -318,7 +338,7 @@ export function mountPapers(host: PapersHost): Papers {
       leaving.delete(paper.id);
       if (s.error.kind === 'sign-in-expired') host.expired(s.error);
       const wentToOthers = partial.delete(paper.id);
-      if (!wentToOthers && wax.kind === 'cold' && pageId === null && heading.isEmpty()) {
+      if (!wentToOthers && wax.kind === 'cold' && pageId === null && blank()) {
         putOnPage(paper, faultField(s.error, paper.content));
         host.say(s.error.sentence, HELD_MS, s.error.detail);
       } else host.say(wentToOthers ? s.error.sentence : `${s.error.sentence} It is under Unsent.`, HELD_MS, s.error.detail);
@@ -364,7 +384,7 @@ export function mountPapers(host: PapersHost): Papers {
       const first = list
         .filter((p) => p.status.kind === 'draft' || (p.status.kind === 'returned' && p.status.error.kind === 'not-sent'))
         .sort((a, b) => b.changed.localeCompare(a.changed))[0];
-      if (first && heading.isEmpty() && pageId === null) {
+      if (first && blank() && pageId === null) {
         pageId = first.id;
         pageThread = first.content.thread;
         heading.set(first.content);
@@ -382,6 +402,25 @@ export function mountPapers(host: PapersHost): Papers {
       showUnsent();
     },
     count: () => papers.size,
+    enclose: async (run) => {
+      if (wax.kind === 'warm') takeBack(true);
+      const id = await persist(true);
+      if (!id) return null;
+      const result = await run(id);
+      if (result.ok) papers.set(id, result.value.paper);
+      showUnsent();
+      return result;
+    },
+    unenclose: async (enclosure) => {
+      if (wax.kind === 'warm') takeBack(true);
+      const id = pageId;
+      if (!id) return null;
+      const result = await mail.unenclose(id, enclosure);
+      if (result.ok) papers.set(id, result.value);
+      showUnsent();
+      return result;
+    },
+    files: pageFiles,
     dev: {
       list: () => mail.papers(),
       get page() {

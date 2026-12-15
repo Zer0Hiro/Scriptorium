@@ -106,7 +106,8 @@ canvas,
   display: none;
 }
 
-#add-cc {
+#add-cc,
+#enclose {
   flex: none;
   font: inherit;
   font-size: 40px;
@@ -121,6 +122,45 @@ canvas,
 
 #add-cc[hidden] {
   display: none;
+}
+
+/* the files of a letter being written: one line under Subject, scrolling sideways */
+#files {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 48px;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+#files::-webkit-scrollbar {
+  display: none;
+}
+
+#files li {
+  display: inline;
+  margin-right: 28px;
+}
+
+#files button {
+  font: inherit;
+  color: inherit;
+  opacity: 0.6;
+  background: none;
+  border: 0;
+  padding: 0 0 0 8px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+#files .total {
+  opacity: 0.6;
 }
 
 #editor {

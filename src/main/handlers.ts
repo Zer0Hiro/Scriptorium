@@ -1,6 +1,6 @@
 // The IPC handlers behind window.mail. Main trusts nothing from the renderer: every call is checked
 // for where it comes from and what it carries, and no handler throws across the bridge.
-import { app, BrowserWindow, ipcMain, net, Notification, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, Notification, safeStorage, shell } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
 import { promises as dns } from 'node:dns';
@@ -150,6 +150,8 @@ export interface HandlerOptions {
 export interface MailHandlers {
   /** How many remote picture requests main has sent, for the dev hook. */
   readonly remoteFetches: () => number;
+  /** Dev only: the next chooser takes these paths and shows no window. */
+  readonly pick: (paths: string[]) => void;
   /** Something outside changed: every watch looks now. */
   readonly kick: (why: 'online' | 'resume' | 'network') => void;
   /** The computer is about to sleep. */
@@ -909,6 +911,34 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
     (paper, name, data) => enclosing(() => outbox.enclose(paper, [{ kind: 'bytes', name, data }])),
     refused,
   );
+  /** One chooser at a time: a second call while it shows is cancelled. */
+  let choosing = false;
+  let picked: string[] | null = null;
+  handle(
+    CHANNEL.chooseEnclosures,
+    ([paper]) => all(paperId(paper)),
+    async (paper): Promise<Result<Enclosed>> => {
+      if (choosing) return { ok: false, error: CANCELLED };
+      if (!outbox.papers().some((p) => p.id === paper)) return refused;
+      choosing = true;
+      try {
+        let paths = picked;
+        picked = null;
+        if (!paths) {
+          const win = BrowserWindow.getAllWindows()[0];
+          const options = { title: 'Enclose a file', buttonLabel: 'Enclose', properties: ['openFile', 'multiSelections'] as Array<'openFile' | 'multiSelections'> };
+          const chosen = await (win ? dialog.showOpenDialog(win, options) : dialog.showOpenDialog(options));
+          if (chosen.canceled) return { ok: false, error: CANCELLED };
+          paths = chosen.filePaths;
+        }
+        const files = paths;
+        return await enclosing(() => outbox.enclose(paper, files.map((p) => ({ kind: 'path', path: p }))));
+      } finally {
+        choosing = false;
+      }
+    },
+    refused,
+  );
   handle(CHANNEL.unenclose, ([paper, e]) => all(paperId(paper), enclosureId(e)), (paper, e) => outbox.unenclose(paper, e), refused);
 
   handle(
@@ -1017,6 +1047,9 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
   });
   return {
     remoteFetches: () => remoteFetches,
+    pick: (paths) => {
+      if (dev) picked = paths;
+    },
     kick: (why) => {
       for (const watch of watches.values()) watch.kick(why);
     },

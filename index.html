@@ -14,6 +14,7 @@
             <span class="tag" id="to-tag">To</span>
             <div id="to" class="field" contenteditable="plaintext-only" role="textbox" aria-labelledby="to-tag" spellcheck="false" inputmode="email" autocapitalize="off" aria-autocomplete="list" aria-controls="suggestions"></div>
             <button type="button" id="add-cc">Cc</button>
+            <button type="button" id="enclose" aria-label="Enclose a file">Enclose</button>
           </div>
           <div class="line" id="cc-line" hidden>
             <span class="tag" id="cc-tag">Cc</span>
@@ -22,6 +23,10 @@
           <div class="line">
             <span class="tag" id="subject-tag">Subject</span>
             <div id="subject" class="field" contenteditable="plaintext-only" role="textbox" aria-labelledby="subject-tag" spellcheck="true"></div>
+          </div>
+          <div class="line" id="files-line" hidden>
+            <span class="tag" id="files-tag">Files</span>
+            <ul id="files" aria-labelledby="files-tag"></ul>
           </div>
         </div>
         <div

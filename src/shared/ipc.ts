@@ -202,6 +202,8 @@ export interface Enclosure {
 export interface LeftOut {
   name: string;
   why: 'too-large' | 'too-many' | 'not-a-file' | 'unreadable';
+  /** For `too-large`, when it is known: the file's own size, for the sentence. */
+  bytes?: number;
 }
 export interface Enclosed {
   paper: Paper;
@@ -331,5 +333,7 @@ export const DEV_BLOCKED = 'dev:blocked';
 export const DEV_REMOTE_FETCHES = 'dev:remote-fetches';
 /** Dev builds only: hides the window and shows it again after that many seconds. */
 export const DEV_HIDE = 'dev:hide';
+/** Dev builds only: the next file chooser takes these paths and shows no window. */
+export const DEV_PICK = 'dev:pick';
 /** Passed to the renderer process in dev, so the preload exposes `window.scriptoriumDev`. */
 export const DEV_FLAG = '--scriptorium-dev';
