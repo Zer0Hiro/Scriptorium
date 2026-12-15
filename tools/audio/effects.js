@@ -1,7 +1,7 @@
 // The sound effects, each built from noise and damped sines. No samples.
 // Every entry: [name, loudest 400 ms in LUFS, seed, build(rand) -> mono samples].
 // The level is the mix: the app plays every effect at the same gain. To rebalance, change the number and run `npm run audio`.
-import { SR, TAU, ad, add, buf, grains, inRoom, modal, pink, scale, shape, svf, swell, white } from './lib.js';
+import { SR, TAU, ad, add, buf, grains, inRoom, modal, pink, reverb, scale, shape, svf, swell, white } from './lib.js';
 
 /** A knuckle or a block on wood: a few low modes and a short dull click. */
 function woodHit(rand, { f = 180, tau = 0.05, click = 0.4, bright = 1500 }) {
@@ -273,6 +273,66 @@ function candleEnd(rand) {
   return inRoom(svf(y, 'lp', 6000), 0.45, 0.6, 0.55);
 }
 
+function pigeon(rand) {
+  // a carrier pigeon leaves by the window with the letter: a soft coo, wings clapped together on the first
+  // strokes, then wingbeats that slow, thin out and go into the distance
+  const seconds = 2.7, start = 0.5;
+  const near = buf(seconds), far = buf(seconds + 0.6);
+
+  // the coo: a low hooting note that rises and rolls, "coo-rrooo"
+  const coo = buf(0.44);
+  let ph = 0;
+  for (let i = 0; i < coo.length; i++) {
+    const t = i / SR;
+    const second = t >= 0.15;
+    const u = second ? (t - 0.15) / 0.29 : t / 0.13;
+    const f = second ? 372 + 46 * Math.sin(Math.PI * Math.min(1, u)) - 40 * u : 338 + 30 * u;
+    ph += TAU * f / SR;
+    const env = second ? swell(0.07, 0.29)(t - 0.15) : 0.7 * swell(0.05, 0.13)(t);
+    const roll = second ? 1 - 0.45 * (0.5 + 0.5 * Math.sin(TAU * 18 * t)) : 1;
+    coo[i] = (Math.sin(ph) + 0.22 * Math.sin(2 * ph) + 0.06 * Math.sin(3 * ph)) * env * roll;
+  }
+  const breath = shape(svf(pink(coo.length, rand), 'bp', 700, 1.2), swell(0.2, 0.44));
+  add(near, svf(add(coo, breath, 0, 0.5), 'lp', 1400), 0, 0.11);
+
+  // one stroke of the wings: air pushed down, low and short, with the feathers' hiss over it
+  const beat = (down, bright) => {
+    const n = Math.round(0.085 * SR);
+    const push = svf(white(n, rand), 'bp', (t) => (down ? 520 : 760) * Math.exp(-t / 0.06), 0.9);
+    const hiss = svf(white(n, rand), 'bp', down ? 2300 : 3100, 0.8);
+    const y = shape(push, swell(down ? 0.018 : 0.012, down ? 0.08 : 0.05));
+    add(y, shape(hiss, swell(0.012, 0.05)), 0, 0.22 * bright);
+    return svf(y, 'lp', 1500 + 5500 * bright);
+  };
+  // the wingtips meet over the bird's back: a dry slap
+  const clap = () => {
+    const y = svf(shape(white(Math.round(0.05 * SR), rand), ad(0.0005, 0.006)), 'bp', rand.range(1500, 2100), 0.7);
+    return add(y, pat(rand, 500, 0.008), 0, 0.5);
+  };
+  // the whistle pigeons' wings make on the downstroke
+  const whistle = () => shape(svf(white(Math.round(0.06 * SR), rand), 'bp', rand.range(2700, 3100), 14), swell(0.02, 0.06));
+
+  let t = start;
+  for (let k = 0; t < seconds - 0.12; k++) {
+    const d = (t - start) / (seconds - start); // 0 on the sill, 1 out of hearing
+    const at = t + 0.006 * rand.bi();
+    const a = (0.75 + 0.25 * rand()) * (k === 0 ? 0.7 : 1);
+    const close = Math.exp(-3.4 * d), away = Math.sin(Math.PI * Math.min(1, d * 1.15)) ** 0.7 * (1 - 0.55 * d);
+    const stroke = add(beat(true, 1 - 0.8 * d), beat(false, 1 - 0.8 * d), 0.052 + 0.02 * d, 0.5);
+    if (k < 5) add(stroke, clap(), 0.004, [1.5, 1.7, 1.3, 0.8, 0.4][k]);
+    add(stroke, whistle(), 0.01, 0.1);
+    add(near, stroke, at, a * close);
+    add(far, stroke, at, a * away);
+    t += 0.098 + 0.045 * d + 0.006 * rand.bi(); // 10 strokes a second off the sill, 7 in level flight
+  }
+  // the room answers what is still inside it, and only the open air answers the rest
+  const y = inRoom(near, 0.3, 0.6);
+  const dull = svf(far, 'lp', (s) => 3600 * Math.exp(-Math.max(0, s - start) / 1.1) + 500, 0.7);
+  const [l, r] = reverb(dull, { room: 0.62, damp: 0.7, predelay: 0.02 });
+  for (let i = 0; i < y.length && i < dull.length; i++) y[i] += dull[i] * 0.35 + (l[i] + r[i]) * 0.7;
+  return svf(y, 'hp', 150);
+}
+
 export const effects = [
   ['seal-stamp', -21, 11, sealStamp],
   ['seal-rock', -30, 12, sealRock],
@@ -299,4 +359,5 @@ export const effects = [
   ['knock-ring', -22, 86, knockRing],
   ['leaflet', -30, 87, leaflet],
   ['candle-end', -27, 88, candleEnd],
+  ['pigeon', -26, 89, pigeon],
 ];
