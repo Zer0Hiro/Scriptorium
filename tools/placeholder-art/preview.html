@@ -235,6 +235,8 @@ scene.add(text);
 await document.fonts.ready;
 await Promise.all([document.fonts.load('500 80px Caveat', 'aд'), document.fonts.load('400 80px "Gveret Levin"', 'א')]);
 if (BARE) textEl.textContent = '';
+// ?letter=name: a printed HTML letter in place of the text (step 8), laid by tools/html-samples/desk.js
+const letter = q.has('letter') ? await (await import('/tools/html-samples/desk.js')).lay(textEl, css.domElement, q) : null;
 css.render(scene, camera);
 
 let nib, rtl = false, rect = { left: 0, top: 0, width: 0, height: 0 };
@@ -332,17 +334,23 @@ const deskInFrame = [corner(-1, 1), corner(1, 1), corner(1, -1), corner(-1, -1)]
 const info = { deskInFrame, state: ACTIVE ? 'active' : 'rest', frame: `${W}x${H}`, nibWorld: nib.toArray().map(round), rtl,
   mainPass: { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles }, withShadowPass: withShadows,
   textureMB: round(texBytes / 2 ** 20), textures: seen.size, reach, trianglesPerModel: tris };
+/** One frame as the app draws it: quill pass, copy to the 2D canvas, shadow pass, main pass. */
+function drawFrame(i) {
+  const ctx = over.getContext('2d');
+  light.position.y += Math.sin(i) * 1e-4; // the flicker moves the light, so the shadow map is redrawn
+  light.intensity = +(q.get('li') || 1.9) * (0.9 + 0.1 * Math.sin(i / 3));
+  scene.background = null; renderer.setClearColor(0, 0); camera.layers.set(1); renderer.shadowMap.needsUpdate = false;
+  renderer.render(scene, camera);
+  ctx.clearRect(0, 0, W, H); ctx.drawImage(renderer.domElement, 0, 0, W, H);
+  scene.background = background; camera.layers.set(0); renderer.shadowMap.needsUpdate = true;
+  renderer.render(scene, camera);
+}
 // ?bench=N: time N whole frames as the app draws them (quill pass, copy, shadow pass, main pass)
 if (q.has('bench')) {
   const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info'), ctx = over.getContext('2d'), times = [];
   for (let i = 0; i < +q.get('bench'); i++) {
     const t0 = performance.now();
-    light.position.y += Math.sin(i) * 1e-4; // the flicker moves the light, so the shadow map is redrawn
-    scene.background = null; renderer.setClearColor(0, 0); camera.layers.set(1); renderer.shadowMap.needsUpdate = false;
-    renderer.render(scene, camera);
-    ctx.clearRect(0, 0, W, H); ctx.drawImage(renderer.domElement, 0, 0, W, H);
-    scene.background = background; camera.layers.set(0); renderer.shadowMap.needsUpdate = true;
-    renderer.render(scene, camera);
+    drawFrame(i);
     gl.finish();
     gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); // forces the GPU to finish the frame
     times.push(performance.now() - t0);
@@ -350,6 +358,18 @@ if (q.has('bench')) {
   times.sort((a, b) => a - b);
   info.bench = { gpu: ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : 'unknown', frames: times.length,
     medianMs: round(times[times.length >> 1]), p95Ms: round(times[Math.floor(times.length * 0.95)]) };
+}
+// ?letter=...&pace=N: the pace of N displayed frames with the letter on the page (run with --gpu). `still` draws no
+// WebGL frame, so the number is the text layer's own cost; otherwise each frame is drawn and the camera sways.
+if (letter) {
+  info.letter = letter.stats;
+  { const g = renderer.getContext(), e = g.getExtension('WEBGL_debug_renderer_info'); info.gpu = e ? g.getParameter(e.UNMASKED_RENDERER_WEBGL) : 'unknown'; }
+  if (q.has('pace')) info.pace = await letter.pace(+q.get('pace'), (i) => {
+    if (q.has('still')) return;
+    camera.position.x = cx * 0.025 + 0.025 * Math.sin(i / 20); camera.lookAt(0, 0, 0); camera.updateMatrixWorld();
+    drawFrame(i);
+    css.render(scene, camera);
+  });
 }
 requestAnimationFrame(() => fetch('/ready', { method: 'POST', body: JSON.stringify(info) }));
 </script>

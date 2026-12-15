@@ -9,3 +9,11 @@ tools/picture-samples/out/*
 !tools/picture-samples/out/desk-plate-chart-night.png
 release/
 build/THIRD-PARTY-LICENSES.txt
+tools/html-samples/out/*
+!tools/html-samples/out/sheet-newsletter.png
+!tools/html-samples/out/sheet-dark.png
+!tools/html-samples/out/sheet-hostile.png
+!tools/html-samples/out/desk-receipt.png
+!tools/html-samples/out/desk-rtl.png
+!tools/html-samples/out/desk-newsletter-before.png
+!tools/html-samples/out/real-newsletter.png

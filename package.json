@@ -34,6 +34,8 @@
   },
   "devDependencies": {
     "@fontsource/caveat": "^5.3.1",
+    "@fontsource/eb-garamond": "^5.3.1",
+    "@fontsource/frank-ruhl-libre": "^5.3.1",
     "@fontsource/gveret-levin": "^5.3.1",
     "@types/node": "^26.6.12",
     "@types/three": "^0.187.0",
