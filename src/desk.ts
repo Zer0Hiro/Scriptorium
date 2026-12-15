@@ -41,7 +41,18 @@ export type Say = (text: string, hold?: number | true, detail?: string) => void;
 
 const DETAIL_MAX = 200;
 
-export function createStatus(el: HTMLElement): Say {
+/**
+ * The status line, kept clear of the corner controls. CSS places it from two numbers kept here: the corner's
+ * width, and the line's own height, which lifts the reading bar when a sentence wraps.
+ */
+export function createStatus(el: HTMLElement, corner: HTMLElement): Say {
+  const root = document.documentElement.style;
+  const measure = new ResizeObserver(() => {
+    root.setProperty('--corner-width', `${corner.offsetWidth}px`);
+    root.setProperty('--status-height', `${el.offsetHeight}px`);
+  });
+  measure.observe(corner);
+  measure.observe(el);
   let timer = 0;
   return (text, hold, detail) => {
     el.textContent = text;

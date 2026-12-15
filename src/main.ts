@@ -51,7 +51,7 @@ async function boot(): Promise<void> {
     sound.play('quill-dip', 0.35 * stage.dip.clone().project(stage.camera).x);
   });
 
-  const say = createStatus(statusLine);
+  const say = createStatus(statusLine, byId('corner'));
   const heading = mountHeading(() => void mail.papers?.escape());
   const el = heading.body;
   const contacts = mountSuggestions([byId('to'), byId('cc')], byId('suggestions'));

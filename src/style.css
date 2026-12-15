@@ -264,12 +264,18 @@ body.pointing {
   opacity: 1;
 }
 
+/* Centred, unless that would put it under the corner controls: then only as far left as it must go, and it
+   wraps when the room left of them is too narrow. #corner stands 14 px from the edge; 8 px more keep them apart.
+   `--corner-width` and `--status-height` come from createStatus in src/desk.ts. */
 #status {
   position: fixed;
-  left: 50%;
+  left: 0;
   bottom: 20px;
   margin: 0;
-  transform: translateX(-50%);
+  box-sizing: border-box;
+  max-width: calc(100vw - var(--corner-width, 0px) - 36px);
+  white-space: normal;
+  transform: translateX(min(calc(50vw - 50%), calc(100vw - var(--corner-width, 0px) - 22px - 100%)));
   opacity: 0;
   transition: opacity 600ms;
 }
@@ -289,7 +295,7 @@ body.pointing {
 #recipients {
   position: fixed;
   left: 50%;
-  bottom: 56px;
+  bottom: max(56px, calc(var(--status-height, 0px) + 28px));
   transform: translateX(-50%);
   max-width: 80vw;
   display: flex;
@@ -338,7 +344,7 @@ body.pointing {
 #held {
   position: fixed;
   left: 50%;
-  bottom: 104px;
+  bottom: calc(max(60px, calc(var(--status-height, 0px) + 32px)) + 44px);
   transform: translateX(-50%);
   font: 500 15px/1.35 system-ui, sans-serif;
   color: #fbe9d0;
@@ -747,7 +753,8 @@ body.pointing {
   position: fixed;
   left: 0;
   right: 0;
-  bottom: 60px;
+  /* above the status line, also when its sentence takes two lines */
+  bottom: max(60px, calc(var(--status-height, 0px) + 32px));
   width: fit-content;
   max-width: calc(100vw - 28px);
   margin-inline: auto;
