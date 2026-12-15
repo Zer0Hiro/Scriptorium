@@ -42,7 +42,8 @@ const STATED_ONLY = {
 };
 
 // The production tree, as npm resolves it: the same set electron-builder packs.
-const packed = execFileSync('npm', ['ls', '--omit=dev', '--all', '--parseable'], { cwd: ROOT, encoding: 'utf8' })
+// On Windows npm is npm.cmd, which Node starts only through a shell. The command is fixed text.
+const packed = execFileSync('npm ls --omit=dev --all --parseable', { cwd: ROOT, encoding: 'utf8', shell: true })
 	.split('\n')
 	.filter((dir) => dir && path.resolve(dir) !== ROOT);
 const dirs = [...new Set([...packed, ...BUNDLED.map((name) => path.join(ROOT, 'node_modules', name))])];

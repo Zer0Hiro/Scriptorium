@@ -515,7 +515,13 @@ export async function startTestServer({
           pictureServer.closeAllConnections();
           pictureServer.close(r);
         }),
-      ]).then(() => undefined),
+      ]).then(() => {
+        // node --test keeps every finished test's hooks, and they hold this object: let the seeded
+        // mailboxes go, or each test of a file keeps 100 MB or more until the file ends
+        imap.storage = null;
+        imap.options.storage = null;
+        imap.folderCache = Object.create(null);
+      }),
   };
 }
 
