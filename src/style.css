@@ -835,6 +835,122 @@ body.pointing {
   margin: 0 0 0.3em;
 }
 
+/* ---- a printed letter: a company's HTML with its layout, set in type and printed in ink. Every look in
+   it was written by the sanitiser through the CSSOM; these are its defaults. tools/html-samples/print.css
+   is the reference. */
+#letter .body.printed {
+  font-family: 'EB Garamond', 'Frank Ruhl Libre', serif;
+  font-weight: 500;
+  font-size: 40px;
+  line-height: 1.3;
+  color: #3a2210;
+  contain: content;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+  text-align: start;
+}
+
+#letter .body.printed * {
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+#letter .body.printed table {
+  border-spacing: 0;
+  border-collapse: separate;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+#letter .body.printed :is(td, th) {
+  padding: 0;
+}
+
+#letter .body.printed th {
+  font-weight: 700;
+}
+
+#letter .body.printed :is(p, div, blockquote, pre, ul, ol, h1, h2, h3, h4, h5, h6) {
+  font: inherit;
+  margin: 0;
+}
+
+#letter .body.printed :is(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre) {
+  margin: 0 0 0.5em;
+}
+
+#letter .body.printed h1 {
+  font-size: 72px;
+  line-height: 1.15;
+}
+
+#letter .body.printed h2 {
+  font-size: 58px;
+  line-height: 1.2;
+}
+
+#letter .body.printed h3 {
+  font-size: 48px;
+}
+
+#letter .body.printed :is(b, strong, h1, h2, h3, h4, h5, h6) {
+  font-weight: 700;
+}
+
+#letter .body.printed a {
+  font: inherit;
+  color: inherit;
+  text-decoration-line: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.12em;
+}
+
+#letter .body.printed hr {
+  border: 0;
+  border-top: 2px solid rgb(66 38 15 / 0.45);
+}
+
+#letter .body.printed center {
+  text-align: -webkit-center;
+}
+
+#letter .body.printed small {
+  font-size: 0.85em;
+}
+
+/* a picture's place: empty, with the sender's words for it, until the plate is ready */
+#letter .body.printed .picture-slot {
+  display: inline-block;
+  vertical-align: top;
+  min-height: 1.4em;
+  border: 2px dashed rgb(66 38 15 / 0.35);
+  border-radius: 4px;
+  font-size: 30px;
+  line-height: 1.2;
+  font-style: italic;
+  color: rgb(58 34 16 / 0.75);
+  padding: 6px 10px;
+  overflow: hidden;
+}
+
+#letter .body.printed .picture-slot[data-ground='dark'] {
+  border-color: rgb(255 255 255 / 0.5);
+  color: #fff;
+}
+
+#letter .body.printed .picture-slot.filled {
+  border: 0;
+  padding: 0;
+  min-height: 0;
+  font-size: 0;
+  aspect-ratio: auto;
+}
+
+#letter .body.printed .plate-view {
+  display: block;
+}
+
 /* ---- a picture in its own colours, flat above the scene */
 #picture {
   position: fixed;

@@ -32,6 +32,8 @@ export interface LetterView {
   readonly fetch: PictureFetch;
   /** The sanitiser's pictures, for an HTML letter; empty for plain text. */
   readonly found: readonly FoundPicture[];
+  /** The letter is printed: its pictures stand at their places in the layout, with no caption. */
+  readonly printed: boolean;
   /** Where each found picture stands, by slot number. */
   readonly slots: ReadonlyMap<number, HTMLElement>;
   /** At the top of the body: the offer of remote pictures. */

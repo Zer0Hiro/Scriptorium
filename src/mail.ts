@@ -698,6 +698,10 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
       remoteFetches: () => window.scriptoriumDev?.remoteFetches() ?? Promise.resolve(null),
       allowRemotePictures: (on: boolean) => pictures.dev.allowRemote(on),
       pictures: () => pictures.dev.state(),
+      /** The open letter's form, whether it was reversed, its element count and the time of each pass. */
+      get shown() {
+        return reading.dev.shown();
+      },
       probe: (url: string) => {
         const img = document.createElement('img');
         img.src = url;

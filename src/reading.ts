@@ -4,7 +4,7 @@ import { key } from './courier';
 import type { Files } from './files';
 import type { Pictures } from './pictures';
 import { hasOthers, type Answer } from './reply';
-import { plainText, sanitiseHtml, type FoundPicture } from './sanitise';
+import { plainText, sanitiseHtml, type FoundPicture, type PrintStats, type Sanitised } from './sanitise';
 import type { Box, LetterBody, LetterSummary, Picture, Result } from './shared/ipc';
 import type { SoundName } from './sound';
 
@@ -13,6 +13,13 @@ export type ReadingState =
   | { readonly kind: 'closed' }
   | { readonly kind: 'letter'; readonly box: Box; readonly letter: LetterSummary }
   | { readonly kind: 'list'; readonly box: Box };
+
+/** Which form of the open letter's body is on the page. */
+type Shown =
+  | { readonly kind: 'printed'; readonly hasPlain: boolean } // the HTML part, laid out
+  | { readonly kind: 'written-html' } // the HTML part as words: the letter has no plain part
+  | { readonly kind: 'plain'; readonly hasPrinted: boolean } // the plain part
+  | { readonly kind: 'empty' };
 
 /** The loaded letters of a box, newest first. `older`: the box holds letters before these. */
 export interface BoxList {
@@ -68,6 +75,7 @@ export interface Reading {
   readonly changed: () => void;
   /** Forget every body fetched in this session. */
   readonly forget: () => void;
+  readonly dev: { readonly shown: () => unknown };
 }
 
 const DATE = new Intl.DateTimeFormat(undefined, { dateStyle: 'full', timeStyle: 'short' });
@@ -91,6 +99,15 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
   let state: ReadingState = { kind: 'closed' };
   const bodies = new Map<string, Result<LetterBody>>();
   const pending = new Set<string>();
+  /** Printed letters the user asked to see as plain words, for this session. */
+  const asPlain = new Set<string>();
+  /** The sanitiser's work for the body being put on the page, stopped when the letter leaves. */
+  let rendering: AbortController | null = null;
+  let lastShown: ({ form: Shown['kind']; reversed: boolean } & PrintStats) | null = null;
+  const stopRendering = () => {
+    rendering?.abort();
+    rendering = null;
+  };
 
   // ---- the reading bar: real buttons, in this order
   const barButton = (text: string, run: () => void) => {
@@ -168,33 +185,81 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
       place.append(el('p', 'error', result.error.sentence), retry);
       return;
     }
-    const { content, truncated, attachments } = result.value;
+    const body = result.value;
+    const { content } = body;
+    lastShown = null;
+    if (content.html === null) {
+      lay(place, letter, body, content.text === null ? { kind: 'empty' } : { kind: 'plain', hasPrinted: false }, null);
+      return;
+    }
+    // the HTML must be sanitised to know whether it was laid out: until then the place says so
+    place.append(el('p', 'waiting', 'Fetching the letter.'));
+    const render = new AbortController();
+    rendering?.abort();
+    rendering = render;
+    const k = key(letter);
+    void sanitiseHtml(content.html, render.signal).then(
+      (sanitised) => {
+        if (render.signal.aborted) return;
+        rendering = null;
+        place.replaceChildren();
+        const hasPlain = content.text !== null;
+        const shown: Shown =
+          sanitised.form === 'printed'
+            ? asPlain.has(k) && hasPlain
+              ? { kind: 'plain', hasPrinted: true }
+              : { kind: 'printed', hasPlain }
+            : hasPlain
+              ? { kind: 'plain', hasPrinted: false }
+              : { kind: 'written-html' };
+        lastShown = { form: shown.kind, reversed: sanitised.reversed, ...sanitised.stats };
+        lay(place, letter, body, shown, sanitised);
+      },
+      (err: unknown) => {
+        if (render.signal.aborted) return;
+        rendering = null;
+        console.error('printing a letter failed', err instanceof Error ? err.name : 'unknown');
+        place.replaceChildren();
+        lay(place, letter, body, content.text === null ? { kind: 'empty' } : { kind: 'plain', hasPrinted: false }, null);
+      },
+    );
+  };
+
+  /** Puts the body in the form chosen, with its pictures, its files and its lines, on the page. */
+  const lay = (place: HTMLElement, letter: LetterSummary, body: LetterBody, shown: Shown, sanitised: Sanitised | null) => {
+    const { content, truncated, attachments } = body;
     const offer = el('div', 'offer');
     offer.hidden = true;
     const text = el('div', 'body');
     let found: FoundPicture[] = [];
-    if (content.text !== null) {
+    if (shown.kind === 'plain') {
       text.classList.add('plain');
-      text.append(plainText(content.text));
-    } else if (content.html !== null) {
-      const sanitised = sanitiseHtml(content.html);
+      text.append(plainText(content.text ?? ''));
+    } else if ((shown.kind === 'printed' || shown.kind === 'written-html') && sanitised) {
+      if (shown.kind === 'printed') {
+        text.classList.add('printed');
+        if (sanitised.dir) text.dir = sanitised.dir;
+        if (sanitised.lang) text.lang = sanitised.lang;
+      }
       text.append(sanitised.fragment);
       found = sanitised.pictures;
     }
+    if (sanitised?.tooLarge && shown.kind === 'written-html') place.append(el('p', 'aside', 'This letter is too large to show as it was laid out. Here are its words.'));
     const slots = new Map([...text.querySelectorAll<HTMLElement>('.picture-slot')].map((slot) => [Number(slot.dataset['picture']), slot]));
     const after = el('div', 'pictures');
     const line = el('p', 'aside picture-line');
     line.hidden = true;
     place.append(offer, text, after, line);
-    if (content.text !== null ? truncated.text : truncated.html) place.append(el('p', 'aside', 'This letter is longer than Scriptorium shows.'));
+    if (shown.kind === 'plain' ? truncated.text : shown.kind !== 'empty' && truncated.html) place.append(el('p', 'aside', 'This letter is longer than Scriptorium shows.'));
     const files = host.files.section(letter, attachments);
     if (files) place.append(files);
     host.pictures.show({
       key: key(letter),
-      body: result.value,
+      body,
       letter,
       fetch: { part: (part) => host.picture(letter, part), remote: host.remotePicture },
       found,
+      printed: shown.kind === 'printed',
       slots,
       offer,
       after,
@@ -220,6 +285,7 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
 
   const showLetter = (letter: LetterSummary) => {
     host.pictures.leave();
+    stopRendering();
     const article = el('div', 'letter');
     delete box.dataset['list'];
     article.append(
@@ -256,6 +322,7 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
 
   const showList = (where: Box) => {
     host.pictures.leave();
+    stopRendering();
     const loaded = host.list(where);
     const list = letters();
     const parts: Node[] = [el('h1', '', HEADINGS[where](list.length, loaded?.total ?? list.length))];
@@ -343,6 +410,7 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
     if (state.kind === 'closed') return;
     state = { kind: 'closed' };
     host.pictures.leave();
+    stopRendering();
     bar.hidden = true;
     box.replaceChildren();
     host.showLetterBox(false);
@@ -413,7 +481,9 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
       if (state.kind === 'letter') showPlace(state.letter);
       else show();
     },
+    dev: { shown: () => (state.kind === 'letter' ? lastShown : null) },
     forget: () => {
+      stopRendering();
       bodies.clear();
       pending.clear();
       host.pictures.forget();
