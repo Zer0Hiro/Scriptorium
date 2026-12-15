@@ -64,7 +64,7 @@ export interface Reading {
   readonly letter: () => LetterSummary | null;
   /** `quiet`: a reply takes the letter's place, with its own sound. */
   readonly close: (quiet?: boolean) => void;
-  /** A box's list changed: keep the open letter if it is still there, redraw. */
+  /** A box's list changed: redraw a list; for an open letter, only its place in the list. */
   readonly changed: () => void;
   /** Forget every body fetched in this session. */
   readonly forget: () => void;
@@ -220,7 +220,6 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
   };
 
   const showLetter = (letter: LetterSummary) => {
-    const index = indexOf(letter);
     host.pictures.leave();
     const article = el('div', 'letter');
     delete box.dataset['list'];
@@ -234,13 +233,19 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
     renderBody(place, letter, bodies.get(key(letter)));
     box.replaceChildren(article);
     box.setAttribute('aria-label', `Letter from ${letter.from.name}: ${letter.subject}`);
+    showPlace(letter);
+    fetchBody(letter);
+  };
+
+  /** The open letter's place in its list: the counter, leafing and the answers. Leaves the page alone. */
+  const showPlace = (letter: LetterSummary) => {
+    const index = indexOf(letter);
     counter.textContent = `${index + 1} of ${letters().length}`;
     counter.hidden = index < 0;
     newer.disabled = index <= 0;
     older.disabled = index < 0 || index === letters().length - 1;
     all.disabled = false;
     showAnswers();
-    fetchBody(letter);
   };
 
   /** "You, to {name}" for a letter the account sent: Gmail's All Mail holds those too. */
@@ -405,8 +410,9 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
     close,
     letter: openLetter,
     changed: () => {
-      // an open letter stays open even when it has left its list: its counter and leafing follow the list
-      show();
+      // an open letter stays as it is, plates and picture view included: only its place in the list follows
+      if (state.kind === 'letter') showPlace(state.letter);
+      else show();
     },
     forget: () => {
       bodies.clear();
