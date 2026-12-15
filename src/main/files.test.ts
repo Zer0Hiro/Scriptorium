@@ -4,7 +4,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { FileFailure, fileName, judge, saveStream, sweepParts } from './files.ts';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const sample = (name: string) => new Uint8Array(readFileSync(path.join(ROOT, 'tools/picture-samples/source', name)));
 
 const folder = () => mkdtempSync(path.join(tmpdir(), 'files-'));
 const bytes = (text: string) => new Uint8Array(Buffer.from(text, 'latin1'));
@@ -48,12 +52,6 @@ test('judge opens a listed type only when its bytes agree', () => {
   assert.deepEqual(judge('sheet.docx', bytes('PK\x03\x04rest')), { opens: true, program: false });
   assert.deepEqual(judge('sheet.docx', bytes('not a zip')), { opens: false, program: false });
   for (const ending of ['xlsx', 'pptx', 'odt', 'ods', 'odp', 'epub']) assert.equal(judge(`f.${ending}`, bytes('PK\x03\x04')).opens, true, ending);
-  assert.equal(judge('a.png', bytes('\x89PNG\r\n\x1a\n0000')).opens, true);
-  assert.equal(judge('a.png', bytes('GIF89a')).opens, false, 'a GIF named png');
-  assert.equal(judge('a.jpg', new Uint8Array([0xff, 0xd8, 0xff, 0xe0])).opens, true);
-  assert.equal(judge('a.jpeg', new Uint8Array([0xff, 0xd8, 0xff, 0xe0])).opens, true);
-  assert.equal(judge('a.gif', bytes('GIF87a')).opens, true);
-  assert.equal(judge('a.webp', bytes('RIFF\0\0\0\0WEBPVP8 ')).opens, true);
   assert.equal(judge('photo.jpg', bytes('<html><body>')).opens, false);
   assert.equal(judge('a.mp3', bytes('ID3\x04')).opens, true);
   assert.equal(judge('a.mp3', new Uint8Array([0xff, 0xfb, 0x90])).opens, true);
@@ -65,6 +63,23 @@ test('judge opens a listed type only when its bytes agree', () => {
   assert.equal(judge('a.wav', bytes('RIFF\0\0\0\0WEBP')).opens, false);
   for (const ending of ['m4a', 'mp4', 'mov']) assert.equal(judge(`a.${ending}`, bytes('\0\0\0\x18ftypisom')).opens, true, ending);
   for (const ending of ['webm', 'mkv']) assert.equal(judge(`a.${ending}`, new Uint8Array([0x1a, 0x45, 0xdf, 0xa3])).opens, true, ending);
+});
+
+test('judge opens a picture only when its header reads, matches its ending, and is within the limits', () => {
+  for (const name of ['landscape.jpg', 'portrait.jpg', 'night.jpg', 'chart.png', 'icon-32.png', 'animated.gif', 'landscape-small.webp']) {
+    assert.deepEqual(judge(name, sample(name)), { opens: true, program: false }, name);
+  }
+  assert.equal(judge('photo.jpeg', sample('landscape.jpg')).opens, true);
+  assert.equal(judge('chart.jpg', sample('chart.png')).opens, false, 'a PNG named jpg');
+  assert.equal(judge('a.png', sample('animated.gif')).opens, false, 'a GIF named png');
+  const bomb = readFileSync(path.join(ROOT, 'tools/mail-test/fixtures/pictures/bomb.png'));
+  assert.equal(judge('bomb.png', new Uint8Array(bomb)).opens, false, 'a PNG header that claims 30,000 by 30,000');
+  // a JPEG cut before its frame header: the bytes up to the first SOFn marker
+  const jpeg = sample('landscape.jpg');
+  let sof = 2;
+  while (!(jpeg[sof] === 0xff && jpeg[sof + 1]! >= 0xc0 && jpeg[sof + 1]! <= 0xc3)) sof++;
+  assert.equal(judge('cut.jpg', jpeg.subarray(0, sof)).opens, false);
+  assert.equal(judge('a.jpg', new Uint8Array([0xff, 0xd8, 0xff, 0xe0])).opens, false, 'the magic bytes alone');
 });
 
 test('judge calls programs, scripts, web pages and macro documents programs, and opens none', () => {
@@ -146,4 +161,12 @@ test('the launch sweep removes part files and nothing else', async () => {
   await sweepParts(dir);
   assert.deepEqual(readdirSync(dir).sort(), ['keep.part', 'sub']);
   await sweepParts(path.join(dir, 'missing'));
+});
+
+test('saveStream keeps enough of the head across chunks for judge to read a picture', async () => {
+  const jpeg = Buffer.from(sample('landscape.jpg'));
+  const chunks = Array.from({ length: Math.ceil(jpeg.length / 1000) }, (_, i) => jpeg.subarray(i * 1000, (i + 1) * 1000));
+  const saved = await saveStream(folder(), 'landscape.jpg', stream(...chunks), jpeg.length, never());
+  assert.deepEqual(Buffer.from(saved.head), jpeg.subarray(0, 64 * 1024));
+  assert.equal(judge(saved.name, saved.head).opens, true);
 });

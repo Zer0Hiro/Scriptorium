@@ -91,13 +91,15 @@ export function sniff(bytes: Uint8Array): PictureHeader | null {
   return header && header.width > 0 && header.height > 0 ? header : null;
 }
 
+/** Whether a picture of this size may be decoded: 40 million pixels, 16,384 on a side. */
+export const withinLimits = (header: PictureHeader) =>
+  header.width <= SIDE_MAX && header.height <= SIDE_MAX && header.width * header.height <= PIXELS_MAX;
+
 /** Sniffs the bytes and holds them to the limits; what passes may go to the renderer. */
 export function toPicture(bytes: Uint8Array): Picture {
   const header = sniff(bytes);
   if (!header) throw new PictureFailure('not-a-picture');
-  if (header.width > SIDE_MAX || header.height > SIDE_MAX || header.width * header.height > PIXELS_MAX) {
-    throw new PictureFailure('picture-too-large');
-  }
+  if (!withinLimits(header)) throw new PictureFailure('picture-too-large');
   // a copy with a buffer of its own: a view would carry its whole backing buffer across IPC
   return { ...header, data: new Uint8Array(bytes) };
 }

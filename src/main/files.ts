@@ -6,12 +6,14 @@ import { randomBytes } from 'node:crypto';
 import { constants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
+import type { PictureType } from '../shared/ipc.ts';
+import { sniff, withinLimits } from './pictures.ts';
 
 const NAME_MAX = 120;
 const ENDING_MAX = 16;
 const COPIES_MAX = 99;
-/** What `judge` reads: enough for every magic number in its tables. */
-export const HEAD_BYTES = 16;
+/** What `judge` reads: every magic number in its tables, and a JPEG's segments up to its frame header. */
+export const HEAD_BYTES = 64 * 1024;
 const PART_PREFIX = '.scriptorium-';
 const PART_SUFFIX = '.part';
 
@@ -75,20 +77,22 @@ const PROGRAM_ENDINGS = new Set(
 );
 
 const zip = (b: Uint8Array) => starts(b, 'PK\x03\x04');
-const jpeg = (b: Uint8Array) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
-const png = (b: Uint8Array) => starts(b, '\x89PNG\r\n\x1a\n');
-const gif = (b: Uint8Array) => starts(b, 'GIF87a') || starts(b, 'GIF89a');
-const webp = (b: Uint8Array) => starts(b, 'RIFF') && starts(b, 'WEBP', 8);
+/** A picture that step 3c would show: its header is read, its type is the ending's, and its size is within the limits. */
+const picture = (type: PictureType) => (b: Uint8Array) => {
+  const header = sniff(b);
+  return header?.type === type && withinLimits(header);
+};
+const jpeg = picture('image/jpeg');
 const text = (b: Uint8Array) => b.every((byte) => byte >= 0x09) && !starts(b, '#!');
 
 /** The endings Scriptorium opens, each with the first bytes it must have. An allow-list: a type nobody thought of is not opened. */
 const OPENS: Record<string, (head: Uint8Array) => boolean> = {
   pdf: (b) => starts(b, '%PDF-'),
-  png,
+  png: picture('image/png'),
   jpg: jpeg,
   jpeg,
-  gif,
-  webp,
+  gif: picture('image/gif'),
+  webp: picture('image/webp'),
   txt: text,
   csv: text,
   docx: zip,
@@ -175,7 +179,8 @@ export async function saveStream(
   const part = path.join(folder, `${PART_PREFIX}${randomBytes(8).toString('hex')}${PART_SUFFIX}`);
   const file = await fs.open(part, 'wx', 0o600);
   let bytes = 0;
-  let head = new Uint8Array(0);
+  const head: Buffer[] = [];
+  let headBytes = 0;
   const stop = () => content.destroy(new FileFailure('cancelled'));
   signal.addEventListener('abort', stop, { once: true });
   try {
@@ -184,13 +189,17 @@ export async function saveStream(
       const buffer = chunk as Buffer;
       bytes += buffer.length;
       if (bytes > limit) throw new FileFailure('file-too-large');
-      if (head.length < HEAD_BYTES) head = Uint8Array.from([...head, ...buffer.subarray(0, HEAD_BYTES - head.length)]);
+      if (headBytes < HEAD_BYTES) {
+        const piece = buffer.subarray(0, HEAD_BYTES - headBytes);
+        head.push(piece);
+        headBytes += piece.length;
+      }
       await file.write(buffer);
     }
     if (signal.aborted) throw new FileFailure('cancelled');
     await file.close();
     const saved = await settle(folder, part, name);
-    return { path: path.join(folder, saved), name: saved, bytes, head };
+    return { path: path.join(folder, saved), name: saved, bytes, head: new Uint8Array(Buffer.concat(head)) };
   } catch (err) {
     if (signal.aborted) throw new FileFailure('cancelled');
     throw err;
