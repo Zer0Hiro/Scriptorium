@@ -31,7 +31,11 @@ export type MailErrorKind =
   | 'not-sent'
   | 'cannot-move'
   | 'no-folder'
-  | 'too-many-moves';
+  | 'too-many-moves'
+  | 'cannot-save'
+  | 'file-too-large'
+  | 'cannot-open'
+  | 'too-many-saves';
 /** `sentence` is what the user reads. `detail` is the server's own words, shown small under it. */
 export interface MailError {
   kind: MailErrorKind;
@@ -121,6 +125,15 @@ export interface Attachment {
   name: string;
   type: string;
   bytes: number;
+}
+export type SavedId = string & { readonly __brand: 'SavedId' };
+/** A file main saved in this session. `folder` is the folder's own name, never its path. */
+export interface Saved {
+  id: SavedId;
+  name: string;
+  folder: string;
+  opens: boolean;
+  program: boolean;
 }
 export type PictureType = 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp';
 /** A picture the message carries. `part` is its IMAP part number. `cid` has no angle brackets. */
@@ -242,6 +255,12 @@ export interface MailApi {
   move(id: AccountId, ref: LetterRef, to: Box, request: RequestId): Promise<Result<{ moved: LetterRef | null }>>;
   /** The user agreed to the folder that `folders` asked about: use it, or make it. */
   confirmFolder(id: AccountId, box: 'kept' | 'burned', request: RequestId): Promise<Result<AccountSummary>>;
+  /** Saves one attachment or picture part to the Downloads folder. Main reads the name from the server. */
+  saveAttachment(id: AccountId, ref: LetterRef, part: string, request: RequestId): Promise<Result<Saved>>;
+  /** Opens a file saved in this session with the system's handler, when its type allows. */
+  openSaved(id: SavedId): Promise<Result<null>>;
+  /** Shows a saved file in the file manager. */
+  showSaved(id: SavedId): Promise<Result<null>>;
 }
 
 export const CHANNEL = {
@@ -273,6 +292,9 @@ export const CHANNEL = {
   letters: 'mail:letters',
   move: 'mail:move',
   confirmFolder: 'mail:confirm-folder',
+  saveAttachment: 'mail:save-attachment',
+  openSaved: 'mail:open-saved',
+  showSaved: 'mail:show-saved',
 } as const satisfies Record<keyof MailApi, `mail:${string}`>;
 
 /** Dev builds only: how many requests the filter in main has cancelled. */

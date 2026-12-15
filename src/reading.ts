@@ -1,6 +1,7 @@
 // Reading: one letter, or the list of all letters, on the parchment in place of the draft.
 // The header is there in the same frame as the click; the body fills in when it arrives.
 import { key } from './courier';
+import type { Files } from './files';
 import type { Pictures } from './pictures';
 import { hasOthers, type Answer } from './reply';
 import { plainText, sanitiseHtml, type FoundPicture } from './sanitise';
@@ -35,6 +36,7 @@ export interface ReadingHost {
   readonly picture: (letter: LetterSummary, part: string) => Promise<Result<Picture>>;
   readonly remotePicture: (url: string) => Promise<Result<Picture>>;
   readonly pictures: Pictures;
+  readonly files: Files;
   /** Marks the letter read, here at once and on the server. */
   readonly markRead: (letter: LetterSummary) => void;
   /** A letter went: fetch its box again. */
@@ -76,12 +78,6 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', ...ch
   if (className) node.className = className;
   node.append(...children);
   return node;
-}
-
-function size(bytes: number): string {
-  if (bytes < 1000) return `${bytes} bytes`;
-  if (bytes < 1_000_000) return `${Math.round(bytes / 1000)} kB`;
-  return `${(bytes / 1_000_000).toFixed(1)} MB`;
 }
 
 const COUNT = new Intl.NumberFormat('en-GB');
@@ -192,13 +188,12 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
     line.hidden = true;
     place.append(offer, text, after, line);
     if (truncated) place.append(el('p', 'aside', 'This letter is longer than Scriptorium shows.'));
-    if (attachments.length > 0) {
-      const names = attachments.map((a) => `${a.name} (${size(a.bytes)})`).join(', ');
-      place.append(el('p', 'aside', `With this letter: ${names}. Scriptorium cannot open attachments yet.`));
-    }
+    const files = host.files.section(letter, attachments);
+    if (files) place.append(files);
     host.pictures.show({
       key: key(letter),
       body: result.value,
+      letter,
       fetch: { part: (part) => host.picture(letter, part), remote: host.remotePicture },
       found,
       slots,
@@ -272,8 +267,10 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
       row.type = 'button';
       if (!letter.seen) row.append(el('span', 'dot'));
       const from = sender(letter);
-      row.append(el('span', 'from', from), el('span', 'subject', letter.subject), el('span', 'date', SHORT_DATE.format(new Date(letter.date))));
-      const said = `${from}: ${letter.subject}, ${SHORT_DATE.format(new Date(letter.date))}`;
+      const date = SHORT_DATE.format(new Date(letter.date));
+      const files = letter.attachments === 0 ? '' : letter.attachments === 1 ? '1 file' : `${letter.attachments} files`;
+      row.append(el('span', 'from', from), el('span', 'subject', letter.subject), el('span', 'date', files ? `${date}, ${files}` : date));
+      const said = `${from}: ${letter.subject}, ${date}${files ? `. With ${files}.` : ''}`;
       row.setAttribute('aria-label', letter.seen ? said : `Unread. ${said}`);
       row.addEventListener('click', () => open(where, i));
       ol.append(el('li', '', row));

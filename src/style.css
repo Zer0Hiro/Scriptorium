@@ -877,3 +877,25 @@ body.pointing {
   justify-self: start;
   opacity: 1;
 }
+
+/* the files of a letter that is read: one row each, in the letter's own hand */
+#letter .files {
+  margin-top: 24px;
+  font-size: 48px;
+  line-height: 1.35;
+}
+
+#letter .files ul {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+#letter .files li {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+
+#picture .saved-note[hidden] {
+  display: none;
+}

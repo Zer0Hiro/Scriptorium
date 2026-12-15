@@ -22,6 +22,9 @@ try {
 
 const userData = process.env['SCRIPTORIUM_USER_DATA'];
 if (userData) app.setPath('userData', userData);
+// where saved attachments go; the checks point it at a folder of their own
+const downloads = process.env['SCRIPTORIUM_DOWNLOADS'];
+if (downloads) app.setPath('downloads', downloads);
 
 // Chromium picks the keyring from the desktop's name and does not know Hyprland and its kin,
 // so it falls back to a hard-coded key. Ask for the Secret Service unless the user chose a store.

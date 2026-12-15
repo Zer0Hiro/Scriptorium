@@ -2,6 +2,7 @@
 // for where it comes from and what it carries, and no handler throws across the bridge.
 import { app, BrowserWindow, ipcMain, net, Notification, safeStorage, shell } from 'electron';
 import { randomUUID } from 'node:crypto';
+import { lstat } from 'node:fs/promises';
 import { promises as dns } from 'node:dns';
 import path from 'node:path';
 import type { ImapFlow } from 'imapflow';
@@ -23,13 +24,16 @@ import {
   type Thread,
   type RequestId,
   type Result,
+  type Saved,
+  type SavedId,
   type ServerSettings,
 } from '../shared/ipc.ts';
 import { createAccountStore, type Account, type Cipher } from './accounts.ts';
 import { cleanName, PAPER_MAX } from '../shared/address.ts';
 import { domainOf, discover, discoverOutgoing, type Network } from './discover.ts';
-import { CANCELLED, imapRefusedToken, isLoopback, MailFailure, mapError, mapSmtpError } from './errors.ts';
-import { createSession, fileSentCopy, makeFolder, markSeen, moveLetter, readBody, readFolders, readInbox, readPage, readPicture, type Credential, type Folders, type Session } from './imap.ts';
+import { CANCELLED, imapRefusedToken, isLoopback, MailFailure, mapError, mapFileError, mapSmtpError } from './errors.ts';
+import { FileFailure, judge, sweepParts } from './files.ts';
+import { createSession, fileSentCopy, makeFolder, markSeen, moveLetter, readBody, readFolders, readInbox, readPage, readPicture, savePart, type Credential, type Folders, type Session } from './imap.ts';
 import { folderPath, folderState } from './folders.ts';
 import { createOutbox, type Connection } from './outbox.ts';
 import { createPaperStore } from './papers.ts';
@@ -46,6 +50,9 @@ const BAD_CALL: MailError = { kind: 'unknown', sentence: 'Something went wrong i
 const LINK_SCHEMES = new Set(['https:', 'http:', 'mailto:']);
 const BROWSER_WAIT_MS = 10 * 60_000;
 const PART_NUMBER = /^\d{1,3}(\.\d{1,3}){0,9}$/;
+const partNumber = (v: unknown) => (typeof v === 'string' && PART_NUMBER.test(v) ? v : undefined);
+const SAVES_MAX = 60;
+const SAVES_WINDOW_MS = 10 * 60_000;
 const QUIT_HOLD_MS = 10_000;
 const MESSAGE_ID_ARG = /^<[^\s<>@]{1,200}@[^\s<>@]{1,200}>$/;
 /** Main keeps the summaries of this many announced letters, to word a notification from its own copies. */
@@ -166,6 +173,8 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
   const secrets = new Map<AccountId, string>();
   const tokens = new Map<AccountId, TokenSource>();
   const sessions = new Map<AccountId, Session>();
+  /** A second connection for saving files, so a long download never holds up reading. One save at a time per account. */
+  const saveSessions = new Map<AccountId, Session>();
   /** What each account's server offers, read once per launch and again when the user agrees to a folder. */
   const folders = new Map<AccountId, Folders>();
   const foldersOf = async (client: ImapFlow, id: AccountId): Promise<Folders> => {
@@ -228,10 +237,11 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
   /** Closes and forgets an account's connection, watch and token. */
   const disconnect = async (id: AccountId) => {
     stopWatch(id);
-    const session = sessions.get(id);
+    const closing = [sessions.get(id), saveSessions.get(id)];
     sessions.delete(id);
+    saveSessions.delete(id);
     tokens.delete(id);
-    await session?.close().catch(() => undefined);
+    await Promise.all(closing.map((s) => s?.close().catch(() => undefined)));
   };
 
   const credentialFor = (account: Account, secret: string): Credential | undefined => {
@@ -250,15 +260,15 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
   };
 
   /** The account's session, connecting lazily; undefined when the account is gone or must sign in again. */
-  const sessionFor = (id: AccountId): { session: Session; account: Account } | undefined => {
+  const sessionFor = (id: AccountId, pool = sessions): { session: Session; account: Account } | undefined => {
     const account = store.list().find((a) => a.id === id);
     const secret = secrets.get(id);
     if (!account || secret === undefined) return undefined;
-    let session = sessions.get(id);
+    let session = pool.get(id);
     if (!session) {
       const credential = credentialFor(account, secret);
       if (!credential) return undefined;
-      sessions.set(id, (session = createSession(account.server, credential)));
+      pool.set(id, (session = createSession(account.server, credential)));
     }
     return { session, account };
   };
@@ -501,9 +511,18 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
     watch.start(mark);
   };
 
-  /** One mail operation on an account's session, cancellable by its request id. `folder`: the box it concerns, for its error. */
-  const operate = async <T>(id: AccountId, request: RequestId | null, op: Parameters<Session['run']>[0], folder?: FolderContext): Promise<Result<T>> => {
-    const found = sessionFor(id);
+  /**
+   * One mail operation on an account's session, cancellable by its request id. `folder`: the box it
+   * concerns, for its error. `own`: a sentence of the caller's for a failure that is not the server's.
+   */
+  const operate = async <T>(
+    id: AccountId,
+    request: RequestId | null,
+    op: Parameters<Session['run']>[0],
+    folder?: FolderContext,
+    { pool = sessions, own }: { pool?: Map<AccountId, Session>; own?: (err: unknown) => MailError | null } = {},
+  ): Promise<Result<T>> => {
+    const found = sessionFor(id, pool);
     if (!found) return { ok: false, error: { kind: 'sign-in-refused', sentence: 'Scriptorium needs the password for this account again.' } };
     const tracked = request ? track(request) : null;
     const { account } = found;
@@ -518,6 +537,8 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
         secrets.delete(id);
         void disconnect(id);
       }
+      const mine = tracked?.signal.aborted ? null : own?.(err);
+      if (mine) return { ok: false, error: mine };
       const client = clientFor(account);
       return fail(err, account.server, tracked?.signal, client ? { address: account.address, testing: client.testing } : undefined, folder);
     } finally {
@@ -562,8 +583,88 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
 
   handle(
     CHANNEL.picture,
-    ([id, ref, part, r]) => all(accountId(id), letterRef(ref), typeof part === 'string' && PART_NUMBER.test(part) ? part : undefined, requestId(r)),
+    ([id, ref, part, r]) => all(accountId(id), letterRef(ref), partNumber(part), requestId(r)),
     (id, ref, part, request) => operate(id, request, async (client) => readPicture(client, await pathOf(client, id, ref.box), ref, part), reading(ref.box)),
+    refused,
+  );
+
+  // ---- saving files: to the Downloads folder, under the name main read, never opened unless judged a document
+  /** The files saved in this session, by the ids the page was given. Nothing else names a file main may open. */
+  const saved = new Map<SavedId, { path: string; name: string; opens: boolean; program: boolean }>();
+  const saveTimes = new Map<AccountId, number[]>();
+  const downloads = () => app.getPath('downloads');
+  void sweepParts(downloads());
+  const savedId = (v: unknown) => (typeof v === 'string' && saved.has(v as SavedId) ? (v as SavedId) : undefined);
+  handle(
+    CHANNEL.saveAttachment,
+    ([id, ref, part, r]) => all(accountId(id), letterRef(ref), partNumber(part), requestId(r)),
+    async (id, ref, part, request): Promise<Result<Saved>> => {
+      const folder = path.basename(downloads());
+      const now = Date.now();
+      const recent = (saveTimes.get(id) ?? []).filter((at) => now - at < SAVES_WINDOW_MS);
+      saveTimes.set(id, recent);
+      if (recent.length >= SAVES_MAX) {
+        const minutes = Math.max(1, Math.ceil((recent[0]! + SAVES_WINDOW_MS - now) / 60_000));
+        return { ok: false, error: mapFileError(new FileFailure('too-many-saves'), { name: '', folder, minutes })! };
+      }
+      recent.push(now);
+      let name = 'this file';
+      const result = await operate<Awaited<ReturnType<typeof savePart>>>(
+        id,
+        request,
+        async (client) => {
+          const signal = requests.get(request)?.signal ?? new AbortController().signal;
+          return savePart(client, await pathOf(client, id, ref.box), ref, part, downloads(), signal, (n) => (name = n));
+        },
+        reading(ref.box),
+        {
+          pool: saveSessions,
+          own: (err) => {
+            // never the name in the log: it is as private as a subject
+            console.warn(`saveAttachment: ${err instanceof FileFailure ? err.kind : String((err as { code?: unknown })?.code ?? 'failure')}`);
+            return mapFileError(err, { name, folder });
+          },
+        },
+      );
+      if (!result.ok) return result;
+      const file = result.value;
+      const verdict = judge(file.name, file.head);
+      const savedAs = randomUUID() as SavedId;
+      saved.set(savedAs, { path: file.path, name: file.name, ...verdict });
+      return { ok: true, value: { id: savedAs, name: file.name, folder, ...verdict } };
+    },
+    refused,
+  );
+  /** The saved file, when a regular file is still at its path: a link put there since is not followed. */
+  const stillThere = async (file: { path: string }) => (await lstat(file.path).catch(() => null))?.isFile() === true;
+  const cannotOpen = (file: { path: string; name: string }, reason?: string) => ({
+    ok: false as const,
+    error: mapFileError(new FileFailure('cannot-open', reason), { name: file.name, folder: path.basename(path.dirname(file.path)) })!,
+  });
+  handle(
+    CHANNEL.openSaved,
+    ([s]) => all(savedId(s)),
+    async (sid): Promise<Result<null>> => {
+      const file = saved.get(sid)!;
+      if (!(await stillThere(file))) return cannotOpen(file, 'gone');
+      if (!file.opens) return cannotOpen(file);
+      // measured: openPath answers '' for a file of any type, so its answer says little; a string is a failure
+      const answer = await shell.openPath(file.path);
+      if (!answer) return { ok: true, value: null };
+      const failed = cannotOpen(file);
+      return { ok: false, error: { ...failed.error, detail: answer.slice(0, 200) } };
+    },
+    refused,
+  );
+  handle(
+    CHANNEL.showSaved,
+    ([s]) => all(savedId(s)),
+    async (sid): Promise<Result<null>> => {
+      const file = saved.get(sid)!;
+      if (!(await stillThere(file))) return cannotOpen(file, 'gone');
+      shell.showItemInFolder(file.path);
+      return { ok: true, value: null };
+    },
     refused,
   );
 
@@ -889,7 +990,7 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
     }
     outbox.stop();
     for (const id of [...watches.keys()]) stopWatch(id);
-    for (const session of sessions.values()) void session.close().catch(() => undefined);
+    for (const session of [...sessions.values(), ...saveSessions.values()]) void session.close().catch(() => undefined);
   });
   return {
     remoteFetches: () => remoteFetches,

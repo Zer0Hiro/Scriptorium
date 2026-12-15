@@ -1,6 +1,7 @@
 // One pure function from what imapflow (or our own code) threw to a sentence the user reads.
 import type { MailError, ServerSettings } from '../shared/ipc.ts';
 import { OAuthFailure, Unreachable } from './oauth.ts';
+import { FileFailure } from './files.ts';
 import { PictureFailure } from './pictures.ts';
 import { providerForHost } from './providers.ts';
 
@@ -280,8 +281,40 @@ export function mapSmtpError(err: unknown, { server, online, recipients, oauth }
       const name = providerForHost(host)?.name ?? host;
       return back('sending-limit', `${name} says this account has sent as much as it may today. The letter is kept. Try again tomorrow.`);
     }
+    // a file the provider will not carry: its words say which and why, and the letter is not too large
+    if (/ 5\.7\./.test(response)) return back('send-refused', `${host} refused to take the letter.`);
     if (responseCode === 552) return back('too-large', `${host} says this letter is too large.`);
     if (responseCode >= 500 && responseCode < 600) return back('send-refused', `${host} refused to take the letter.`);
   }
   return back('unknown', `Something went wrong with ${host}.`);
+}
+
+const FILE_CALLS = new Set(['open', 'write', 'close', 'link', 'copyfile', 'mkdir', 'realpath', 'unlink', 'read', 'stat', 'lstat']);
+
+/** A save or an opening that did not work, as the sentence the row shows. `name` is the cleaned name; `folder` the folder's own name. */
+export function mapFileError(err: unknown, { name, folder, minutes }: { name: string; folder: string; minutes?: number }): MailError | null {
+  if (!(err instanceof FileFailure)) {
+    // a failure of the disk, not of the server: the file system calls a save makes
+    if (!FILE_CALLS.has(String(field(err, 'syscall')))) return null;
+    const code = field(err, 'code');
+    if (code === 'ENOSPC') return { kind: 'cannot-save', sentence: `There is no room on the disk for ${name}.` };
+    if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') return { kind: 'cannot-save', sentence: `Scriptorium may not write in ${folder}.` };
+    return { kind: 'cannot-save', sentence: `Scriptorium could not save ${name} in ${folder}.` };
+  }
+  switch (err.kind) {
+    case 'cancelled':
+      return CANCELLED;
+    case 'file-too-large':
+      return { kind: 'file-too-large', sentence: `${name} is too large to save here.` };
+    case 'too-many-saves':
+      return { kind: 'too-many-saves', sentence: `Scriptorium saves 60 files in 10 minutes at most. Try again in ${minutes ?? 10} minute${minutes === 1 ? '' : 's'}.` };
+    case 'cannot-open':
+      return err.reason === 'gone'
+        ? { kind: 'cannot-open', sentence: `${name} is no longer in ${folder}.` }
+        : { kind: 'cannot-open', sentence: `Scriptorium does not open this kind of file. It is in ${folder}.` };
+    case 'cannot-save':
+      return err.reason === 'copies'
+        ? { kind: 'cannot-save', sentence: `${folder} already holds 99 files named ${name}.` }
+        : { kind: 'cannot-save', sentence: `Scriptorium could not save ${name} in ${folder}.` };
+  }
 }

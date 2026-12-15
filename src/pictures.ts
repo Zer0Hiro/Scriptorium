@@ -1,10 +1,11 @@
 // Pictures in the open letter: fetched from main one at a time in the order of the letter, baked
 // into sepia plates by the worker, and laid on the page. The originals stay compressed in memory and
 // are decoded only in the original-colours view above the scene.
+import type { Files } from './files';
 import { plateSize } from './plate';
 import type { PlateReply, PlateRequest } from './plate.worker';
 import type { FoundPicture } from './sanitise';
-import type { LetterBody, MailErrorKind, Picture, PicturePart, Result } from './shared/ipc';
+import type { LetterBody, LetterSummary, MailErrorKind, Picture, PicturePart, Result } from './shared/ipc';
 
 /**
  * Remote pictures are offered per letter, and fetched by main only when the user asks. The owner said
@@ -26,6 +27,7 @@ export interface PictureFetch {
 /** What the reading view gives for one letter on the page. */
 export interface LetterView {
   readonly key: string;
+  readonly letter: LetterSummary;
   readonly body: LetterBody;
   readonly fetch: PictureFetch;
   /** The sanitiser's pictures, for an HTML letter; empty for plain text. */
@@ -113,7 +115,7 @@ export interface Pictures {
   };
 }
 
-export function mountPictures(dialog: HTMLElement): Pictures {
+export function mountPictures(dialog: HTMLElement, files: Files): Pictures {
   let remoteAllowed = REMOTE_PICTURES;
   const memory = new Map<string, LetterMemory>();
   let current: { view: LetterView; entries: Entry[]; shown: Entry[]; limit: number } | null = null;
@@ -388,9 +390,28 @@ export function mountPictures(dialog: HTMLElement): Pictures {
   const previous = button('Previous', () => step(-1));
   const next = button('Next', () => step(1));
   const back = button('Back to the letter', () => closeOriginal());
+  // a picture that is a part of the letter can be saved; a remote one is not the letter's
+  const save = button('Save', () => {
+    const entry = viewing && current?.shown[viewing.index];
+    if (current && entry?.source.kind === 'part') void files.save(current.view.letter, entry.source.part.part, entry.source.part.name);
+  });
+  const savedNote = el('p', 'caption saved-note');
   const bar = el('div', 'bar');
-  bar.append(counter, previous, next, back);
-  dialog.append(frame, caption, bar);
+  bar.append(counter, previous, next, save, back);
+  dialog.append(frame, caption, savedNote, bar);
+  /** The Save button and the line under the caption, for the picture in view. */
+  const showSaving = () => {
+    const entry = viewing && current?.shown[viewing.index];
+    const part = entry?.source.kind === 'part' ? entry.source.part : null;
+    save.hidden = !part;
+    const row = part && current ? files.row(current.view.letter, part.part) : null;
+    save.disabled = row?.kind === 'saving' || row?.kind === 'saved';
+    savedNote.textContent = row?.kind === 'saved' ? files.savedWords(row.saved, part!.name) : row?.kind === 'saving' ? 'Saving.' : '';
+    savedNote.hidden = !savedNote.textContent;
+  };
+  files.listen(() => {
+    if (viewing) showSaving();
+  });
   let viewing: { index: number; url: string; from: HTMLElement | null } | null = null;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -408,6 +429,7 @@ export function mountPictures(dialog: HTMLElement): Pictures {
     counter.textContent = `${index + 1} of ${current.shown.length}`;
     previous.disabled = index === 0;
     next.disabled = index === current.shown.length - 1;
+    showSaving();
     // an animated picture plays here, unless motion is reduced: then its first frame, on a canvas
     if (reduced.matches && (baked.original.type === 'image/gif' || baked.original.type === 'image/webp')) {
       const bitmap = await createImageBitmap(baked.original);
@@ -460,7 +482,7 @@ export function mountPictures(dialog: HTMLElement): Pictures {
     else if (e.key === 'ArrowRight') step(1);
     else if (e.key === 'Tab') {
       // focus stays inside the dialog
-      const stops = [previous, next, back].filter((b) => !b.disabled);
+      const stops = [previous, next, save, back].filter((b) => !b.disabled && !b.hidden);
       const at = stops.indexOf(document.activeElement as HTMLButtonElement);
       const to = (at + (e.shiftKey ? -1 : 1) + stops.length) % stops.length;
       stops[to]?.focus();

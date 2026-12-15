@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import type { ServerSettings } from '../shared/ipc.ts';
 import { startTestServer, USER } from '../../tools/mail-test/server.mjs';
-import { imapRefusedToken, mapError, MailFailure } from './errors.ts';
+import { imapRefusedToken, mapError, mapFileError, mapSmtpError, MailFailure } from './errors.ts';
+import { FileFailure } from './files.ts';
 import { OAuthFailure, Unreachable } from './oauth.ts';
 import { createSession, readFolders, type ConnectOptions } from './imap.ts';
 
@@ -171,5 +172,36 @@ describe('moving letters, as sentences', () => {
       'This letter is no longer where it was. Another device moved or deleted it.',
     );
     assert.equal(map(new MailFailure('letter-gone')).sentence, 'This letter is no longer on the server.');
+  });
+});
+
+describe('saving and opening files', () => {
+  const at = { name: 'report.pdf', folder: 'Downloads' };
+  const disk = (code: string, syscall = 'open') => Object.assign(new Error(code), { code, syscall });
+  it('says each sentence of the file table', () => {
+    assert.equal(mapFileError(new FileFailure('file-too-large'), at)?.sentence, 'report.pdf is too large to save here.');
+    assert.equal(mapFileError(new FileFailure('cannot-save', 'copies'), at)?.sentence, 'Downloads already holds 99 files named report.pdf.');
+    assert.equal(mapFileError(disk('ENOSPC', 'write'), at)?.sentence, 'There is no room on the disk for report.pdf.');
+    assert.equal(mapFileError(disk('EACCES'), at)?.sentence, 'Scriptorium may not write in Downloads.');
+    assert.equal(mapFileError(disk('EIO', 'link'), at)?.sentence, 'Scriptorium could not save report.pdf in Downloads.');
+    assert.equal(mapFileError(new FileFailure('cannot-open'), at)?.sentence, 'Scriptorium does not open this kind of file. It is in Downloads.');
+    assert.equal(mapFileError(new FileFailure('cannot-open', 'gone'), at)?.sentence, 'report.pdf is no longer in Downloads.');
+    assert.equal(mapFileError(new FileFailure('too-many-saves'), { ...at, minutes: 4 })?.sentence, 'Scriptorium saves 60 files in 10 minutes at most. Try again in 4 minutes.');
+    assert.equal(mapFileError(new FileFailure('cancelled'), at)?.kind, 'cancelled');
+  });
+  it('leaves the server failures to the mail table', () => {
+    assert.equal(mapFileError(new MailFailure('letter-gone'), at), null);
+    assert.equal(mapFileError(Object.assign(new Error('x'), { code: 'ETIMEOUT', syscall: 'connect' }), at), null);
+  });
+});
+
+describe('a file the provider will not carry', () => {
+  it('is refused to take, with the words, and not too large', () => {
+    const err = Object.assign(new Error('x'), { code: 'EMESSAGE', responseCode: 552, response: '552 5.7.0 This message was blocked because its content presents a potential security issue' });
+    const { wait, error } = mapSmtpError(err, { server: { host: 'smtp.gmail.com', port: 465 }, online: true, recipients: 'Bob' });
+    assert.equal(wait, false);
+    assert.equal(error.kind, 'send-refused');
+    assert.equal(error.sentence, 'smtp.gmail.com refused to take the letter.');
+    assert.match(error.detail ?? '', /security issue/);
   });
 });

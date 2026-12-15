@@ -199,6 +199,7 @@ async function boot(): Promise<void> {
           play: sound.play,
         },
         mail: mail.dev,
+        files: mail.filesDev,
         courier: Object.assign(mail.arrivals.dev, {
           hide: (seconds: number) => window.scriptoriumDev?.hide(seconds),
         }),

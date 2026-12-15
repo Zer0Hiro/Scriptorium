@@ -33,6 +33,9 @@ const mail: MailApi = {
   letters: (id, box, before, request) => ipcRenderer.invoke(CHANNEL.letters, id, box, before, request),
   move: (id, ref, to, request) => ipcRenderer.invoke(CHANNEL.move, id, ref, to, request),
   confirmFolder: (id, box, request) => ipcRenderer.invoke(CHANNEL.confirmFolder, id, box, request),
+  saveAttachment: (id, ref, part, request) => ipcRenderer.invoke(CHANNEL.saveAttachment, id, ref, part, request),
+  openSaved: (id) => ipcRenderer.invoke(CHANNEL.openSaved, id),
+  showSaved: (id) => ipcRenderer.invoke(CHANNEL.showSaved, id),
 };
 
 contextBridge.exposeInMainWorld('mail', mail);

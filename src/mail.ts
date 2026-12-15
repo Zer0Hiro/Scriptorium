@@ -14,6 +14,7 @@ import type { BoxControl, LetterPile, Sealer } from './objects';
 import type { Page } from './page';
 import { mountPapers, type Papers } from './papers';
 import { answer, type Answer } from './reply';
+import { mountFiles } from './files';
 import { mountPictures } from './pictures';
 import { mountReading, type Reading } from './reading';
 import { mountSheet, type Sheet } from './sheet';
@@ -90,6 +91,8 @@ export interface Mail {
   /** For the settings panel, when there is a bridge: what waits, and calling the courier in. */
   readonly courier: { readonly line: () => string; readonly call: () => void } | null;
   readonly dev: object;
+  /** `window.scriptorium.files`: the files saved in this session, and the page's paper's enclosures. */
+  readonly filesDev: object | null;
 }
 
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
@@ -148,6 +151,7 @@ export function mountMail(env: MailEnv): Mail {
       arrivals,
       courier: null,
       dev: { state: () => ({ bridge: false }) },
+      filesDev: null,
     };
   }
   return mountWithBridge(bridge, env);
@@ -273,10 +277,20 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     expiredBy = error;
   };
 
-  const pictures = mountPictures(env.pictureDialog);
   const cancelled = { ok: false as const, error: { kind: 'cancelled' as const, sentence: '' } };
+  const files = mountFiles({
+    save: (letter, part, request) => (account ? mail.saveAttachment(account.id, letter, part, request) : Promise.resolve(cancelled)),
+    cancel: (request) => void mail.cancel(request),
+    open: (saved) => mail.openSaved(saved.id),
+    show: (saved) => mail.showSaved(saved.id),
+    say: env.say,
+    play: (name) => env.play(name),
+    failed,
+  });
+  const pictures = mountPictures(env.pictureDialog, files);
   const reading: Reading = mountReading(env.letterBox, env.readingBar, {
     pictures,
+    files,
     picture: (letter, part) => (account ? mail.picture(account.id, letter, part, newRequest()) : Promise.resolve(cancelled)),
     remotePicture: (url) => mail.remotePicture(url, newRequest()),
     list: (box) => (box === 'inbox' ? inbox && { letters: inbox.letters, total: inbox.total, older: inboxOlder } : keeping.list(box)),
@@ -540,6 +554,7 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     inbox = null;
     fetch = { kind: 'idle' };
     reading.forget();
+    files.forget();
     env.setPile([]);
     accountControl.show(null);
     const removed = await mail.removeAccount(id);
@@ -631,6 +646,11 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     addressLine: sheet.addressLine,
     arrivals,
     courier: { line: arrivals.line, call: () => void refresh(true) },
+    filesDev: {
+      get saved() {
+        return files.dev.saved();
+      },
+    },
     dev: {
       state: () => {
         const r = reading.state();

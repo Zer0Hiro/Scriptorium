@@ -398,8 +398,9 @@ export async function withPart<T>(client: ImapFlow, path: string, ref: LetterRef
  * Saves one file of a letter into `dir` under the walker's cleaned name. Nothing arriving for a part
  * that is not empty means the server no longer has it: the empty file goes again.
  */
-export async function savePart(client: ImapFlow, path: string, ref: LetterRef, part: string, dir: string, signal: AbortSignal) {
+export async function savePart(client: ImapFlow, path: string, ref: LetterRef, part: string, dir: string, signal: AbortSignal, onName?: (name: string) => void) {
   return withPart(client, path, ref, part, SAVE_BYTES_MAX + 1, async (file) => {
+    onName?.(file.name);
     const saved = await saveStream(dir, file.name, file.content, SAVE_BYTES_MAX, signal);
     if (saved.bytes === 0 && file.expected > 0) {
       await unlink(saved.path).catch(() => undefined);
