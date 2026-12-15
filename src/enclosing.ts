@@ -176,8 +176,12 @@ export function mountEnclosing(host: EnclosingHost): Enclosing {
   const refusal = () => (!host.signedIn() ? 'Sign in before you enclose a file.' : !host.onDraft() ? 'Go back to your letter first.' : null);
   const hasFiles = (e: DragEvent) => e.dataTransfer?.types.includes('Files') ?? false;
   let dragging = false;
+  /** The drag left the window or ended. Chromium sends no drop for a refused one, so its refusal stays to be read. */
   const release = () => {
-    if (dragging) host.say('', 1);
+    if (dragging) {
+      const refused = refusal();
+      host.say(refused ?? '', refused ? undefined : 1);
+    }
     dragging = false;
   };
   window.addEventListener('dragover', (e) => {
