@@ -4,7 +4,7 @@ import type { Say } from './desk';
 import { size } from './files';
 import type { Papers } from './papers';
 import { ENCLOSURES_MAX } from './shared/address';
-import type { Enclosed, Enclosure, LeftOut, MailApi, Result } from './shared/ipc';
+import type { AccountId, Enclosed, Enclosure, LeftOut, LetterRef, MailApi, RequestId, Result } from './shared/ipc';
 import type { SoundName } from './sound';
 
 export interface EnclosingHost {
@@ -20,6 +20,10 @@ export interface EnclosingHost {
 
 export interface Enclosing {
   readonly show: (files: readonly Enclosure[]) => void;
+  /** Encloses a forwarded letter's files: main fetches them from the server into the paper. */
+  readonly forward: (id: AccountId, letter: LetterRef, parts: readonly string[]) => void;
+  /** Whether a forward's files are still on their way: the seal waits for them. */
+  readonly fetching: () => boolean;
   /** Says what came of an enclosing call: what was enclosed, and the first file left out. Null: no account. */
   readonly report: (result: Result<Enclosed> | null, before: readonly Enclosure[]) => void;
 }
@@ -60,7 +64,12 @@ export function mountEnclosing(host: EnclosingHost): Enclosing {
   const list = document.getElementById('files')!;
   const button = document.getElementById('enclose')!;
 
+  /** The request of a forward's fetch, and how many files it brings. */
+  let fetching: { request: RequestId; n: number } | null = null;
+  let shown: readonly Enclosure[] = [];
+
   const show = (files: readonly Enclosure[]) => {
+    shown = files;
     const focused = list.contains(document.activeElement) ? [...list.querySelectorAll('button')].indexOf(document.activeElement as HTMLButtonElement) : -1;
     list.replaceChildren(
       ...files.map((f) => {
@@ -82,7 +91,18 @@ export function mountEnclosing(host: EnclosingHost): Enclosing {
       total.textContent = `${size(files.reduce((n, f) => n + f.bytes, 0))} of 20 MB`;
       list.append(total);
     }
-    line.hidden = files.length === 0;
+    if (fetching) {
+      const row = document.createElement('li');
+      const stop = document.createElement('button');
+      stop.type = 'button';
+      stop.textContent = 'Stop';
+      stop.addEventListener('click', () => {
+        if (fetching) void host.mail.cancel(fetching.request);
+      });
+      row.append(`Fetching ${count(fetching.n)}.`, stop);
+      list.append(row);
+    }
+    line.hidden = files.length === 0 && !fetching;
     // the focus stays on a row's "off" when the list is redrawn, or moves to the body when the last goes
     const buttons = [...list.querySelectorAll('button')];
     if (focused >= 0) (buttons[Math.min(focused, buttons.length - 1)] ?? document.getElementById('editor'))?.focus();
@@ -200,6 +220,27 @@ export function mountEnclosing(host: EnclosingHost): Enclosing {
     true,
   );
 
+  const forward: Enclosing['forward'] = (id, letter, parts) => {
+    const request = crypto.randomUUID() as RequestId;
+    fetching = { request, n: parts.length };
+    show(shown);
+    const papers = host.papers();
+    const before = papers.files();
+    void papers
+      .enclose((paper) => host.mail.encloseParts(paper, id, letter, [...parts], request))
+      .then((result) => {
+        if (fetching?.request === request) fetching = null;
+        show(papers.files());
+        if (!result || !result.ok) return report(result, before);
+        const known = new Set(before.map((e) => e.id));
+        const added = result.value.paper.enclosures.filter((e) => !known.has(e.id));
+        const left = enclosedSentence([], result.value.left, result.value.paper.enclosures.reduce((n, e) => n + e.bytes, 0));
+        host.say([added.length > 0 ? `The forward carries ${count(added.length)}.` : '', left].filter(Boolean).join(' '));
+        if (added.length > 0) host.play('letter-lay');
+        if (result.value.left.length > 0) host.failed();
+      });
+  };
+
   const takeOff = async (file: Enclosure) => {
     const result = await host.papers().unenclose(file.id);
     if (!result) return;
@@ -218,5 +259,5 @@ export function mountEnclosing(host: EnclosingHost): Enclosing {
     void papers.enclose((id) => host.mail.chooseEnclosures(id)).then((result) => report(result, before));
   });
 
-  return { show, report };
+  return { show, report, forward, fetching: () => fetching !== null };
 }

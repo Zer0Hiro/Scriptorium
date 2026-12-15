@@ -35,7 +35,7 @@ import { cleanName, ENCLOSURES_MAX, PAPER_MAX } from '../shared/address.ts';
 import { domainOf, discover, discoverOutgoing, type Network } from './discover.ts';
 import { CANCELLED, imapRefusedToken, isLoopback, MailFailure, mapError, mapFileError, mapSmtpError } from './errors.ts';
 import { FileFailure, judge, sweepParts } from './files.ts';
-import { createSession, fileSentCopy, makeFolder, markSeen, moveLetter, readBody, readFolders, readInbox, readPage, readPicture, savePart, type Credential, type Folders, type Session } from './imap.ts';
+import { createSession, fileSentCopy, makeFolder, markSeen, moveLetter, readBody, readFolders, partSources, readInbox, readPage, readPicture, savePart, type Credential, type Folders, type Session } from './imap.ts';
 import { folderPath, folderState } from './folders.ts';
 import { createOutbox, type Connection } from './outbox.ts';
 import { createEnclosureStore } from './enclosures.ts';
@@ -525,7 +525,7 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
   const operate = async <T>(
     id: AccountId,
     request: RequestId | null,
-    op: Parameters<Session['run']>[0],
+    op: (client: ImapFlow, signal: AbortSignal | undefined) => Promise<unknown>,
     folder?: FolderContext,
     { pool = sessions, own }: { pool?: Map<AccountId, Session>; own?: (err: unknown) => MailError | null } = {},
   ): Promise<Result<T>> => {
@@ -534,7 +534,7 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
     const tracked = request ? track(request) : null;
     const { account } = found;
     try {
-      const value = (await found.session.run(op, tracked?.signal)) as T;
+      const value = (await found.session.run((client) => op(client, tracked?.signal), tracked?.signal)) as T;
       outbox.fileLater(id);
       return { ok: true, value };
     } catch (err) {
@@ -619,10 +619,7 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
       const result = await operate<Awaited<ReturnType<typeof savePart>>>(
         id,
         request,
-        async (client) => {
-          const signal = requests.get(request)?.signal ?? new AbortController().signal;
-          return savePart(client, await pathOf(client, id, ref.box), ref, part, downloads(), signal, (n) => (name = n));
-        },
+        async (client, signal) => savePart(client, await pathOf(client, id, ref.box), ref, part, downloads(), signal!, (n) => (name = n)),
         reading(ref.box),
         {
           pool: saveSessions,
@@ -936,6 +933,23 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
       } finally {
         choosing = false;
       }
+    },
+    refused,
+  );
+  handle(
+    CHANNEL.encloseParts,
+    ([paper, id, ref, parts, r]) =>
+      all(paperId(paper), accountId(id), letterRef(ref), Array.isArray(parts) && parts.length >= 1 && parts.length <= 40 && parts.every((p) => partNumber(p)) ? (parts as string[]) : undefined, requestId(r)),
+    async (paper, id, ref, parts, request): Promise<Result<Enclosed>> => {
+      // the files come over the second connection, as a save does, so reading goes on
+      const result = await operate<Result<Enclosed>>(
+        id,
+        request,
+        async (client, signal) => outbox.enclose(paper, await partSources(client, await pathOf(client, id, ref.box), ref, parts), signal),
+        undefined,
+        { pool: saveSessions, own: (err) => (err instanceof FileFailure && err.kind === 'cancelled' ? CANCELLED : null) },
+      );
+      return result.ok ? result.value : result;
     },
     refused,
   );

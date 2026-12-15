@@ -14,8 +14,11 @@ import { FileFailure, fileName, folderFor, saveStream } from './files.ts';
 export type Source =
   | { kind: 'bytes'; name: string; data: Uint8Array }
   | { kind: 'path'; path: string }
-  /** `open` gets the most it may read and returns the stream. `name` is the walker's, already clean. */
-  | { kind: 'stream'; name: string; open: (maxBytes: number) => Promise<Readable> };
+  /**
+   * `open` gets the most it may read and returns the stream. `name` is the walker's, already clean.
+   * `bytes` is what the server's structure says: one over the room is left out without a download.
+   */
+  | { kind: 'stream'; name: string; bytes: number; open: (maxBytes: number) => Promise<Readable> };
 
 export interface EnclosureStore {
   /**
@@ -37,6 +40,7 @@ const NEVER = new AbortController().signal;
 /** What a file that did not fit would have weighed, for the sentence: known for bytes and for a file on disk. */
 const sizeOf = (source: Source): { bytes?: number } => {
   if (source.kind === 'bytes') return { bytes: source.data.byteLength };
+  if (source.kind === 'stream') return source.bytes > 0 ? { bytes: source.bytes } : {};
   if (source.kind === 'path') {
     const stat = statSync(source.path, { throwIfNoEntry: false });
     if (stat?.isFile() && stat.size > 0) return { bytes: stat.size };
@@ -57,7 +61,7 @@ export function createEnclosureStore(root: string): EnclosureStore {
       if (source.data.byteLength > room) return 'too-large';
       return Readable.from([Buffer.from(source.data.buffer, source.data.byteOffset, source.data.byteLength)]);
     }
-    if (source.kind === 'stream') return source.open(room + 1);
+    if (source.kind === 'stream') return source.bytes > room ? 'too-large' : source.open(room + 1);
     try {
       const real = await fs.realpath(source.path);
       if (!(await fs.stat(real)).isFile()) return 'not-a-file';

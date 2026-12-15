@@ -1,10 +1,12 @@
 // IMAP in the main process. No electron imports, so node --test runs it against a local server.
 import { unlink } from 'node:fs/promises';
 import type { Readable } from 'node:stream';
+import { finished } from 'node:stream/promises';
 import { ImapFlow, type FetchMessageObject, type FetchQueryObject, type MessageStructureObject } from 'imapflow';
 import type { Attachment, Box, Correspondent, Inbox, LetterBody, LetterHeading, LetterRef, LetterSummary, Page, Picture, PicturePart, ServerSettings } from '../shared/ipc.ts';
 import { MESSAGE_ID } from './compose.ts';
 import { isLoopback, MailFailure } from './errors.ts';
+import type { Source } from './enclosures.ts';
 import { fileName, saveStream } from './files.ts';
 import { isPicturePart, PART_BYTES_MAX, PictureFailure, toPicture } from './pictures.ts';
 import type { TokenSource } from './oauth.ts';
@@ -206,8 +208,9 @@ function walk(node: MessageStructureObject, parts: Parts = { plain: null, html: 
     return parts;
   }
   const raw = node.dispositionParameters?.['filename'] ?? node.parameters?.['name'] ?? null;
-  // the server gives the encoded size; base64 is 4 bytes for every 3
-  const bytes = node.encoding?.toLowerCase() === 'base64' ? Math.floor(((node.size ?? 0) * 3) / 4) : (node.size ?? 0);
+  // the server gives the encoded size: base64 is 4 characters for every 3 bytes, in lines of 76 and a
+  // line break. A sender that does not break lines makes this a little low, never high.
+  const bytes = node.encoding?.toLowerCase() === 'base64' ? Math.floor((((node.size ?? 0) * 76) / 78) * 3 / 4) : (node.size ?? 0);
   if (type !== 'message/rfc822' && isPicturePart({ type, name: raw, size: node.size ?? 0, encoding: node.encoding ?? null })) {
     const cid = node.id ? node.id.trim().replace(/^<|>$/g, '') : null;
     parts.pictures.push({ part, name: fileName(raw, 'picture'), bytes, cid: cid || null });
@@ -391,6 +394,39 @@ export async function withPart<T>(client: ImapFlow, path: string, ref: LetterRef
     const { content } = await client.download(String(ref.uid), part, { uid: true, maxBytes });
     if (!content) throw new MailFailure('letter-gone');
     return use({ name: file.name, expected: file.bytes, content });
+  });
+}
+
+/**
+ * The named files of a letter as sources for the enclosure store, for a forward: each with the
+ * walker's name, its stream opened only when the store asks for it, with the store's limit. A part
+ * the letter does not have makes the whole call `letter-gone`. The streams must be read inside the
+ * same session operation.
+ */
+export async function partSources(client: ImapFlow, path: string, ref: LetterRef, parts: readonly string[]): Promise<Source[]> {
+  const files = await withBox(client, path, async () => {
+    if (String(client.mailbox && client.mailbox.uidValidity) !== ref.uidValidity) throw new MailFailure('letter-gone');
+    const message = await client.fetchOne(String(ref.uid), { uid: true, bodyStructure: true }, { uid: true });
+    if (!message || !message.bodyStructure) throw new MailFailure('letter-gone');
+    const found = walk(message.bodyStructure);
+    return [...found.attachments, ...found.pictures];
+  });
+  return parts.map((part) => {
+    const file = files.find((f) => f.part === part);
+    if (!file) throw new MailFailure('letter-gone');
+    return {
+      kind: 'stream' as const,
+      name: file.name,
+      bytes: file.bytes,
+      // the stream is handed out at once and the lock is held until it has been read to the end
+      open: (maxBytes: number) =>
+        new Promise<Readable>((resolve, reject) => {
+          withPart(client, path, ref, part, maxBytes, async (f) => {
+            resolve(f.content);
+            await finished(f.content).catch(() => undefined);
+          }).catch(reject);
+        }),
+    };
   });
 }
 

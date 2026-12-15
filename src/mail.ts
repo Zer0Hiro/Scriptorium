@@ -100,6 +100,8 @@ export interface Mail {
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const newRequest = () => crypto.randomUUID() as RequestId;
+/** A picture with a cid under this many bytes is a logo in a signature: a forward leaves it. */
+const LOGO_BYTES = 20_000;
 
 /** The account panel's line about the watch. A reconnect is not news: it never goes to the status line. */
 function watchLine(host: string, state: WatchState, error: MailError | undefined): string {
@@ -268,7 +270,7 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     reducedMotion: env.reducedMotion,
     wroteTo: (people) => env.contacts.add(people, Date.now()),
     showFiles: (list) => enclosing.show(list),
-    fetchingFiles: () => false,
+    fetchingFiles: () => enclosing.fetching(),
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) papers.saveNow();
@@ -278,9 +280,11 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
   const answerLetter = (kind: Answer, letter: LetterSummary, body: LetterBody, text: string) => {
     if (!account) return;
     const content = answer(kind, letter, body, text, account.address);
-    const wordsOnly = kind === 'forward' && (body.pictures.length > 0 || body.attachments.length > 0);
-    const note = wordsOnly ? 'Forwarding the words only. Scriptorium cannot forward pictures or attachments yet.' : undefined;
-    papers.lay(content, kind === 'forward' ? 'to' : 'body', note);
+    papers.lay(content, kind === 'forward' ? 'to' : 'body');
+    if (kind !== 'forward') return;
+    // a small picture with a cid is a logo in a signature
+    const parts = [...body.attachments.map((a) => a.part), ...body.pictures.filter((p) => !p.cid || p.bytes >= LOGO_BYTES).map((p) => p.part)];
+    if (parts.length > 0) enclosing.forward(account.id, body.ref, parts);
   };
 
   /** The sign-in is over (Google withdrew it): the account stays, and the pile asks for a new sign-in. */

@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import type { ImapFlow } from 'imapflow';
 import { after, before, describe, it } from 'node:test';
-import type { Inbox, LetterRef, LetterSummary, ServerSettings } from '../shared/ipc.ts';
+import type { Inbox, LetterRef, LetterSummary, PaperId, ServerSettings } from '../shared/ipc.ts';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { BIG_FILE_BYTES, elsewhere, seededBytes, startTestServer, USER } from '../../tools/mail-test/server.mjs';
 import { folderPath, folderState } from './folders.ts';
-import { createSession, makeFolder, markSeen, moveLetter, readBody, readFolders, readInbox, readPage, readPicture, savePart, type Session } from './imap.ts';
+import { createEnclosureStore } from './enclosures.ts';
+import { createSession, makeFolder, partSources, markSeen, moveLetter, readBody, readFolders, readInbox, readPage, readPicture, savePart, type Session } from './imap.ts';
 
 type TestServer = Awaited<ReturnType<typeof startTestServer>>;
 
@@ -149,7 +150,7 @@ describe('letter bodies', () => {
 
   it('names an attachment without downloading it', async () => {
     const report = await body('The quarterly report');
-    assert.deepEqual(report.attachments, [{ part: '2', name: 'report.pdf', type: 'application/pdf', bytes: 3078 }]);
+    assert.deepEqual(report.attachments, [{ part: '2', name: 'report.pdf', type: 'application/pdf', bytes: 2999 }]);
     assert.match(report.content.kind === 'text' ? report.content.text : '', /The report is enclosed/);
   });
 
@@ -242,6 +243,24 @@ describe('files with letters', () => {
     await assert.rejects(save('The papers for Friday', '1', dir), { kind: 'letter-gone' });
     await assert.rejects(save('Files sent in odd ways', '7.2', dir), { kind: 'letter-gone' });
     assert.deepEqual(readdirSync(dir), []);
+  });
+
+  it('forwards a letter\'s files into a paper, byte for byte, and leaves out the 24 MB one unread', async () => {
+    const store = createEnclosureStore(mkdtempSync(path.join(tmpdir(), 'enclosures-')));
+    const paper = 'forward' as PaperId;
+    const { b } = await files('The papers for Friday');
+    const parts = [...b.attachments.map((a) => a.part), ...b.pictures.map((p) => p.part)];
+    const done = await session.run(async (c) => store.add(paper, [], await partSources(c, 'INBOX', bySubject(inbox, 'The papers for Friday'), parts)));
+    assert.deepEqual(done.added.map((e) => e.name), ['report.pdf', 'notes.txt', 'table.csv', 'sheet.docx', 'archive.zip', 'landscape.jpg']);
+    assert.deepEqual(done.left, []);
+    assert.deepEqual(Buffer.from(await store.read(paper, done.added[0]!.id)), fixture('report.pdf'));
+    const big = await session.run(async (c) => store.add(paper, done.added, await partSources(c, 'INBOX', bySubject(inbox, 'A very large file'), ['2'])));
+    // the size is the server's structure read as decoded: within a line break or two of the file's
+    assert.deepEqual(big.added, []);
+    assert.equal(big.left.length, 1);
+    assert.equal(big.left[0]!.why, 'too-large');
+    assert.ok(Math.abs(big.left[0]!.bytes! - BIG_FILE_BYTES) < 100);
+    await assert.rejects(session.run(async (c) => partSources(c, 'INBOX', bySubject(inbox, 'The papers for Friday'), ['9'])), { kind: 'letter-gone' });
   });
 });
 

@@ -53,9 +53,16 @@ test('the 21st file and the byte past 20,000,000 are left out, and a smaller fil
   assert.deepEqual(many.left, [{ name: 'n20.txt', why: 'too-many' }]);
   // a stream that is longer than its room is too large, whatever it claimed
   const stream = await store.add('p3' as PaperId, [carrying(ENCLOSURES_MAX.bytes - 3)], [
-    { kind: 'stream', name: 'part.pdf', open: async (max) => Readable.from([Buffer.alloc(Math.min(max, 100))]) },
+    { kind: 'stream', name: 'part.pdf', bytes: 2, open: async (max) => Readable.from([Buffer.alloc(Math.min(max, 100))]) },
   ]);
-  assert.deepEqual(stream.left, [{ name: 'part.pdf', why: 'too-large' }]);
+  assert.deepEqual(stream.left, [{ name: 'part.pdf', why: 'too-large', bytes: 2 }]);
+  // a part the server says is larger than the room is left out without being downloaded
+  let opened = false;
+  const declared = await store.add('p4' as PaperId, [carrying(ENCLOSURES_MAX.bytes - 3)], [
+    { kind: 'stream', name: 'big.dat', bytes: 24_000_000, open: async () => ((opened = true), Readable.from([])) },
+  ]);
+  assert.deepEqual(declared.left, [{ name: 'big.dat', why: 'too-large', bytes: 24_000_000 }]);
+  assert.equal(opened, false);
   assert.deepEqual(readdirSync(path.join(dir, 'enclosures', 'p3')), []);
 });
 
@@ -94,7 +101,7 @@ test('stopping removes what the call wrote and encloses nothing', async () => {
       })(),
     );
   await assert.rejects(
-    store.add(P, [], [{ kind: 'bytes', name: 'a.txt', data: new Uint8Array(3) }, { kind: 'stream', name: 'b.pdf', open: async (max) => slow(max) }], stop.signal),
+    store.add(P, [], [{ kind: 'bytes', name: 'a.txt', data: new Uint8Array(3) }, { kind: 'stream', name: 'b.pdf', bytes: 10, open: async (max) => slow(max) }], stop.signal),
     (err) => err instanceof FileFailure && err.kind === 'cancelled',
   );
   assert.deepEqual(readdirSync(path.join(dir, 'enclosures', P)), []);

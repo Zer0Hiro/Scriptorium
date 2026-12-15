@@ -58,7 +58,7 @@ export interface Papers {
   /** Saves at once: a letter or the list opens, or the window is hidden. */
   readonly saveNow: () => void;
   /** Lays a new paper on the page, setting aside an unfinished letter first. `note` is said with it. */
-  readonly lay: (content: PaperContent, focus: FieldName, note?: string) => void;
+  readonly lay: (content: PaperContent, focus: FieldName) => void;
   /** At launch, once the account is known. Gives the sentence to say once the inbox has had its say. */
   readonly launch: () => Promise<{ text: string; hold?: number } | null>;
   readonly forgetAccount: () => void;
@@ -364,11 +364,9 @@ export function mountPapers(host: PapersHost): Papers {
     saveNow: () => {
       if (wax.kind === 'cold') void persist();
     },
-    lay: (c, focus, note) => {
+    lay: (c, focus) => {
       if (wax.kind === 'warm') takeBack(true);
-      // one sentence: two said in the same moment, the first is never seen
-      const said = [setAside() && 'Your unfinished letter is set aside under Unsent.', note].filter(Boolean).join(' ');
-      if (said) host.say(said);
+      if (setAside()) host.say('Your unfinished letter is set aside under Unsent.');
       sheet++;
       pageThread = c.thread;
       heading.set(c);
