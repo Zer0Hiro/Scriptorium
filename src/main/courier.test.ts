@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { LetterSummary, Sort } from '../shared/ipc.ts';
-import { due, lastRound, markAfter, nextRound, plan, sentence, sortFetched, type Arrival, type Delivered, type Desk } from '../courier.ts';
+import { due, lastRound, leftServer, markAfter, nextRound, plan, sentence, sortFetched, type Arrival, type Delivered, type Desk } from '../courier.ts';
 
 const letter = (uid: number, { seen = false, sort = 'letter' as Sort, name = `Sender ${uid}` } = {}): LetterSummary => ({
   box: 'inbox',
@@ -186,4 +186,20 @@ test('the sentences', () => {
   assert.equal(sentence(d([one(1)], { manner: 'place' }), true), 'A letter from Miriam Cohen was waiting at the door.');
   assert.equal(sentence(d([one(1)], { round: null }), false), 'A letter from Miriam Cohen.');
   assert.equal(sentence(d([one(1)], { manner: 'silent' }), false), null);
+});
+
+test('a fetched page drops a waiting letter only inside the UIDs it covered', () => {
+  const newest = [letter(40), letter(42), letter(45)];
+  const left = leftServer(newest, true);
+  assert.equal(left(letter(41)), true, 'missing inside the newest page: gone');
+  assert.equal(left(letter(50)), true, 'missing above the newest page: gone, the page runs to the top');
+  assert.equal(left(letter(42)), false);
+  assert.equal(left(letter(30)), false, 'below the page: not looked at');
+
+  const older = leftServer([letter(10), letter(12), letter(15)], false);
+  assert.equal(older(letter(11)), true, 'missing inside the older page: gone');
+  assert.equal(older(letter(45)), false, 'above an older page: not looked at');
+  assert.equal(older(letter(5)), false);
+
+  assert.equal(leftServer([], true)(letter(1)), false, 'an empty page says nothing');
 });

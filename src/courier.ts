@@ -155,6 +155,18 @@ export function sortFetched(
 }
 
 /**
+ * Whether a fetched page shows that a waiting letter left the server: the page covered its UID and
+ * does not hold it. The newest page covers every UID from its lowest up; an older page stops at its highest.
+ */
+export function leftServer(page: readonly LetterRef[], newest: boolean): (letter: LetterRef) => boolean {
+  if (page.length === 0) return () => false;
+  const lowest = Math.min(...page.map((l) => l.uid));
+  const highest = newest ? Infinity : Math.max(...page.map((l) => l.uid));
+  const there = new Set(page.map(key));
+  return (letter) => letter.uid >= lowest && letter.uid <= highest && !there.has(key(letter));
+}
+
+/**
  * The mark after a delivery. Everything below the lowest UID that still waits is delivered, so
  * `next` moves up to it; delivered UIDs above it are `early` until `next` passes them.
  */

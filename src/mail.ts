@@ -462,7 +462,7 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     // a letter waiting at the coffer or the brazier is still in the server's inbox
     const here = keeping.without(result.value.letters);
     // and a letter the courier has not brought is not on the desk yet
-    const shown = arrivals.fetched(here);
+    const shown = arrivals.fetched(here, true);
     const arrived = shown.filter((l) => !known.has(key(l))).length;
     inbox = {
       ...result.value,
@@ -511,7 +511,7 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
       return;
     }
     const known = new Set(inbox.letters.map(key));
-    inbox.letters.push(...arrivals.fetched(keeping.without(result.value.letters)).filter((l) => !known.has(key(l))));
+    inbox.letters.push(...arrivals.fetched(keeping.without(result.value.letters), false).filter((l) => !known.has(key(l))));
     inboxOlder = result.value.older;
     reading.changed();
   }

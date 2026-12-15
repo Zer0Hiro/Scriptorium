@@ -4,6 +4,7 @@ import {
   cameWhileHidden,
   due,
   key,
+  leftServer,
   markAfter,
   nextRound,
   pileKind,
@@ -60,8 +61,8 @@ export interface ArrivalsEnv {
 export interface Arrivals {
   /** Main announced these letters. The same letter twice is one letter. */
   readonly heard: (letters: readonly LetterSummary[], fresh: boolean) => void;
-  /** An inbox fetch: what is delivered is shown, the rest waits. Returns the letters to show. */
-  readonly fetched: (letters: readonly LetterSummary[]) => LetterSummary[];
+  /** An inbox fetch, the newest page or an older one: what is delivered is shown, the rest waits. Returns the letters to show. */
+  readonly fetched: (letters: readonly LetterSummary[], newest: boolean) => LetterSummary[];
   /** The user put this letter back on the pile: the next fetch shows it at once, under its new UID when the server named it. */
   readonly returned: (letter: LetterSummary, moved: LetterRef | null) => void;
   /** After a fetch is shown: the courier thinks, with the user's call or the launch. The delivery, if one came. */
@@ -244,7 +245,7 @@ export function mountArrivals(env: ArrivalsEnv): Arrivals {
       }
       consider();
     },
-    fetched: (letters) => {
+    fetched: (letters, newest) => {
       const store = env.mark();
       let mark = store?.read() ?? null;
       const first = letters[0];
@@ -265,12 +266,9 @@ export function mountArrivals(env: ArrivalsEnv): Arrivals {
       });
       const shownKeys = new Set([...sorted.shown, ...back].map(key));
       const shown = letters.filter((l) => shownKeys.has(key(l)));
-      if (letters.length > 0) {
-        // a letter that waits and is no longer on the server is dropped
-        const lowest = Math.min(...letters.map((l) => l.uid));
-        const there = new Set(letters.map(key));
-        waiting = waiting.filter((a) => !isReal(a.letter) || a.letter.uid < lowest || there.has(key(a.letter)));
-      }
+      // a letter that waits and is no longer on the server is dropped
+      const left = leftServer(letters, newest);
+      waiting = waiting.filter((a) => !isReal(a.letter) || !left(a.letter));
       const at = Date.now();
       for (const letter of held) wait(letter, false, at);
       markDelivered(back);
