@@ -188,12 +188,11 @@ function readLook(probe: HTMLElement, el: Element, look: Look, aroundPx: number)
   probe.style.cssText = look.style ?? '';
   const s = probe.style;
   if (s.display === 'none' || s.visibility === 'hidden' || (s.opacity !== '' && Number(s.opacity) < 0.1)) return null;
-  if (px(s.maxHeight) === 0 || (px(s.height) === 0 && s.overflow === 'hidden') || /mso-hide\s*:\s*all/i.test(look.style ?? '')) return null;
+  if (((px(s.maxHeight) === 0 || px(s.height) === 0) && s.overflow === 'hidden') || /mso-hide\s*:\s*all/i.test(look.style ?? '')) return null;
   const rel = /^[\d.]+(em|%)$/.test(s.fontSize) ? (parseFloat(s.fontSize) / (s.fontSize.endsWith('%') ? 100 : 1)) * aroundPx : null;
   const fontSize =
     px(s.fontSize) ?? KEYWORD_SIZES[s.fontSize] ?? (el.tagName === 'FONT' && look.size ? FONT_SIZES[Math.min(7, Math.max(1, intOf(look.size) ?? 3)) - 1]! : null);
   const mailPx = fontSize ?? rel ?? aroundPx;
-  if ((fontSize !== null || rel !== null) && mailPx <= 1) return null; // hidden text, by its size
   const linePx = px(s.lineHeight);
   const widthAttr = look.width ?? '';
   return {
@@ -446,6 +445,9 @@ export async function sanitiseHtml(html: string, signal: AbortSignal): Promise<S
         continue;
       }
       read.set(el, d);
+      // Type of 1 px or less hides the element's own text, not what is in it: MJML mail puts
+      // font-size 0 on every column wrapper to close the gaps between columns.
+      if (d.mailPx <= 1) for (const c of [...el.childNodes]) if (c.nodeType === Node.TEXT_NODE && /\S/.test((c as Text).data)) c.remove();
     }
     const kept = elements.filter((el) => read.has(el));
     stats.elements = kept.length;
@@ -555,7 +557,8 @@ function writeLook(el: HTMLElement, read: Map<Element, Read>, { ground, fg }: { 
   // colour on every element that gives one or a ground, so type never inherits a colour made for another ground
   if (d.fg || d.bg) st.color = ramp(PRINT.textInk, textDensity(fg, !ground.page && under(ground) === 'light'));
   // type
-  if (d.sized) st.fontSize = `${fontPx(d.mailPx)}px`;
+  if (d.mailPx <= 1) st.fontSize = '0';
+  else if (d.sized) st.fontSize = `${fontPx(d.mailPx)}px`;
   if (d.lineRatio !== null && Number.isFinite(d.lineRatio)) st.lineHeight = Math.min(3.2, Math.max(1.15, d.lineRatio)).toFixed(2);
   if (/^(bold|bolder|[5-9]00)$/.test(d.weight)) st.fontWeight = '700';
   else if (/^(normal|lighter|[1-4]00)$/.test(d.weight)) st.fontWeight = '500';
