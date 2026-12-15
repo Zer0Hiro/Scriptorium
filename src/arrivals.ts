@@ -119,8 +119,8 @@ export function mountArrivals(env: ArrivalsEnv): Arrivals {
   const important = (letter: LetterSummary) =>
     inventedImportant.has(key(letter)) || env.customs.get().important.includes(letter.from.address.toLowerCase());
   const schedule = (): Schedule | null => {
-    const hours = ROUNDS[env.customs.get().rounds];
-    return hours && roundAt !== null ? { at: roundAt } : hours;
+    const rounds = ROUNDS[env.customs.get().rounds];
+    return rounds && roundAt !== null ? { at: roundAt } : rounds;
   };
   const isReal = (l: LetterSummary) => l.uidValidity !== INVENTED;
   const roundDoneNow = () => env.mark()?.read()?.roundDone ?? roundDone;
@@ -293,7 +293,8 @@ export function mountArrivals(env: ArrivalsEnv): Arrivals {
       const next = nextRoundAt();
       const n = waiting.length;
       const what = n === 0 ? 'Nothing waits at the door.' : `${n === 1 ? '1 letter waits' : `${n} letters wait`} at the door.`;
-      return next === null ? what : `The courier comes next at ${clock.format(next)}. ${what}`;
+      if (next === null) return what;
+      return env.customs.get().rounds === 'half-minute' ? `The courier comes every half minute. ${what}` : `The courier comes next at ${clock.format(next)}. ${what}`;
     },
     important,
     forget: () => {

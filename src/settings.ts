@@ -16,6 +16,7 @@ export interface Settings {
 }
 
 const ROUND_LABELS: Record<RoundsChoice, string> = {
+  'half-minute': 'Every half minute',
   four: "Four rounds a day, at 8, 12, 16 and 20 o'clock",
   two: "Two rounds a day, at 9 and 17 o'clock",
   'as-they-come': 'As letters come',

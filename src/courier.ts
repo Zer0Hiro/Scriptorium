@@ -12,8 +12,8 @@ export interface Arrival {
   fresh: boolean;
   at: number;
 }
-/** The hours of the rounds (local wall clock), or one round at a fixed time (the dev hook's). */
-export type Schedule = readonly number[] | { readonly at: number };
+/** The hours of the rounds (local wall clock), a round every so many milliseconds, or one round at a fixed time (the dev hook's). */
+export type Schedule = readonly number[] | { readonly every: number } | { readonly at: number };
 export interface Desk {
   /** document.hidden */
   hidden: boolean;
@@ -60,7 +60,12 @@ const EARLY_MAX = 200;
 
 /** The round times of the day `now` falls on, and of the days either side, ascending. */
 function roundTimes(rounds: Schedule, now: number): number[] {
-  if (!Array.isArray(rounds)) return [(rounds as { at: number }).at];
+  if (!Array.isArray(rounds)) {
+    const r = rounds as { every: number } | { at: number };
+    if ('at' in r) return [r.at];
+    const base = Math.floor(now / r.every) * r.every;
+    return [base - r.every, base, base + r.every];
+  }
   const day = new Date(now);
   const times: number[] = [];
   for (const offset of [-1, 0, 1]) {

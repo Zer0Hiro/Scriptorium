@@ -595,7 +595,7 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
       if (fetch.kind === 'failed') return 'Letters: could not reach the server';
       if (!inbox) return 'Letters: looking for letters';
       const next = arrivals.nextRoundAt();
-      const round = next === null ? '' : `. The courier comes at ${clock.format(next)}.`;
+      const round = next === null || env.customs.get().rounds === 'half-minute' ? '' : `. The courier comes at ${clock.format(next)}.`;
       return (inbox.unseen > 0 ? `Letters: ${inbox.unseen} unread` : 'Letters: nothing new') + round;
     },
     activate: () => {

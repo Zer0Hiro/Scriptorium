@@ -1,10 +1,15 @@
 // What the user chose (the rounds, the notification, the candle, the important senders) and what the
 // courier must remember (the delivery mark per account). Parsed at the boundary: a missing or
 // malformed value gives the defaults. The storage is passed in, so node --test runs this file.
-import type { Delivered } from './courier.ts'; // .ts: node --test reads this file too
+import type { Delivered, Schedule } from './courier.ts'; // .ts: node --test reads this file too
 
-export type RoundsChoice = 'four' | 'two' | 'as-they-come';
-export const ROUNDS: Record<RoundsChoice, readonly number[] | null> = { four: [8, 12, 16, 20], two: [9, 17], 'as-they-come': null };
+export type RoundsChoice = 'half-minute' | 'four' | 'two' | 'as-they-come';
+export const ROUNDS: Record<RoundsChoice, Schedule | null> = {
+  'half-minute': { every: 30_000 },
+  four: [8, 12, 16, 20],
+  two: [9, 17],
+  'as-they-come': null,
+};
 export const CANDLE_MINUTES = [15, 25, 45, 60, 90] as const;
 export type CandleMinutes = (typeof CANDLE_MINUTES)[number];
 export const IMPORTANT_MAX = 200;
@@ -16,7 +21,7 @@ export interface Customs {
   /** Lower-case addresses. */
   important: string[];
 }
-export const DEFAULT_CUSTOMS: Customs = { rounds: 'four', notify: true, candleMinutes: 25, important: [] };
+export const DEFAULT_CUSTOMS: Customs = { rounds: 'half-minute', notify: true, candleMinutes: 25, important: [] };
 
 export type Store = Pick<Storage, 'getItem' | 'setItem'>;
 const CUSTOMS_KEY = 'scriptorium.customs';

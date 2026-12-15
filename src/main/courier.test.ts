@@ -52,6 +52,15 @@ test('the last and the next round, before, between, after and at a round', () =>
   assert.equal(nextRound({ at: at(15) }, at(14)), at(15));
 });
 
+test('a round every half minute: the last is on the half minute, the next 30 s on', () => {
+  const half = { every: 30_000 };
+  const t = at(14) + 45_000;
+  assert.equal(lastRound(half, t), at(14) + 30_000);
+  assert.equal(nextRound(half, t), at(14) + 60_000);
+  assert.equal(lastRound(half, at(14)), at(14));
+  assert.equal(nextRound(half, at(14)), at(14) + 30_000);
+});
+
 test('what is due, first match wins', () => {
   const waiting = [arrival(1), arrival(2, { important: true })];
   assert.equal(due(waiting, desk({ asked: true, candle: true }), NOW).length, 2);

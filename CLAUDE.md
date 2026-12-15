@@ -3072,8 +3072,8 @@ export interface LetterSummary extends LetterRef { /* as before, and: */ sort: S
 `src/customs.ts`, in the renderer, holds what the user chose and what the courier must remember. Two keys, each JSON with a `v: 1` field, parsed at the boundary: a missing or malformed value gives the defaults.
 
 ```ts
-export type RoundsChoice = 'four' | 'two' | 'as-they-come';
-export const ROUNDS: Record<RoundsChoice, readonly number[] | null> = { four: [8, 12, 16, 20], two: [9, 17], 'as-they-come': null };
+export type RoundsChoice = 'half-minute' | 'four' | 'two' | 'as-they-come';
+export const ROUNDS: Record<RoundsChoice, Schedule | null> = { 'half-minute': { every: 30_000 }, four: [8, 12, 16, 20], two: [9, 17], 'as-they-come': null };
 export const CANDLE_MINUTES = [15, 25, 45, 60, 90] as const;
 /** `scriptorium.customs` */
 export interface Customs { rounds: RoundsChoice; notify: boolean; candleMinutes: (typeof CANDLE_MINUTES)[number]; important: string[] }
@@ -3081,7 +3081,7 @@ export interface Customs { rounds: RoundsChoice; notify: boolean; candleMinutes:
 export interface Delivered { uidValidity: string; next: number; early: number[]; roundDone: number }
 ```
 
-- Defaults: `four`, `notify` true, 25 minutes, no important senders.
+- Defaults: `half-minute`, `notify` true, 25 minutes, no important senders. The owner chose on 2026-12-15 that the courier comes every 30 seconds by default. A schedule `{ every: ms }` has its rounds on the multiples of `ms` since the epoch. The label of the letters object then names no time, and the panel's line says "The courier comes every half minute."
 - The hours are local wall-clock hours. `lastRound(hours, now)` and `nextRound(hours, now)` are pure functions that build their times with `new Date(year, month, day, hour)`, so a change of the clocks in spring and autumn needs no rule.
 - `early` holds the UIDs a messenger brought ahead of their round. It is emptied when `next` passes them, and holds 200 at most.
 - Removing an account removes its `Delivered`.
@@ -3090,7 +3090,7 @@ export interface Delivered { uidValidity: string; next: number; early: number[];
 
 | Part | Controls |
 |---|---|
-| Deliveries | Three radio buttons: "Four rounds a day, at 8, 12, 16 and 20 o'clock", "Two rounds a day, at 9 and 17 o'clock", "As letters come". Under them one line: "The courier comes next at 16:00. 2 letters wait at the door." or "Nothing waits at the door." Then a button "Call the courier now". |
+| Deliveries | Four radio buttons: "Every half minute", "Four rounds a day, at 8, 12, 16 and 20 o'clock", "Two rounds a day, at 9 and 17 o'clock", "As letters come". Under them one line: "The courier comes next at 16:00. 2 letters wait at the door." or "Nothing waits at the door." Then a button "Call the courier now". |
 | When the window is hidden | A checkbox: "Tell me on the desktop when letters come". |
 | Candle | Five radio buttons: "15 minutes" to "90 minutes". |
 | Important senders | A list of the addresses, each with a button "Remove". With none: "None yet. Open a letter and choose Important sender." |
@@ -4183,7 +4183,8 @@ export function sanitiseHtml(html: string, signal: AbortSignal): Promise<Sanitis
 
 **Pass 2, reading.** For each element, set the look's text on one detached `<span>` (`probe.style.cssText = text`), and read from `probe.style`. The browser's CSS parser does the parsing, shorthands included, and what it does not know it drops.
 
-- **Hidden things are removed here, with everything in them:** `display: none`, `visibility: hidden`, `opacity` under 0.1, a `font-size` of 1 px or less (a relative size is worked out against the size around it), `max-height: 0`, `height: 0` with `overflow: hidden`, and `mso-hide: all`.
+- **Hidden things are removed here, with everything in them:** `display: none`, `visibility: hidden`, `opacity` under 0.1, `max-height: 0` or `height: 0` with `overflow: hidden`, and `mso-hide: all`.
+- **Type of 1 px or less hides the element's own text and nothing else.** A relative size is worked out against the size around it. The element stays, at `font-size: 0`, with everything in it that sets a size of its own. Mail made with MJML (Klaviyo, Mailjet and most shop newsletters) puts `font-size: 0px` on every column wrapper to close the gaps between columns. The first build removed those wrappers whole, and such a letter showed its header and nothing else. `emails/mjml.html` is that shape.
 - A colour is turned into numbers by a 1 x 1 `OffscreenCanvas`: set `fillStyle`, read it back. That takes any CSS colour and gives `#rrggbb` or `rgba(...)`. A colour whose alpha is under 0.5 is no colour. `bgcolor="FFFFFF"` gets its `#`.
 - From here on a look is numbers and words from fixed lists. The sender's text is dropped.
 
