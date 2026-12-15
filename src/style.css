@@ -893,7 +893,7 @@ body.pointing {
   color: #3a2210;
   contain: content;
   overflow-x: hidden;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   unicode-bidi: isolate;
   text-align: start;
 }

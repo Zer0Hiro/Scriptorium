@@ -5,11 +5,12 @@ import type { Files } from './files';
 import { plateSize } from './plate';
 import type { PlateReply, PlateRequest } from './plate.worker';
 import type { FoundPicture } from './sanitise';
+import { suspicion } from './suspicion.ts';
 import type { LetterBody, LetterSummary, MailErrorKind, Picture, PicturePart, Result } from './shared/ipc';
 
 /**
- * Remote pictures are offered per letter, and fetched by main only when the user asks. The owner said
- * yes on 2026-12-14: see "Which pictures show" in CLAUDE.md.
+ * Remote pictures are fetched by main as the letter opens, unless `suspicion` finds a reason not to:
+ * then the letter offers them and says why. The owner's decision of 2026-12-15.
  */
 export const REMOTE_PICTURES = true;
 
@@ -32,6 +33,8 @@ export interface PictureFetch {
 export interface LetterView {
   readonly key: string;
   readonly letter: LetterSummary;
+  /** The account's own address: a picture address that carries it is a read receipt. */
+  readonly own: string;
   readonly body: LetterBody;
   readonly fetch: PictureFetch;
   /** The sanitiser's pictures, for an HTML letter; empty for plain text. */
@@ -359,7 +362,7 @@ export function mountPictures(dialog: HTMLElement, files: Files, openLink: (href
     current.view.line.before(more);
   }
 
-  // ---- remote pictures: an offer, and nothing fetched before the click
+  // ---- remote pictures: fetched at once, or offered when something looks wrong
   function offerRemote(remote: Entry[], dropped: number) {
     if (!current) return;
     const view = current.view;
@@ -386,12 +389,13 @@ export function mountPictures(dialog: HTMLElement, files: Files, openLink: (href
         say();
       });
     };
-    if (m.remoteAsked) {
-      fetchAll();
-      return;
-    }
     if (!remoteAllowed) {
       for (const e of remote) e.place.remove(); // no offer: no empty places either
+      return;
+    }
+    const why = m.remoteAsked ? null : suspicion(addresses, view.letter.from, view.own);
+    if (why === null) {
+      fetchAll();
       return;
     }
     const byHost = new Map<string, number>();
@@ -402,7 +406,7 @@ export function mountPictures(dialog: HTMLElement, files: Files, openLink: (href
     const hosts = [...byHost.entries()].sort((a, b) => b[1] - a[1]).map(([h]) => h);
     const n = addresses.length;
     const words =
-      `This letter has ${plural(n, 'picture', 'pictures')} kept on other servers: ${hostList(hosts)}. ` +
+      `${why} This letter has ${plural(n, 'picture', 'pictures')} kept on other servers: ${hostList(hosts)}. ` +
       `Fetching ${n === 1 ? 'it tells those servers' : 'them tells those servers'} that you opened this letter, when, and from which internet address.` +
       (dropped > 0 ? ` ${plural(dropped, 'more picture is', 'more pictures are')} left out.` : '');
     const button = el('button', 'fetch-pictures', n === 1 ? 'Fetch the picture' : 'Fetch the pictures');

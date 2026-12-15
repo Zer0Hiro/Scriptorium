@@ -290,6 +290,7 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
       key: key(letter),
       body,
       letter,
+      own: host.own(),
       fetch: { part: (part) => host.picture(letter, part), remote: host.remotePicture },
       found,
       printed: shown.kind === 'printed',
