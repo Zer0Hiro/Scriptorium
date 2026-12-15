@@ -191,12 +191,20 @@ export type PaperStatus =
   | { kind: 'waiting'; since: string; nextTry: string | null; error: MailError | null } // will be tried again
   | { kind: 'sending' }
   | { kind: 'returned'; error: MailError }; // needs the user
+export type EnclosureId = string & { readonly __brand: 'EnclosureId' };
+/** A file that goes with a paper. Its bytes stay in main. */
+export interface Enclosure {
+  id: EnclosureId;
+  name: string;
+  bytes: number;
+}
 export interface Paper {
   id: PaperId;
   account: AccountId;
   content: PaperContent;
   status: PaperStatus;
   changed: string;
+  enclosures: Enclosure[];
 }
 export type SentCopy = 'provider' | 'filed' | 'later' | 'none';
 export type PaperEvent =

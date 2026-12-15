@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -64,11 +64,11 @@ function harness(server: TestServer, over: Partial<OutboxDeps> & { copy?: 'provi
     connect: async () => ({ ok: true, value: { server: smtp, credential: PASSWORD } satisfies Connection }),
     deliver: (c, m) => sendRaw(c.server, c.credential, m),
     sentCopy: () => over.copy ?? 'provider',
-    file: async (job: FileJob) => {
+    file: async (job: FileJob, raw: Buffer) => {
       fileCalls++;
       const session = createSession(imapAt, PASSWORD);
       try {
-        return await session.run((c) => fileSentCopy(c, 'Sent', job.messageId, Buffer.from(job.raw, 'base64'), new Date(job.date)));
+        return await session.run((c) => fileSentCopy(c, 'Sent', job.messageId, raw, new Date(job.date)));
       } finally {
         await session.close();
       }
@@ -267,6 +267,32 @@ describe('the outbox', () => {
     assert.equal(sent.length, 1);
     assert.match(sent[0]!.raw.toString('latin1'), new RegExp(`^Message-ID: ${messageId.replace(/[.]/g, '\\.')}`, 'm'));
   });
+  it('a version 1 papers.json with a waiting letter reads back, goes with the same Message-ID, and is version 2 afterwards', async () => {
+    const h = harness(server);
+    const b = h.outbox.save({ id: null, account: ACCOUNT, content: { to: 'bob@example.com', cc: '', subject: 'Old file', text: 'Waited.', thread: null } });
+    assert.ok(b.ok);
+    h.outbox.seal(b.value.id, new Date().toISOString());
+    await createOutbox({ ...h.deps, deliver: () => new Promise(() => undefined) }).send(b.value.id);
+    const stored = h.store.get(b.value.id)!;
+    const raw = h.store.message(b.value.id)!;
+    // the file as the step 6 build wrote it: the bytes inline, no enclosures
+    const { enclosures: _e, ...old } = stored;
+    const v1 = { ...old, status: { kind: 'waiting', since: new Date().toISOString(), nextTry: null, error: null }, built: { ...stored.built!, raw: raw.toString('base64') } };
+    const file = path.join(mkdtempSync(path.join(tmpdir(), 'outbox-v1-')), 'papers.json');
+    writeFileSync(file, JSON.stringify({ version: 1, papers: [v1], toFile: [] }));
+    const store = createPaperStore(file);
+    const before = server.smtpMessages().length;
+    const restarted = createOutbox({ ...h.deps, store });
+    restarted.start();
+    restarted.kick(ACCOUNT);
+    await settle();
+    await restarted.idle();
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).version, 2);
+    assert.equal(restarted.papers().length, 0);
+    const sent = server.smtpMessages().slice(before);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0]!.raw.toString('latin1'), new RegExp(`^Message-ID: ${stored.built!.messageId.replace(/[.]/g, '\\.')}`, 'm'));
+  });
 });
 
 describe('the copy in Sent', () => {
@@ -282,7 +308,7 @@ describe('the copy in Sent', () => {
       await drive(h.clock, () => sentEvents(h.events).length > 0);
       assert.deepEqual(sentEvents(h.events).map((e) => e.copy), ['filed']);
       assert.deepEqual(await sentFolder(server, messageId), [['\\Seen']]);
-      await h.deps.file({ account: ACCOUNT, messageId, raw: '', date: new Date().toISOString(), since: '', tries: 0 });
+      await h.deps.file({ account: ACCOUNT, file: 'again', messageId, date: new Date().toISOString(), since: '', tries: 0 }, Buffer.from(''));
       assert.equal((await sentFolder(server, messageId)).length, 1);
       assert.equal(h.store.jobs().length, 0);
     } finally {
@@ -326,7 +352,7 @@ describe('the copy in Sent', () => {
       const realFile = harness(server).deps.file;
       const h2 = harness(server, {
         copy: 'check',
-        file: (job) => (imapUp ? realFile(job) : Promise.reject(Object.assign(new Error('down'), { code: 'ECONNREFUSED' }))),
+        file: (job, raw) => (imapUp ? realFile(job, raw) : Promise.reject(Object.assign(new Error('down'), { code: 'ECONNREFUSED' }))),
       });
       const saved = h2.outbox.save({ id: null, account: ACCOUNT, content: { to: 'bob@example.com', cc: '', subject: '', text: 'x', thread: null } });
       assert.ok(saved.ok);

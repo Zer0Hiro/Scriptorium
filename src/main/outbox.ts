@@ -16,7 +16,7 @@ import type { AccountId, Correspondent, MailError, Paper, PaperContent, PaperEve
 import { build, messageIdFor, toLetter, type Letter } from './compose.ts';
 import { mapSmtpError, refusedSentence } from './errors.ts';
 import type { Credential } from './imap.ts';
-import type { FileJob, PaperStore, StoredPaper } from './papers.ts';
+import type { Built, FileJob, PaperStore, StoredPaper } from './papers.ts';
 import type { Delivery, Outgoing } from './smtp.ts';
 
 export interface Clock {
@@ -48,7 +48,7 @@ export interface OutboxDeps {
   /** Whether the provider files the sent copy itself. */
   readonly sentCopy: (id: AccountId) => 'provider' | 'check';
   /** Puts the copy in Sent unless it is there already. Throws when IMAP fails. */
-  readonly file: (job: FileJob) => Promise<'filed' | 'found' | 'none'>;
+  readonly file: (job: FileJob, raw: Buffer) => Promise<'filed' | 'found' | 'none'>;
   readonly uuid: () => string;
   readonly log?: (line: string) => void;
 }
@@ -185,7 +185,13 @@ export function createOutbox(deps: OutboxDeps): Outbox {
     if (filing.has(job.messageId)) return 'later';
     filing.add(job.messageId);
     try {
-      const found = await deps.file(job);
+      const raw = store.message(job.file);
+      if (!raw) {
+        store.removeJob(job.messageId);
+        log('A sent copy lost its message file and was dropped.');
+        return 'none';
+      }
+      const found = await deps.file(job, raw);
       store.removeJob(job.messageId);
       return found === 'none' ? 'none' : 'filed';
     } catch (err) {
@@ -200,11 +206,17 @@ export function createOutbox(deps: OutboxDeps): Outbox {
     }
   };
 
-  const copyOf = async (paper: StoredPaper): Promise<SentCopy> => {
-    if (deps.sentCopy(paper.account) === 'provider') return 'provider';
-    const built = paper.built!;
-    const job: FileJob = { account: paper.account, messageId: built.messageId, raw: built.raw, date: built.date, since: iso(), tries: 0 };
-    store.putJob(job); // kept until filed, so a restart files it too
+  /** The copy to file, kept before the paper goes, so a restart files it too. Null when the provider files it. */
+  const keepCopy = (paper: StoredPaper, built: Built, raw: Buffer): FileJob | null => {
+    if (deps.sentCopy(paper.account) === 'provider') return null;
+    const job: FileJob = { account: paper.account, file: deps.uuid(), messageId: built.messageId, date: built.date, since: iso(), tries: 0 };
+    store.keepMessage(job.file, raw);
+    store.putJob(job);
+    return job;
+  };
+
+  const copyOf = async (job: FileJob | null): Promise<SentCopy> => {
+    if (!job) return 'provider';
     await new Promise<void>((r) => clock.after(COPY_DELAY_MS, r)); // a provider that files it has done it by now
     return fileJob(job);
   };
@@ -212,7 +224,14 @@ export function createOutbox(deps: OutboxDeps): Outbox {
   // ---- one attempt
   const attempt = async (id: PaperId) => {
     const paper = store.get(id);
-    if (!paper || paper.status.kind !== 'sending' || !paper.built) return;
+    const built = paper?.built;
+    if (!paper || paper.status.kind !== 'sending' || !built) return;
+    const raw = store.message(paper.id);
+    if (!raw) {
+      // the message file is gone: the letter cannot go as it was built
+      setStatus({ ...paper, built: null }, { kind: 'returned', error: BAD_CALL });
+      return;
+    }
     const letter = letterOf(paper);
     const phrase = letter?.ok ? recipientsPhrase(letter.letter) : 'nobody';
     const connection = await deps.connect(paper.account);
@@ -221,7 +240,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
       else setStatus({ ...paper, built: null }, { kind: 'returned', error: connection.error });
       return;
     }
-    const message: Outgoing = { envelope: paper.built.envelope, raw: Buffer.from(paper.built.raw, 'base64') };
+    const message: Outgoing = { envelope: built.envelope, raw };
     let delivery: Delivery;
     try {
       delivery = await deps.deliver(connection.value, message);
@@ -245,8 +264,9 @@ export function createOutbox(deps: OutboxDeps): Outbox {
     const refused = recipients.filter((r) => refusedSet.has(r.address.toLowerCase()));
     const took = recipients.filter((r) => !refusedSet.has(r.address.toLowerCase()));
     // the server took it: the paper goes now, so a restart cannot send it again
+    const job = keepCopy(paper, built, raw);
     store.remove(id);
-    const copy = await copyOf(paper);
+    const copy = await copyOf(job);
     deps.notify({ kind: 'sent', id, to: took.map(correspondent), refused: refused.map(correspondent), copy });
     if (refused.length > 0) {
       // the copy for the refused addresses comes back, so the user can correct them and seal again
@@ -291,7 +311,8 @@ export function createOutbox(deps: OutboxDeps): Outbox {
       const date = new Date(clock.now());
       const bytes = await build(letter.letter, messageId, date);
       accepted.push(clock.now());
-      built = { messageId, date: date.toISOString(), raw: bytes.raw.toString('base64'), envelope: bytes.envelope };
+      store.keepMessage(id, bytes.raw);
+      built = { messageId, date: date.toISOString(), envelope: bytes.envelope };
     }
     const latest = store.get(id);
     if (!latest || (latest.status.kind !== 'sealed' && latest.status.kind !== 'waiting')) return refusedCall('Only a sealed letter can be sent.');
@@ -323,6 +344,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
         changed: iso(),
         sealedAt: null,
         built: null, // what the user changed is a new letter: new bytes at the next send
+        enclosures: existing?.enclosures ?? [],
       };
       store.put(paper);
       return { ok: true, value: publicPaper(paper) };

@@ -858,13 +858,13 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
       // the row's word holds only for the row's own server
       return row?.sentCopy === 'provider' && a && knownOutgoing(a)?.server.host === row.smtp?.host ? 'provider' : 'check';
     },
-    file: async (job) => {
+    file: async (job, raw) => {
       const found = sessionFor(job.account);
       if (!found) throw new Error('no session');
       return found.session.run(async (client) => {
         const { sent } = await foldersOf(client, job.account);
         if (!sent) return 'none';
-        return fileSentCopy(client, sent, job.messageId, Buffer.from(job.raw, 'base64'), new Date(job.date));
+        return fileSentCopy(client, sent, job.messageId, raw, new Date(job.date));
       });
     },
     uuid: randomUUID,
