@@ -46,6 +46,41 @@ describe('reading a picture header', () => {
     const jpeg = source('landscape.jpg');
     assert.equal(sniff(jpeg.subarray(0, 25)), null); // inside the JFIF segment, before any frame header
   });
+
+  /** The portrait with an Exif segment after SOI, as a phone writes one, carrying this orientation. */
+  const withOrientation = (orientation: number, order: 'II' | 'MM') => {
+    const le = order === 'II';
+    const tiff = Buffer.alloc(8 + 2 + 12 + 4);
+    tiff.write(order, 0, 'latin1');
+    le ? tiff.writeUInt16LE(42, 2) : tiff.writeUInt16BE(42, 2);
+    le ? tiff.writeUInt32LE(8, 4) : tiff.writeUInt32BE(8, 4);
+    le ? tiff.writeUInt16LE(1, 8) : tiff.writeUInt16BE(1, 8); // one entry in IFD0
+    const entry = [0x0112, 3, 1] as const; // Orientation, SHORT, one value
+    le ? (tiff.writeUInt16LE(entry[0], 10), tiff.writeUInt16LE(entry[1], 12), tiff.writeUInt32LE(entry[2], 14), tiff.writeUInt16LE(orientation, 18))
+      : (tiff.writeUInt16BE(entry[0], 10), tiff.writeUInt16BE(entry[1], 12), tiff.writeUInt32BE(entry[2], 14), tiff.writeUInt16BE(orientation, 18));
+    const payload = Buffer.concat([Buffer.from('Exif\0\0', 'latin1'), tiff]);
+    const segment = Buffer.alloc(4);
+    segment.writeUInt16BE(0xffe1, 0);
+    segment.writeUInt16BE(payload.length + 2, 2);
+    const jpeg = source('portrait.jpg');
+    return Buffer.concat([jpeg.subarray(0, 2), segment, payload, jpeg.subarray(2)]);
+  };
+
+  it('gives the size a phone photo is shown at, turned by its Exif orientation', () => {
+    for (const order of ['II', 'MM'] as const) {
+      for (const orientation of [1, 2, 3, 4]) assert.deepEqual(sniff(withOrientation(orientation, order)), { type: 'image/jpeg', width: 900, height: 1200 }, `${order} ${orientation}`);
+      for (const orientation of [5, 6, 7, 8]) assert.deepEqual(sniff(withOrientation(orientation, order)), { type: 'image/jpeg', width: 1200, height: 900 }, `${order} ${orientation}`);
+    }
+  });
+
+  it('reads past an Exif segment that is cut or makes no sense', () => {
+    const turned = withOrientation(6, 'II');
+    // the IFD offset points past the segment: the orientation is unknown, the frame size still read
+    const lost = Buffer.from(turned);
+    lost.writeUInt32LE(0xffff, 2 + 4 + 6 + 4);
+    assert.deepEqual(sniff(lost), { type: 'image/jpeg', width: 900, height: 1200 });
+    assert.equal(sniff(turned.subarray(0, 30)), null);
+  });
 });
 
 describe('picture letters over IMAP', () => {

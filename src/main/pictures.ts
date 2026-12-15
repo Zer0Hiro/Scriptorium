@@ -40,10 +40,37 @@ const u16be = (b: Uint8Array, at: number) => (b[at]! << 8) | b[at + 1]!;
 const u16le = (b: Uint8Array, at: number) => b[at]! | (b[at + 1]! << 8);
 const u24le = (b: Uint8Array, at: number) => b[at]! | (b[at + 1]! << 8) | (b[at + 2]! << 16);
 const u32be = (b: Uint8Array, at: number) => ((b[at]! << 24) >>> 0) + ((b[at + 1]! << 16) | (b[at + 2]! << 8) | b[at + 3]!);
+const u32le = (b: Uint8Array, at: number) => ((b[at + 3]! << 24) >>> 0) + ((b[at + 2]! << 16) | (b[at + 1]! << 8) | b[at]!);
 
-/** The first SOFn segment's size. Walks the segments and stops at the end of the bytes. */
+/**
+ * The Exif orientation (1 to 8) in an APP1 segment that starts at `at`, or null. Only IFD0 is read,
+ * and nothing outside the segment. Chromium turns the picture by it when it decodes.
+ */
+function exifOrientation(b: Uint8Array, at: number, length: number): number | null {
+  const end = Math.min(b.length, at + 2 + length);
+  const tiff = at + 4 + 6; // marker, length, "Exif\0\0"
+  if (!ascii(b, at + 4, 'Exif\0\0') || tiff + 8 > end) return null;
+  const le = ascii(b, tiff, 'II');
+  if (!le && !ascii(b, tiff, 'MM')) return null;
+  const u16 = (i: number) => (le ? u16le(b, i) : u16be(b, i));
+  const ifd = tiff + (le ? u32le(b, tiff + 4) : u32be(b, tiff + 4));
+  if (ifd + 2 > end) return null;
+  for (let i = 0, entry = ifd + 2; i < u16(ifd) && entry + 12 <= end; i++, entry += 12) {
+    if (u16(entry) === 0x0112) {
+      const value = u16(entry + 8);
+      return value >= 1 && value <= 8 ? value : null;
+    }
+  }
+  return null;
+}
+
+/**
+ * The first SOFn segment's size, as the picture is shown: an Exif orientation of 5 to 8 turns it a
+ * quarter, so its sides swap. Walks the segments and stops at the end of the bytes.
+ */
 function jpeg(b: Uint8Array): PictureHeader | null {
   let at = 2;
+  let turned = false;
   while (at + 3 < b.length) {
     if (b[at] !== 0xff) return null;
     const marker = b[at + 1]!;
@@ -60,7 +87,14 @@ function jpeg(b: Uint8Array): PictureHeader | null {
     if (length < 2) return null;
     if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
       if (at + 9 > b.length) return null;
-      return { type: 'image/jpeg', height: u16be(b, at + 5), width: u16be(b, at + 7) };
+      const height = u16be(b, at + 5);
+      const width = u16be(b, at + 7);
+      return turned ? { type: 'image/jpeg', width: height, height: width } : { type: 'image/jpeg', width, height };
+    }
+    if (marker === 0xe1) {
+      // an XMP segment is APP1 too, and says nothing about the turn
+      const orientation = exifOrientation(b, at, length);
+      if (orientation !== null) turned = orientation >= 5;
     }
     at += 2 + length;
   }
