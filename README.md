@@ -1,10 +1,12 @@
+<p align="center">
+  <img src="docs/inspiration.png" alt="A scribe in a dark headscarf, with rings and a pearl bracelet, writes with a quill beside an inkwell, lit by an oil lamp" width="380">
+</p>
+
 # Scriptorium
 
 A for-fun email client that looks like a medieval writing desk. You write your mail with a quill on parchment, by the light of an oil lamp.
 
-It is a fan project inspired by this painting. Its artist is not credited because they are unknown.
-
-<img src="docs/inspiration.png" alt="A scribe in a dark headscarf, with rings and a pearl bracelet, writes with a quill beside an inkwell, lit by an oil lamp" width="380">
+It is a fan project inspired by the painting above. Its artist is not credited because they are unknown.
 
 The desk in the app is original art made to match the painting's mood: one lamp, deep shadows, warm orange and red.
 
