@@ -842,3 +842,38 @@ body.pointing {
   opacity: 0.35;
   cursor: default;
 }
+
+#settings .corner-panel {
+  min-width: 22em;
+}
+
+#settings fieldset {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+#settings legend {
+  margin-bottom: 4px;
+  color: #c9a878;
+}
+
+#settings .corner-panel label {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+
+#settings p,
+#settings ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#settings .corner-button {
+  justify-self: start;
+  opacity: 1;
+}

@@ -4,7 +4,8 @@
 export type SoundName =
   | 'seal-stamp' | 'seal-rock' | 'letter-pick' | 'letter-lay' | 'letter-open' | 'letter-close'
   | 'candle-light' | 'candle-out' | 'coffer-open' | 'coffer-close' | 'brazier-flare' | 'brazier-burn'
-  | 'quill-dip' | 'quill-scratch' | 'sheet' | 'bell' | 'thud' | 'knock' | 'door';
+  | 'quill-dip' | 'quill-scratch' | 'sheet' | 'bell' | 'thud' | 'knock' | 'door'
+  | 'knock-ring' | 'leaflet' | 'candle-end';
 
 /** Volumes are slider positions, 0 to 1. */
 export interface SoundSettings {
@@ -32,7 +33,7 @@ const SCRATCH_TAKES = 4;
 const EFFECTS: readonly Exclude<SoundName, 'quill-scratch'>[] = [
   'seal-stamp', 'seal-rock', 'letter-pick', 'letter-lay', 'letter-open', 'letter-close',
   'candle-light', 'candle-out', 'coffer-open', 'coffer-close', 'brazier-flare', 'brazier-burn',
-  'quill-dip', 'sheet', 'bell', 'thud', 'knock', 'door',
+  'quill-dip', 'sheet', 'bell', 'thud', 'knock', 'door', 'knock-ring', 'leaflet', 'candle-end',
 ];
 /** Effect file stems: one per name, four takes of the scratch. */
 const FILES = [...EFFECTS, ...Array.from({ length: SCRATCH_TAKES }, (_, i) => `quill-scratch-${i + 1}`)];

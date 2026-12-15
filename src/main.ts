@@ -14,6 +14,8 @@ import { mountSoundbar } from './soundbar';
 import { mountPage } from './page';
 import { mountMail } from './mail';
 import { mountHeading } from './heading';
+import { holdCustoms } from './customs';
+import { mountSettings } from './settings';
 import { mountSuggestions } from './suggestions';
 
 const DIP_SOUND_MS = 6000;
@@ -33,6 +35,7 @@ async function boot(): Promise<void> {
   const statusLine = byId('status');
 
   const sound = createSound(import.meta.env.BASE_URL);
+  const customs = holdCustoms(localStorage);
   const stage = await loadStage();
   let dippedAt = -Infinity;
   const quill = createQuill(stage.quill, stage.dip, stage.camera, () => {
@@ -94,9 +97,11 @@ async function boot(): Promise<void> {
     boxes: mail.boxes,
     carry,
     ceremony,
+    candleMinutes: () => customs.get().candleMinutes,
     quietEnded: mail.arrivals.quietEnded,
   });
   const desk = mountDesk(stage, objects, pageEl, group, say, page.home);
+  mountSettings(byId('settings'), { customs, home: page.home, courier: null });
   mountSoundbar(byId('sound'), sound, page.home, say);
 
   // Animations only read state. Nothing here is awaited by, or delays, the editor.

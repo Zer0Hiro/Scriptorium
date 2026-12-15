@@ -7,6 +7,8 @@ import type { SoundName } from './sound';
 
 /** The flying letters of a delivery: its unread ones, three at most. */
 const FLY_MAX = 3;
+/** After the candle goes out, before what it held comes. */
+const CANDLE_GAP_MS = 2_000;
 /** Letters the dev hook makes up: they change the pile and never the inbox. */
 const INVENTED = 'invented';
 
@@ -35,8 +37,8 @@ export interface Arrivals {
   readonly fetched: (held: readonly LetterRef[]) => void;
   /** The account went: nothing waits for it. */
   readonly forget: () => void;
-  /** The quiet time ended: the sentence about what came during it, once. */
-  readonly quietEnded: () => string | null;
+  /** The quiet time ended: what the candle held comes 2 s later, so the bell and the knock do not fall together. */
+  readonly quietEnded: () => void;
   readonly watchState: (state: WatchState) => void;
   readonly dev: {
     readonly waiting: number;
@@ -150,9 +152,8 @@ export function mountArrivals(env: ArrivalsEnv): Arrivals {
       quiet = 0;
     },
     quietEnded: () => {
-      const said = quiet === 0 ? null : `${quiet === 1 ? 'A letter' : `${quiet} letters`} came during the quiet time.`;
       quiet = 0;
-      return said;
+      window.setTimeout(consider, CANDLE_GAP_MS);
     },
     watchState: (state) => {
       watch = state;

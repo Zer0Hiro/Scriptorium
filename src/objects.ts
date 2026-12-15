@@ -82,8 +82,10 @@ interface Env {
   readonly boxes: { readonly kept: BoxControl; readonly burned: BoxControl };
   /** The letter carried to the coffer or the brazier, and its timelines. */
   readonly carry: Carry;
-  /** The quiet time ended: what to add to the status sentence, if anything came during it. */
-  readonly quietEnded: () => string | null;
+  /** The candle's length the user chose, read when it is lit. */
+  readonly candleMinutes: () => number;
+  /** The quiet time ended, burnt down or snuffed: the courier thinks again. */
+  readonly quietEnded: () => void;
 }
 
 const deg = THREE.MathUtils.degToRad;
@@ -442,7 +444,9 @@ function createBrazier(env: Env): DeskObject {
   };
 }
 
-const CANDLE_MS = 25 * 60_000;
+/** The bell after `candle-out` when the candle burns down. */
+const CANDLE_END_BELL_MS = 500;
+const clock = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
 const CANDLE_INTENSITY = 0.3;
 const CANDLE_GLOW = 0.5;
 const CANDLE_FADE_PER_S = 1 / 0.25;
@@ -463,10 +467,11 @@ function createCandle(env: Env): Candle {
   if (typeof height !== 'number') throw new Error('candle_wax has no userData.height');
 
   const flame = createFlame(0.001);
-  const withQuiet = (sentence: string) => [sentence, env.quietEnded()].filter(Boolean).join(' ');
   let burn: Burn = { kind: 'out' };
   let shown = 0; // the light and glow, faded in and out
   let burntSecond = -1;
+  /** It burned down while the window was hidden: said when the window shows. */
+  let burntDownAt: number | null = null;
 
   /** Shortens the wax to `left` (0..1 of the candle) and brings the wick and flame down with it. */
   const setWax = (left: number) => {
@@ -480,16 +485,29 @@ function createCandle(env: Env): Candle {
     flameMesh.visible = false;
   };
 
+  /** Burnt down: out, the bell, and the courier thinks again. A hidden page hears nothing. */
+  const burnDown = () => {
+    putOut();
+    setWax(0);
+    if (document.hidden) burntDownAt = Date.now();
+    else {
+      sfx(env, root, 'candle-out');
+      window.setTimeout(() => sfx(env, root, 'candle-end'), CANDLE_END_BELL_MS);
+      env.say('The candle has burned down.');
+    }
+    env.quietEnded();
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || burntDownAt === null) return;
+    env.say(`The candle burned down at ${clock.format(burntDownAt)}.`);
+    burntDownAt = null;
+  });
+
   const light = (lengthMs: number) => {
     putOut();
     const startedAt = Date.now();
     // the timer fires while the window is hidden and the render loop is stopped
-    const timer = window.setTimeout(() => {
-      putOut();
-      sfx(env, root, 'candle-out');
-      setWax(0);
-      env.say(withQuiet('The candle has burned down.'));
-    }, lengthMs);
+    const timer = window.setTimeout(burnDown, lengthMs);
     burn = { kind: 'lit', startedAt, endsAt: startedAt + lengthMs, timer };
     burntSecond = -1;
     setWax(1);
@@ -501,7 +519,7 @@ function createCandle(env: Env): Candle {
     id: 'candle',
     root,
     label: () => {
-      if (burn.kind === 'out') return 'Candle: quiet time';
+      if (burn.kind === 'out') return `Candle: quiet time, ${env.candleMinutes()} minutes`;
       const minutes = Math.ceil((burn.endsAt - Date.now()) / 60_000);
       return `Candle: ${minutes} ${minutes === 1 ? 'minute' : 'minutes'} left`;
     },
@@ -510,10 +528,12 @@ function createCandle(env: Env): Candle {
       if (burn.kind === 'lit') {
         putOut();
         sfx(env, root, 'candle-out');
-        return withQuiet('The candle is out.');
+        env.quietEnded();
+        return 'The candle is out.';
       }
-      light(CANDLE_MS);
-      return 'The candle is lit. 25 minutes.';
+      const minutes = env.candleMinutes();
+      light(minutes * 60_000);
+      return `The candle is lit. ${minutes} minutes.`;
     },
     light,
     update: (dt, now) => {

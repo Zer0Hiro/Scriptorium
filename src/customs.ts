@@ -81,3 +81,24 @@ export function writeDelivered(store: Store, account: string, mark: Delivered | 
   const { [account]: _gone, ...others } = readMarks(store);
   store.setItem(COURIER_KEY, JSON.stringify({ v: 1, accounts: mark ? { ...others, [account]: mark } : others }));
 }
+
+/** The settings in use: read once, saved on every change, and told to whoever listens. */
+export interface CustomsHolder {
+  readonly get: () => Customs;
+  readonly set: (next: Customs) => void;
+  readonly onChange: (listener: () => void) => void;
+}
+
+export function holdCustoms(store: Store): CustomsHolder {
+  let customs = readCustoms(store);
+  const listeners: (() => void)[] = [];
+  return {
+    get: () => customs,
+    set: (next) => {
+      customs = next;
+      writeCustoms(store, next);
+      for (const l of listeners) l();
+    },
+    onChange: (listener) => void listeners.push(listener),
+  };
+}
