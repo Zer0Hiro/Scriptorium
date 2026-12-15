@@ -741,15 +741,27 @@ body.pointing {
 }
 
 /* ---- the reading bar, above the status line */
+/* One line whenever the window is wide enough; narrower, whole buttons wrap and never a label's words.
+   Both insets at 0 give the bar the whole window to size itself in: with `left: 50%` it had half. */
 #reading {
   position: fixed;
-  left: 50%;
+  left: 0;
+  right: 0;
   bottom: 60px;
+  width: fit-content;
+  max-width: calc(100vw - 28px);
+  margin-inline: auto;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 6px;
   align-items: center;
-  transform: translateX(-50%);
   font: 500 15px/1.35 system-ui, sans-serif;
+}
+
+#reading > * {
+  flex: none;
+  white-space: nowrap;
 }
 
 #reading[hidden],
