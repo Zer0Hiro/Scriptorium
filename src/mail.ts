@@ -702,6 +702,8 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
       get shown() {
         return reading.dev.shown();
       },
+      showAs: (form: 'printed' | 'plain') => reading.dev.showAs(form),
+      looks: () => reading.dev.looks(),
       probe: (url: string) => {
         const img = document.createElement('img');
         img.src = url;

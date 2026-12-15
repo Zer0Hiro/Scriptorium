@@ -75,7 +75,11 @@ export interface Reading {
   readonly changed: () => void;
   /** Forget every body fetched in this session. */
   readonly forget: () => void;
-  readonly dev: { readonly shown: () => unknown };
+  readonly dev: {
+    readonly shown: () => unknown;
+    readonly showAs: (form: 'printed' | 'plain') => void;
+    readonly looks: () => { properties: string[]; urlStyles: number } | null;
+  };
 }
 
 const DATE = new Intl.DateTimeFormat(undefined, { dateStyle: 'full', timeStyle: 'short' });
@@ -104,6 +108,8 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
   /** The sanitiser's work for the body being put on the page, stopped when the letter leaves. */
   let rendering: AbortController | null = null;
   let lastShown: ({ form: Shown['kind']; reversed: boolean } & PrintStats) | null = null;
+  /** The form on the page now, and where it is: what the switch changes. */
+  let laid: { shown: Shown; place: HTMLElement; letter: LetterSummary } | null = null;
   /** The text layer is multiplied onto the parchment only while a printed body is on the page. */
   const printing = (on: boolean) => box.closest('.text-layer')?.classList.toggle('printing', on);
   const stopRendering = () => {
@@ -132,12 +138,24 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
     host.markImportant(letter, !host.important(letter));
     showAnswers();
   });
+  // a printed letter that also has plain words shows either; the choice lasts while its body is in memory
+  const form = barButton('Plain words', () => {
+    const on = laid;
+    if (!on || on.shown.kind === 'written-html' || on.shown.kind === 'empty') return;
+    const k = key(on.letter);
+    const toPlain = on.shown.kind === 'printed';
+    if (on.shown.kind === 'printed' ? !on.shown.hasPlain : !on.shown.hasPrinted) return;
+    if (toPlain) asPlain.add(k);
+    else asPlain.delete(k);
+    renderBody(on.place, on.letter, bodies.get(k));
+    host.say(toPlain ? 'Shown as plain words.' : 'Shown as printed.');
+  });
   const putBack = barButton('Put back on the pile', () => {
     const letter = openLetter();
     if (letter && letter.box !== 'inbox') host.putBack(letter);
   });
   const all = barButton('All letters', () => openList(state.kind === 'closed' ? 'inbox' : state.box));
-  bar.append(back, newer, counter, older, reply, replyAll, forward, importantSender, putBack, all);
+  bar.append(back, newer, counter, older, reply, replyAll, forward, form, importantSender, putBack, all);
   const answers = [reply, replyAll, forward];
 
   /** The open letter and its body, when the body has come. */
@@ -167,6 +185,13 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
     importantSender.hidden = !letter || isOwn(letter);
     importantSender.ariaPressed = String(!!letter && host.important(letter));
     putBack.hidden = state.kind !== 'letter' || state.box === 'inbox';
+    showForm();
+  };
+  /** The switch shows only when the open letter has both forms to choose from. */
+  const showForm = () => {
+    const shown = laid && openLetter() && key(laid.letter) === key(openLetter()!) ? laid.shown : null;
+    form.hidden = !(shown && ((shown.kind === 'printed' && shown.hasPlain) || (shown.kind === 'plain' && shown.hasPrinted)));
+    form.textContent = shown?.kind === 'printed' ? 'Plain words' : 'As printed';
   };
 
   const letters = () => (state.kind === 'closed' ? [] : (host.list(state.box)?.letters ?? []));
@@ -190,7 +215,9 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
     const body = result.value;
     const { content } = body;
     lastShown = null;
+    laid = null;
     printing(false);
+    showForm();
     if (content.html === null) {
       lay(place, letter, body, content.text === null ? { kind: 'empty' } : { kind: 'plain', hasPrinted: false }, null);
       return;
@@ -215,7 +242,6 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
             : hasPlain
               ? { kind: 'plain', hasPrinted: false }
               : { kind: 'written-html' };
-        lastShown = { form: shown.kind, reversed: sanitised.reversed, ...sanitised.stats };
         lay(place, letter, body, shown, sanitised);
       },
       (err: unknown) => {
@@ -235,6 +261,9 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
     offer.hidden = true;
     const text = el('div', 'body');
     let found: FoundPicture[] = [];
+    laid = { shown, place, letter };
+    lastShown = { form: shown.kind, reversed: shown.kind === 'printed' && !!sanitised?.reversed, ...(sanitised?.stats ?? { elements: 0, ms: { purify: 0, read: 0, survey: 0, write: 0 }, longestSlice: 0 }) };
+    showForm();
     printing(shown.kind === 'printed');
     if (shown.kind === 'plain') {
       text.classList.add('plain');
@@ -446,6 +475,7 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
       Delete: () => host.moveKey('burned'),
       KeyZ: () => host.moveKey('back'),
       KeyP: () => putBack.click(),
+      KeyV: () => form.click(),
     };
     const action = e.key === 'Escape' ? () => close() : (keys[e.code] ?? null);
     if (!action) return;
@@ -489,7 +519,24 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
       if (state.kind === 'letter') showPlace(state.letter);
       else show();
     },
-    dev: { shown: () => (state.kind === 'letter' ? lastShown : null) },
+    dev: {
+      shown: () => (state.kind === 'letter' ? lastShown : null),
+      showAs: (want) => {
+        if (laid && !form.hidden && (laid.shown.kind === 'printed') !== (want === 'printed')) form.click();
+      },
+      /** Every property name written in the open letter, and how many elements hold a style with url( in it. */
+      looks: () => {
+        const body = state.kind === 'letter' ? box.querySelector<HTMLElement>('.body') : null;
+        if (!body) return null;
+        const properties = new Set<string>();
+        let urlStyles = 0;
+        for (const e of body.querySelectorAll<HTMLElement>('[style]')) {
+          for (let i = 0; i < e.style.length; i++) properties.add(e.style.item(i));
+          if (/url\(/i.test(e.getAttribute('style') ?? '')) urlStyles++;
+        }
+        return { properties: [...properties].sort(), urlStyles };
+      },
+    },
     forget: () => {
       stopRendering();
       printing(false);
