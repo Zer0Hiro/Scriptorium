@@ -12,8 +12,9 @@
 //   at launch: sealed --> returned (not-sent);  sending --> waiting
 //   any but sending --discard--> gone
 import { formatRecipient, type Parsed } from '../shared/address.ts';
-import type { AccountId, Correspondent, MailError, Paper, PaperContent, PaperEvent, PaperId, PaperStatus, Result, SentCopy, ServerSettings } from '../shared/ipc.ts';
+import type { AccountId, Correspondent, Enclosed, EnclosureId, MailError, Paper, PaperContent, PaperEvent, PaperId, PaperStatus, Result, SentCopy, ServerSettings } from '../shared/ipc.ts';
 import { build, messageIdFor, toLetter, type Letter } from './compose.ts';
+import type { EnclosureStore, Source } from './enclosures.ts';
 import { mapSmtpError, refusedSentence } from './errors.ts';
 import type { Credential } from './imap.ts';
 import type { Built, FileJob, PaperStore, StoredPaper } from './papers.ts';
@@ -35,6 +36,7 @@ export interface Connection {
 
 export interface OutboxDeps {
   readonly store: PaperStore;
+  readonly enclosures: EnclosureStore;
   readonly clock: Clock;
   readonly online: () => boolean;
   readonly notify: (event: PaperEvent) => void;
@@ -59,6 +61,9 @@ export interface Outbox {
   readonly discard: (id: PaperId) => Result<null>;
   readonly seal: (id: PaperId, leavesAt: string) => Result<Paper>;
   readonly takeBack: (id: PaperId) => Result<Paper>;
+  /** Puts files with a draft, sealed or returned paper, which becomes a draft. Throws `cancelled` on abort. */
+  readonly enclose: (id: PaperId, sources: readonly Source[], signal?: AbortSignal) => Promise<Result<Enclosed>>;
+  readonly unenclose: (id: PaperId, enclosure: EnclosureId) => Promise<Result<Paper>>;
   /** Resolves when the paper is queued; what happens next comes through `notify`. */
   readonly send: (id: PaperId) => Promise<Result<null>>;
   /** At launch: sealed papers come back and sending ones wait, until `kick` tries them. */
@@ -97,6 +102,7 @@ export function recipientsPhrase(letter: Pick<Letter, 'to' | 'cc'>): string {
 const publicPaper = ({ sealedAt: _s, built: _b, ...paper }: StoredPaper): Paper => paper;
 const correspondent = (p: Parsed): Correspondent => ({ name: p.name || p.address, address: p.address });
 const isEmpty = (c: PaperContent) => !c.to.trim() && !c.cc.trim() && !c.subject.trim() && !c.text.trim();
+const MISSING_FILE: MailError = { kind: 'bad-letter', sentence: 'A file of this letter is missing. Take it off and enclose it again.' };
 
 export function createOutbox(deps: OutboxDeps): Outbox {
   const { store, clock } = deps;
@@ -107,6 +113,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
   const running = new Set<Promise<void>>();
   const retries = new Map<PaperId, { cancel: () => void; tries: number }>();
   const filing = new Set<string>();
+  const enclosing = new Map<PaperId, Promise<void>>();
   const accepted: number[] = [];
   let pollCancel: (() => void) | null = null;
   let wasOnline = deps.online();
@@ -118,6 +125,8 @@ export function createOutbox(deps: OutboxDeps): Outbox {
     return paper;
   };
   const setStatus = (paper: StoredPaper, status: PaperStatus) => put({ ...paper, status });
+  /** What the user changed is a new letter: a sealed or returned paper becomes a draft, with new bytes at the next send. */
+  const asDraft = (paper: StoredPaper) => setStatus({ ...paper, sealedAt: null, built: null }, { kind: 'draft' });
 
   const letterOf = (paper: StoredPaper) => {
     const account = deps.account(paper.account);
@@ -266,6 +275,8 @@ export function createOutbox(deps: OutboxDeps): Outbox {
     // the server took it: the paper goes now, so a restart cannot send it again
     const job = keepCopy(paper, built, raw);
     store.remove(id);
+    // the copy for refused addresses keeps the files; a letter that went to everyone takes them away
+    if (refused.length === 0) await deps.enclosures.removePaper(id);
     const copy = await copyOf(job);
     deps.notify({ kind: 'sent', id, to: took.map(correspondent), refused: refused.map(correspondent), copy });
     if (refused.length > 0) {
@@ -309,7 +320,14 @@ export function createOutbox(deps: OutboxDeps): Outbox {
       }
       const messageId = messageIdFor(letter.letter.from.address, deps.uuid());
       const date = new Date(clock.now());
-      const bytes = await build(letter.letter, messageId, date);
+      let files;
+      try {
+        files = await Promise.all(paper.enclosures.map(async (e) => ({ name: e.name, content: await deps.enclosures.read(paper.id, e.id) })));
+      } catch {
+        setStatus(paper, { kind: 'returned', error: MISSING_FILE });
+        return { ok: true, value: null };
+      }
+      const bytes = await build(letter.letter, messageId, date, files);
       accepted.push(clock.now());
       store.keepMessage(id, bytes.raw);
       built = { messageId, date: date.toISOString(), envelope: bytes.envelope };
@@ -355,18 +373,48 @@ export function createOutbox(deps: OutboxDeps): Outbox {
       if (paper?.status.kind === 'sending') return refusedCall('This letter is on its way.');
       cancelRetry(id);
       store.remove(id);
+      void deps.enclosures.removePaper(id);
       return { ok: true, value: null };
     },
 
     seal: (id, leavesAt) => {
       const paper = store.get(id);
       if (!paper || paper.status.kind !== 'draft') return refusedCall('Only a letter being written can be sealed.');
-      if (isEmpty(paper.content)) return { ok: false, error: { kind: 'bad-letter', sentence: 'Nothing to seal. The page is empty.' } };
+      if (isEmpty(paper.content) && paper.enclosures.length === 0) return { ok: false, error: { kind: 'bad-letter', sentence: 'Nothing to seal. The page is empty.' } };
       const letter = letterOf(paper);
       if (!letter) return { ok: false, error: BAD_CALL };
       if (!letter.ok) return letter;
+      if (!deps.enclosures.present(paper.id, paper.enclosures)) return { ok: false, error: MISSING_FILE };
       const sealed = setStatus({ ...paper, sealedAt: iso() }, { kind: 'sealed', leavesAt });
       return { ok: true, value: publicPaper(sealed) };
+    },
+
+    enclose: (id, sources, signal) => {
+      // one at a time per paper, so two calls cannot both fill the room that is left
+      const run = (enclosing.get(id) ?? Promise.resolve()).then(async (): Promise<Result<Enclosed>> => {
+        const paper = store.get(id);
+        if (!paper || paper.status.kind === 'waiting' || paper.status.kind === 'sending') return refusedCall('This letter is on its way. Take it back first.');
+        const { added, left } = await deps.enclosures.add(id, paper.enclosures, sources, signal);
+        const latest = store.get(id);
+        if (!latest || latest.status.kind === 'waiting' || latest.status.kind === 'sending') {
+          await Promise.all(added.map((e) => deps.enclosures.remove(id, e.id)));
+          return refusedCall('This letter is on its way. Take it back first.');
+        }
+        const next = added.length === 0 ? latest : asDraft({ ...latest, enclosures: [...latest.enclosures, ...added] });
+        return { ok: true, value: { paper: publicPaper(next), left } };
+      });
+      enclosing.set(id, run.then(() => undefined, () => undefined));
+      return run;
+    },
+
+    unenclose: async (id, enclosure) => {
+      const paper = store.get(id);
+      if (!paper || paper.status.kind === 'waiting' || paper.status.kind === 'sending') return refusedCall('This letter is on its way. Take it back first.');
+      if (!paper.enclosures.some((e) => e.id === enclosure)) return { ok: false, error: BAD_CALL };
+      await deps.enclosures.remove(id, enclosure);
+      const latest = store.get(id) ?? paper;
+      const next = asDraft({ ...latest, enclosures: latest.enclosures.filter((e) => e.id !== enclosure) });
+      return { ok: true, value: publicPaper(next) };
     },
 
     takeBack: (id) => {
@@ -393,6 +441,8 @@ export function createOutbox(deps: OutboxDeps): Outbox {
       }
       // the waiting letters go at the account's first kick, once the page has said that they wait
       for (const job of store.jobs()) void fileJob(job);
+      // files a crash left without a paper
+      void deps.enclosures.sweep(new Set(store.list().map((p) => p.id)));
     },
 
     kick,
@@ -402,7 +452,9 @@ export function createOutbox(deps: OutboxDeps): Outbox {
     },
 
     removeAccount: (account) => {
-      for (const p of store.list()) if (p.account === account) cancelRetry(p.id);
+      const gone = store.list().filter((p) => p.account === account);
+      for (const p of gone) cancelRetry(p.id);
+      for (const p of gone) void deps.enclosures.removePaper(p.id);
       return store.removeAccount(account);
     },
 

@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { ImapFlow } from 'imapflow';
 import type { AccountId, MailError, PaperContent, PaperEvent, PaperId, ServerSettings } from '../shared/ipc.ts';
 import { startTestServer, USER } from '../../tools/mail-test/server.mjs';
-import { createSession, fileSentCopy, type Credential } from './imap.ts';
+import { createSession, fileSentCopy, readBody, readInbox, savePart, type Credential } from './imap.ts';
 import { createOutbox, type Clock, type Connection, type OutboxDeps } from './outbox.ts';
+import { createEnclosureStore } from './enclosures.ts';
 import { createPaperStore, type FileJob } from './papers.ts';
 import { sendRaw } from './smtp.ts';
 
@@ -53,10 +54,13 @@ function harness(server: TestServer, over: Partial<OutboxDeps> & { copy?: 'provi
   let online = true;
   let smtp: ServerSettings = { host: '127.0.0.1', port: server.smtpPort, security: 'tls', username: USER.username };
   const imapAt: ServerSettings = { host: '127.0.0.1', port: server.port, security: 'tls', username: USER.username };
-  const store = createPaperStore(path.join(mkdtempSync(path.join(tmpdir(), 'outbox-')), 'papers.json'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'outbox-'));
+  const store = createPaperStore(path.join(dir, 'papers.json'));
+  const enclosures = createEnclosureStore(path.join(dir, 'enclosures'));
   let fileCalls = 0;
   const deps: OutboxDeps = {
     store,
+    enclosures,
     clock,
     online: () => online,
     notify: (e) => events.push(e),
@@ -99,6 +103,7 @@ function harness(server: TestServer, over: Partial<OutboxDeps> & { copy?: 'provi
     clock,
     events,
     store,
+    dir,
     deps,
     post,
     statusOf,
@@ -371,5 +376,114 @@ describe('the copy in Sent', () => {
     } finally {
       await server.close();
     }
+  });
+});
+
+describe('letters with files', () => {
+  let server: TestServer;
+  before(async () => {
+    server = await startTestServer();
+  });
+  after(() => server.close());
+
+  const FIXTURES = path.join(import.meta.dirname, '../../tools/mail-test/fixtures/files');
+  /** Writes a letter, encloses the files and seals it. */
+  const sealedWith = async (h: ReturnType<typeof harness>, to: string, subject: string, files: { name: string; data: Uint8Array }[]) => {
+    const saved = h.outbox.save({ id: null, account: ACCOUNT, content: { to, cc: '', subject, text: 'With files.', thread: null } });
+    assert.ok(saved.ok);
+    const enclosed = await h.outbox.enclose(saved.value.id, files.map((f) => ({ kind: 'bytes' as const, ...f })));
+    assert.ok(enclosed.ok);
+    assert.deepEqual(enclosed.value.left, []);
+    const sealed = h.outbox.seal(saved.value.id, new Date().toISOString());
+    assert.ok(sealed.ok, sealed.ok ? '' : sealed.error.sentence);
+    return saved.value.id;
+  };
+
+  it('a PDF and a Hebrew-named file arrive byte for byte, read back by name, and leave no folder under enclosures', async () => {
+    const h = harness(server);
+    const pdf = readFileSync(path.join(FIXTURES, 'report.pdf'));
+    const hebrew = new TextEncoder().encode('שורות בעברית');
+    const id = await sealedWith(h, USER.address, 'Two files', [
+      { name: 'report.pdf', data: pdf },
+      { name: 'חשבונית.txt', data: hebrew },
+    ]);
+    assert.ok((await h.outbox.send(id)).ok);
+    await h.outbox.idle();
+    assert.equal(h.statusOf(id), undefined);
+    assert.deepEqual(readdirSync(path.join(h.dir, 'enclosures')), []);
+    const session = createSession({ host: '127.0.0.1', port: server.port, security: 'tls', username: USER.username }, PASSWORD);
+    try {
+      const inbox = await session.run(readInbox);
+      const mine = inbox.letters.find((l) => l.subject === 'Two files')!;
+      const body = await session.run((c) => readBody(c, 'INBOX', mine));
+      assert.deepEqual(body.attachments.map((a) => a.name), ['report.pdf', 'חשבונית.txt']);
+      const saved = mkdtempSync(path.join(tmpdir(), 'outbox-files-'));
+      for (const a of body.attachments) {
+        const file = await session.run((c) => savePart(c, 'INBOX', mine, a.part, saved, new AbortController().signal));
+        assert.deepEqual(readFileSync(file.path), Buffer.from(a.name === 'report.pdf' ? pdf : hebrew));
+      }
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('while a 20 MB letter waits, papers.json is small and outbox holds its message', async () => {
+    const h = harness(server);
+    h.setOnline(false);
+    h.setSmtp({ host: '127.0.0.1', port: 1, security: 'tls', username: USER.username });
+    const id = await sealedWith(h, 'bob@example.com', 'Heavy', [{ name: 'big.dat', data: new Uint8Array(19_999_000) }]);
+    await h.outbox.send(id);
+    await h.outbox.idle();
+    assert.equal(h.statusOf(id)?.kind, 'waiting');
+    assert.ok(statSync(path.join(h.dir, 'papers.json')).size < 100_000);
+    assert.ok(statSync(path.join(h.dir, 'outbox', `${id}.eml`)).size > 19_999_000);
+  });
+
+  it('to blocked@, the letter comes back as send-refused with the server\'s words', async () => {
+    const h = harness(server);
+    const id = await sealedWith(h, 'blocked@example.com', 'Blocked', [{ name: 'report.pdf', data: new Uint8Array([1, 2, 3]) }]);
+    await h.outbox.send(id);
+    await h.outbox.idle();
+    assert.equal(h.statusOf(id)?.kind, 'returned');
+    const error = h.errorOf(id)!;
+    assert.equal(error.kind, 'send-refused');
+    assert.match(error.detail ?? '', /potential security issue/);
+    // the letter keeps its file, to be sealed again
+    assert.equal(h.outbox.papers().find((p) => p.id === id)?.enclosures.length, 1);
+  });
+
+  it('seal refuses a letter whose file is gone; enclosing breaks a seal; a paper with only a file is not empty', async () => {
+    const h = harness(server);
+    const saved = h.outbox.save({ id: null, account: ACCOUNT, content: { to: 'bob@example.com', cc: '', subject: '', text: '', thread: null } });
+    assert.ok(saved.ok);
+    const enclosed = await h.outbox.enclose(saved.value.id, [{ kind: 'bytes', name: 'a.txt', data: new Uint8Array([1]) }]);
+    assert.ok(enclosed.ok);
+    const sealed = h.outbox.seal(saved.value.id, new Date().toISOString());
+    assert.ok(sealed.ok);
+    const again = await h.outbox.enclose(saved.value.id, [{ kind: 'bytes', name: 'b.txt', data: new Uint8Array([2]) }]);
+    assert.ok(again.ok);
+    assert.equal(again.value.paper.status.kind, 'draft');
+    const [first] = again.value.paper.enclosures;
+    const folder = path.join(h.dir, 'enclosures', saved.value.id);
+    for (const name of readdirSync(folder)) if (name === first!.id) writeFileSync(path.join(folder, name), 'changed');
+    const refused = h.outbox.seal(saved.value.id, new Date().toISOString());
+    assert.ok(!refused.ok);
+    assert.equal(refused.error.sentence, 'A file of this letter is missing. Take it off and enclose it again.');
+    const off = await h.outbox.unenclose(saved.value.id, first!.id);
+    assert.ok(off.ok);
+    assert.deepEqual(off.value.enclosures.map((e) => e.name), ['b.txt']);
+    assert.ok(!existsSync(path.join(folder, first!.id)));
+    assert.ok(h.outbox.seal(saved.value.id, new Date().toISOString()).ok);
+  });
+
+  it('a discarded paper and a removed account take their folders with them', async () => {
+    const h = harness(server);
+    const a = await sealedWith(h, 'bob@example.com', 'A', [{ name: 'a.txt', data: new Uint8Array([1]) }]);
+    const b = await sealedWith(h, 'bob@example.com', 'B', [{ name: 'b.txt', data: new Uint8Array([1]) }]);
+    h.outbox.discard(a);
+    h.outbox.removeAccount(ACCOUNT);
+    await new Promise((r) => setTimeout(r, 50));
+    assert.deepEqual(readdirSync(path.join(h.dir, 'enclosures')), []);
+    assert.equal(h.statusOf(b), undefined);
   });
 });

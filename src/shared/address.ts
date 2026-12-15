@@ -106,6 +106,8 @@ export const RECIPIENTS_MAX = 50;
 
 /** The longest To or Cc line, subject and text a paper may hold, and the most ids in its thread. */
 export const PAPER_MAX = { line: 4_000, subject: 255, text: 500_000, references: 30 } as const;
+/** What one letter carries in files. The page refuses a file before it reads it, and main again. */
+export const ENCLOSURES_MAX = { bytes: 20_000_000, files: 20 } as const;
 
 /**
  * The To and Cc lines as the seal reads them, in both processes: the recipients, or the sentence

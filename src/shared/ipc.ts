@@ -198,6 +198,15 @@ export interface Enclosure {
   name: string;
   bytes: number;
 }
+/** A file that was not enclosed, and why. */
+export interface LeftOut {
+  name: string;
+  why: 'too-large' | 'too-many' | 'not-a-file' | 'unreadable';
+}
+export interface Enclosed {
+  paper: Paper;
+  left: LeftOut[];
+}
 export interface Paper {
   id: PaperId;
   account: AccountId;
@@ -269,6 +278,13 @@ export interface MailApi {
   openSaved(id: SavedId): Promise<Result<null>>;
   /** Shows a saved file in the file manager. */
   showSaved(id: SavedId): Promise<Result<null>>;
+  /** Shows the system's file chooser and encloses what the user picks. Main reads the files. */
+  chooseEnclosures(paper: PaperId): Promise<Result<Enclosed>>;
+  /** Encloses bytes that a drop or a paste gave the page. */
+  encloseBytes(paper: PaperId, name: string, data: Uint8Array): Promise<Result<Enclosed>>;
+  /** Encloses parts of a letter on the server, for a forward. Main fetches them. */
+  encloseParts(paper: PaperId, id: AccountId, ref: LetterRef, parts: string[], request: RequestId): Promise<Result<Enclosed>>;
+  unenclose(paper: PaperId, enclosure: EnclosureId): Promise<Result<Paper>>;
 }
 
 export const CHANNEL = {
@@ -303,6 +319,10 @@ export const CHANNEL = {
   saveAttachment: 'mail:save-attachment',
   openSaved: 'mail:open-saved',
   showSaved: 'mail:show-saved',
+  chooseEnclosures: 'mail:choose-enclosures',
+  encloseBytes: 'mail:enclose-bytes',
+  encloseParts: 'mail:enclose-parts',
+  unenclose: 'mail:unenclose',
 } as const satisfies Record<keyof MailApi, `mail:${string}`>;
 
 /** Dev builds only: how many requests the filter in main has cancelled. */

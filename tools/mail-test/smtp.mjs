@@ -54,6 +54,7 @@ export function startSmtpServer({ port = 0, secure = true, starttls = true, file
         const id = messageId(raw) ?? String(messages.length);
         const locals = session.envelope.rcptTo.map((r) => localPart(r.address));
         if (locals.includes('full')) return callback(failure(552, '5.3.4 Message too big'));
+        if (locals.includes('blocked')) return callback(failure(552, '5.7.0 This message was blocked because its content presents a potential security issue'));
         if (locals.includes('limit')) return callback(failure(550, '5.4.5 Daily user sending limit exceeded'));
         if (locals.includes('later') && !deferred.has(id)) {
           deferred.add(id);

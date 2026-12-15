@@ -77,8 +77,17 @@ export function messageIdFor(address: string, uuid: string): string {
   return `<${uuid}@${address.slice(address.lastIndexOf('@') + 1)}>`;
 }
 
-/** The message, field by field from a Letter: nothing from the renderer is ever spread into it. */
-export async function build(letter: Letter, messageId: string, date: Date): Promise<{ envelope: { from: string; to: string[] }; raw: Buffer }> {
+/** A file that goes with the letter: its name and the bytes the outbox read from the store. */
+export interface LetterFile {
+  name: string;
+  content: Buffer;
+}
+
+/**
+ * The message, field by field from a Letter: nothing from the renderer is ever spread into it. A file
+ * goes as a buffer with a name and nothing else: no path, no address, no encoding of its own.
+ */
+export async function build(letter: Letter, messageId: string, date: Date, files: readonly LetterFile[] = []): Promise<{ envelope: { from: string; to: string[] }; raw: Buffer }> {
   const person = (p: Parsed) => ({ name: p.name, address: p.address });
   const composer = new MailComposer({
     from: person(letter.from),
@@ -92,6 +101,17 @@ export async function build(letter: Letter, messageId: string, date: Date): Prom
     date,
     ...(letter.thread?.inReplyTo ? { inReplyTo: letter.thread.inReplyTo } : {}),
     ...(letter.thread && letter.thread.references.length > 0 ? { references: letter.thread.references } : {}),
+    ...(files.length > 0
+      ? {
+          attachments: files.map((f) => ({
+            filename: f.name,
+            content: f.content,
+            contentDisposition: 'attachment' as const,
+            // by its ending nodemailer would send a letter inline, in lines of any length
+            ...(/\.eml$/i.test(f.name) ? { contentType: 'application/octet-stream' } : {}),
+          })),
+        }
+      : {}),
     disableFileAccess: true,
     disableUrlAccess: true,
   });

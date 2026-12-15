@@ -17,6 +17,8 @@ import {
   type MailEvent,
   type OutgoingServer,
   type PaperContent,
+  type Enclosed,
+  type EnclosureId,
   type PaperId,
   type Page,
   type Picture,
@@ -29,13 +31,14 @@ import {
   type ServerSettings,
 } from '../shared/ipc.ts';
 import { createAccountStore, type Account, type Cipher } from './accounts.ts';
-import { cleanName, PAPER_MAX } from '../shared/address.ts';
+import { cleanName, ENCLOSURES_MAX, PAPER_MAX } from '../shared/address.ts';
 import { domainOf, discover, discoverOutgoing, type Network } from './discover.ts';
 import { CANCELLED, imapRefusedToken, isLoopback, MailFailure, mapError, mapFileError, mapSmtpError } from './errors.ts';
 import { FileFailure, judge, sweepParts } from './files.ts';
 import { createSession, fileSentCopy, makeFolder, markSeen, moveLetter, readBody, readFolders, readInbox, readPage, readPicture, savePart, type Credential, type Folders, type Session } from './imap.ts';
 import { folderPath, folderState } from './folders.ts';
 import { createOutbox, type Connection } from './outbox.ts';
+import { createEnclosureStore } from './enclosures.ts';
 import { createPaperStore } from './papers.ts';
 import { sendRaw, verifyServer } from './smtp.ts';
 import { createLimiter, fetchRemote } from './pictures.ts';
@@ -83,6 +86,8 @@ const server = (v: unknown): ServerSettings | undefined => {
   return { host, port, security: s['security'], username };
 };
 const paperId = (v: unknown) => (text(v, 64) && /^[\w-]+$/.test(v as string) ? (v as PaperId) : undefined);
+const enclosureId = (v: unknown) => (text(v, 64) && /^[\w-]+$/.test(v as string) ? (v as EnclosureId) : undefined);
+const fileBytes = (v: unknown) => (v instanceof Uint8Array && v.byteLength <= ENCLOSURES_MAX.bytes ? v : undefined);
 const isoTime = (v: unknown) => (text(v, 40) && !Number.isNaN(Date.parse(v as string)) ? (v as string) : undefined);
 const thread = (v: unknown): Thread | null | undefined => {
   if (v === null) return null;
@@ -815,6 +820,7 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
 
   const outbox = createOutbox({
     store: createPaperStore(path.join(app.getPath('userData'), 'papers.json')),
+    enclosures: createEnclosureStore(path.join(app.getPath('userData'), 'enclosures')),
     clock: {
       now: Date.now,
       after: (ms, run) => {
@@ -887,6 +893,23 @@ export function registerMailHandlers({ fromOurPage, dev }: HandlerOptions): Mail
   handle(CHANNEL.seal, ([id, at]) => all(paperId(id), isoTime(at)), async (id, at) => outbox.seal(id, at), refused);
   handle(CHANNEL.takeBack, ([id]) => all(paperId(id)), async (id) => outbox.takeBack(id), refused);
   handle(CHANNEL.send, ([id]) => all(paperId(id)), (id) => outbox.send(id), refused);
+  /** A failure that is not the paper's state: logged by its code, never with a name. */
+  const enclosing = async (run: () => Promise<Result<Enclosed>>): Promise<Result<Enclosed>> => {
+    try {
+      return await run();
+    } catch (err) {
+      if (err instanceof FileFailure && err.kind === 'cancelled') return { ok: false, error: CANCELLED };
+      console.warn(`enclose: ${(err as { code?: string }).code ?? 'failure'}`);
+      return refused;
+    }
+  };
+  handle(
+    CHANNEL.encloseBytes,
+    ([paper, name, data]) => all(paperId(paper), text(name, 255), fileBytes(data)),
+    (paper, name, data) => enclosing(() => outbox.enclose(paper, [{ kind: 'bytes', name, data }])),
+    refused,
+  );
+  handle(CHANNEL.unenclose, ([paper, e]) => all(paperId(paper), enclosureId(e)), (paper, e) => outbox.unenclose(paper, e), refused);
 
   handle(
     CHANNEL.outgoing,

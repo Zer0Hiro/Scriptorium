@@ -94,3 +94,53 @@ test('References keeps the first id and the last 20', () => {
   assert.ok(r.ok);
   assert.deepEqual(r.letter.thread?.references, [refs[0], ...refs.slice(-20)]);
 });
+
+/** The headers of each MIME part of a message, in order, with the part's body. */
+const partsOf = (raw: Buffer) => {
+  const text = raw.toString('latin1');
+  const boundaries = [...text.matchAll(/boundary="([^"]+)"/g)].map((m) => m[1]!);
+  const pieces = boundaries.flatMap((b) => text.split(`--${b}`).slice(1, -1));
+  return pieces.map((p) => {
+    const [head, ...body] = p.replace(/^\r\n/, '').split('\r\n\r\n');
+    return { head: head!, body: body.join('\r\n\r\n') };
+  });
+};
+
+test('with two files: multipart/mixed over the alternative, each file base64 with short lines and attachment disposition', async () => {
+  const pdf = Buffer.from('%PDF-1.4\n' + 'x'.repeat(300));
+  const { raw } = await build(letter(), '<id@scriptorium.test>', new Date(0), [
+    { name: 'report.pdf', content: pdf },
+    { name: 'חשבון.pdf', content: Buffer.from('second file') },
+  ]);
+  assert.match(headersOf(raw), /^Content-Type: multipart\/mixed;/m);
+  const parts = partsOf(raw);
+  assert.ok(parts.some((p) => /^Content-Type: multipart\/alternative;/m.test(p.head)));
+  const files = parts.filter((p) => /^Content-Disposition: attachment/m.test(p.head));
+  assert.equal(files.length, 2);
+  for (const f of files) {
+    assert.match(f.head, /^Content-Transfer-Encoding: base64/m);
+    assert.ok(f.body.split('\r\n').every((line) => line.length <= 76));
+  }
+  assert.deepEqual(Buffer.from(files[0]!.body.replace(/\s/g, ''), 'base64'), pdf);
+  assert.match(files[0]!.head, /application\/pdf/);
+  assert.match(files[1]!.head, /filename\*0\*=utf-8''%D7%97/);
+});
+
+test('an .eml file goes as application/octet-stream', async () => {
+  const { raw } = await build(letter(), '<id@scriptorium.test>', new Date(0), [{ name: 'letter.eml', content: Buffer.from('From: a@x\r\n\r\nInner.') }]);
+  const file = partsOf(raw).find((p) => /^Content-Disposition: attachment/m.test(p.head))!;
+  assert.match(file.head, /^Content-Type: application\/octet-stream/m);
+  assert.match(file.head, /^Content-Transfer-Encoding: base64/m);
+});
+
+test('a 20,000,000 byte file gives a message under 28,319,744 bytes', async () => {
+  const { raw } = await build(letter(), '<id@scriptorium.test>', new Date(0), [{ name: 'big.dat', content: Buffer.alloc(20_000_000, 7) }]);
+  assert.ok(raw.length < 28_319_744, String(raw.length));
+});
+
+test('a file name with CR LF adds no header', async () => {
+  const { raw } = await build(letter(), '<id@scriptorium.test>', new Date(0), [{ name: 'a\r\nBcc: evil@x.test\r\n.txt', content: Buffer.from('x') }]);
+  const text = raw.toString('latin1');
+  assert.doesNotMatch(text, /^Bcc:/im);
+  assert.doesNotMatch(text, /evil@x\.test/);
+});

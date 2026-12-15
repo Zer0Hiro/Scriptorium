@@ -18,6 +18,7 @@ import { mountFiles } from './files';
 import { mountPictures } from './pictures';
 import { mountReading, type Reading } from './reading';
 import { mountSheet, type Sheet } from './sheet';
+import { ENCLOSURES_MAX } from './shared/address';
 import type { AccountSummary, Box, Inbox, KeyringState, LetterBody, LetterSummary, MailApi, MailError, OutgoingServer, RequestId, ServerSettings, WatchState } from './shared/ipc';
 import type { SoundName } from './sound';
 
@@ -650,6 +651,7 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
       get saved() {
         return files.dev.saved();
       },
+      limit: ENCLOSURES_MAX,
     },
     dev: {
       state: () => {

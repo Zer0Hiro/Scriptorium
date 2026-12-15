@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import type { AccountId, PaperId } from '../shared/ipc.ts';
+import type { AccountId, EnclosureId, PaperId } from '../shared/ipc.ts';
 import { createPaperStore, type StoredPaper } from './papers.ts';
 
 const folder = () => mkdtempSync(path.join(tmpdir(), 'papers-'));
@@ -100,4 +100,10 @@ test('a version 1 file moves its messages to outbox and is version 2 afterwards'
   const [copy] = store.jobs();
   assert.equal(store.message(copy!.file)?.toString(), 'sent bytes');
   assert.equal(createPaperStore(file).message('p1')?.toString(), 'waiting bytes');
+});
+
+test('a paper with enclosures reads back', () => {
+  const file = path.join(folder(), 'papers.json');
+  createPaperStore(file).put({ ...paper('p1'), enclosures: [{ id: 'e1' as EnclosureId, name: 'חשבון.pdf', bytes: 240 }] });
+  assert.deepEqual(createPaperStore(file).get('p1' as PaperId)!.enclosures, [{ id: 'e1', name: 'חשבון.pdf', bytes: 240 }]);
 });

@@ -36,6 +36,10 @@ const mail: MailApi = {
   saveAttachment: (id, ref, part, request) => ipcRenderer.invoke(CHANNEL.saveAttachment, id, ref, part, request),
   openSaved: (id) => ipcRenderer.invoke(CHANNEL.openSaved, id),
   showSaved: (id) => ipcRenderer.invoke(CHANNEL.showSaved, id),
+  chooseEnclosures: (paper) => ipcRenderer.invoke(CHANNEL.chooseEnclosures, paper),
+  encloseBytes: (paper, name, data) => ipcRenderer.invoke(CHANNEL.encloseBytes, paper, name, data),
+  encloseParts: (paper, id, ref, parts, request) => ipcRenderer.invoke(CHANNEL.encloseParts, paper, id, ref, parts, request),
+  unenclose: (paper, enclosure) => ipcRenderer.invoke(CHANNEL.unenclose, paper, enclosure),
 };
 
 contextBridge.exposeInMainWorld('mail', mail);
