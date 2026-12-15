@@ -325,7 +325,10 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
       env.setPile(pileKinds());
       reading.changed();
     },
-    refresh: () => void refresh(false, true),
+    refresh: (returned) => {
+      if (returned) arrivals.returned(returned.letter, returned.moved);
+      void refresh(false, true);
+    },
     reading: () => reading,
     carry: env.carry,
     say: env.say,

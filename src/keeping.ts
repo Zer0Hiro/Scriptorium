@@ -22,8 +22,8 @@ export interface KeepingHost {
   readonly inbox: () => Inbox | null;
   /** The inbox on the page changed here: the pile and the reading follow. */
   readonly inboxChanged: () => void;
-  /** Fetches the inbox quietly, as `changed` does. */
-  readonly refresh: () => void;
+  /** Fetches the inbox quietly, as `changed` does. `returned`: a letter just put back, which shows at once. */
+  readonly refresh: (returned?: { letter: LetterSummary; moved: LetterRef | null }) => void;
   readonly reading: () => Reading;
   readonly carry: Carry;
   readonly say: Say;
@@ -168,7 +168,7 @@ export function mountKeeping(host: KeepingHost): Keeping {
     }
     places.delete(key(letter));
     if (to === 'inbox') {
-      host.refresh();
+      host.refresh({ letter, moved: result.value.moved });
       return;
     }
     const target = lists[to];

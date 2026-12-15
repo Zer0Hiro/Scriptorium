@@ -62,6 +62,8 @@ export interface Arrivals {
   readonly heard: (letters: readonly LetterSummary[], fresh: boolean) => void;
   /** An inbox fetch: what is delivered is shown, the rest waits. Returns the letters to show. */
   readonly fetched: (letters: readonly LetterSummary[]) => LetterSummary[];
+  /** The user put this letter back on the pile: the next fetch shows it at once, under its new UID when the server named it. */
+  readonly returned: (letter: LetterSummary, moved: LetterRef | null) => void;
   /** After a fetch is shown: the courier thinks, with the user's call or the launch. The delivery, if one came. */
   readonly think: (why: { asked?: boolean; launch?: boolean }) => Delivery | null;
   /** Another device read or unread letters: those that wait follow. */
@@ -103,6 +105,14 @@ export function mountArrivals(env: ArrivalsEnv): Arrivals {
   /** The last knock, which later letters may still join. */
   let knocking: Delivery | null = null;
   const listeners: (() => void)[] = [];
+  /** Letters put back on the pile and not fetched yet. MOVE keeps a letter's date, so without its new UID it is known by sender, subject and date. */
+  let returning: { letter: LetterSummary; moved: LetterRef | null }[] = [];
+  const isReturning = (l: LetterSummary) =>
+    returning.findIndex(({ letter, moved }) =>
+      moved
+        ? moved.uid === l.uid && moved.uidValidity === l.uidValidity
+        : letter.from.address === l.from.address && letter.subject === l.subject && letter.date === l.date,
+    );
   const changed = () => listeners.forEach((l) => l());
 
   const important = (letter: LetterSummary) =>
@@ -244,7 +254,17 @@ export function mountArrivals(env: ArrivalsEnv): Arrivals {
         store.write(mark);
         roundDone = mark.roundDone;
       }
-      const { shown, held } = sortFetched(letters, mark);
+      const sorted = sortFetched(letters, mark);
+      const back: LetterSummary[] = [];
+      const held = sorted.held.filter((l) => {
+        const i = isReturning(l);
+        if (i < 0) return true;
+        returning.splice(i, 1);
+        back.push(l);
+        return false;
+      });
+      const shownKeys = new Set([...sorted.shown, ...back].map(key));
+      const shown = letters.filter((l) => shownKeys.has(key(l)));
       if (letters.length > 0) {
         // a letter that waits and is no longer on the server is dropped
         const lowest = Math.min(...letters.map((l) => l.uid));
@@ -253,8 +273,12 @@ export function mountArrivals(env: ArrivalsEnv): Arrivals {
       }
       const at = Date.now();
       for (const letter of held) wait(letter, false, at);
+      markDelivered(back);
       changed();
       return shown;
+    },
+    returned: (letter, moved) => {
+      returning = [...returning.slice(-9), { letter, moved }];
     },
     think: (why) => consider(why),
     seen: (told) => {
@@ -278,6 +302,7 @@ export function mountArrivals(env: ArrivalsEnv): Arrivals {
       clearTimeout(timer);
       waiting = [];
       away = [];
+      returning = [];
       dueSince = null;
       changed();
     },
