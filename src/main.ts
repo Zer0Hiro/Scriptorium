@@ -1,5 +1,11 @@
 import '@fontsource/caveat/500.css';
 import '@fontsource/gveret-levin/400.css';
+// the type of a printed letter: EB Garamond for Latin and Cyrillic, Frank Ruhl Libre for Hebrew
+import '@fontsource/eb-garamond/500.css';
+import '@fontsource/eb-garamond/700.css';
+import '@fontsource/eb-garamond/500-italic.css';
+import '@fontsource/frank-ruhl-libre/500.css';
+import '@fontsource/frank-ruhl-libre/700.css';
 import './style.css';
 import * as THREE from 'three';
 import { loadStage } from './scene';

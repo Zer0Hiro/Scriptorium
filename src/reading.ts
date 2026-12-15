@@ -104,6 +104,8 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
   /** The sanitiser's work for the body being put on the page, stopped when the letter leaves. */
   let rendering: AbortController | null = null;
   let lastShown: ({ form: Shown['kind']; reversed: boolean } & PrintStats) | null = null;
+  /** The text layer is multiplied onto the parchment only while a printed body is on the page. */
+  const printing = (on: boolean) => box.closest('.text-layer')?.classList.toggle('printing', on);
   const stopRendering = () => {
     rendering?.abort();
     rendering = null;
@@ -188,6 +190,7 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
     const body = result.value;
     const { content } = body;
     lastShown = null;
+    printing(false);
     if (content.html === null) {
       lay(place, letter, body, content.text === null ? { kind: 'empty' } : { kind: 'plain', hasPrinted: false }, null);
       return;
@@ -232,6 +235,7 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
     offer.hidden = true;
     const text = el('div', 'body');
     let found: FoundPicture[] = [];
+    printing(shown.kind === 'printed');
     if (shown.kind === 'plain') {
       text.classList.add('plain');
       text.append(plainText(content.text ?? ''));
@@ -286,6 +290,7 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
   const showLetter = (letter: LetterSummary) => {
     host.pictures.leave();
     stopRendering();
+    printing(false);
     const article = el('div', 'letter');
     delete box.dataset['list'];
     article.append(
@@ -323,6 +328,7 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
   const showList = (where: Box) => {
     host.pictures.leave();
     stopRendering();
+    printing(false);
     const loaded = host.list(where);
     const list = letters();
     const parts: Node[] = [el('h1', '', HEADINGS[where](list.length, loaded?.total ?? list.length))];
@@ -411,6 +417,7 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
     state = { kind: 'closed' };
     host.pictures.leave();
     stopRendering();
+    printing(false);
     bar.hidden = true;
     box.replaceChildren();
     host.showLetterBox(false);
@@ -484,6 +491,7 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
     dev: { shown: () => (state.kind === 'letter' ? lastShown : null) },
     forget: () => {
       stopRendering();
+      printing(false);
       bodies.clear();
       pending.clear();
       host.pictures.forget();
