@@ -24,6 +24,7 @@
     "icon": "node tools/icon/generate.mjs",
     "audio": "node tools/audio/generate.mjs",
     "audio:check": "node tools/audio/check-browser.mjs",
+    "dist": "npm run build && node tools/licenses.mjs && electron-builder --linux --publish never && node tools/check-package.mjs",
     "dist:dir": "npm run build && node tools/licenses.mjs && electron-builder --linux dir --publish never"
   },
   "dependencies": {
