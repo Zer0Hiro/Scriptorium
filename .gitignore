@@ -7,3 +7,5 @@ reference/
 tools/picture-samples/out/*
 !tools/picture-samples/out/desk-plate.png
 !tools/picture-samples/out/desk-plate-chart-night.png
+release/
+build/THIRD-PARTY-LICENSES.txt

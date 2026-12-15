@@ -16,6 +16,7 @@
     "mail:knock": "node tools/mail-test/knock.mjs",
     "preview": "vite preview",
     "art": "node tools/placeholder-art/generate.mjs",
+    "icon": "node tools/icon/generate.mjs",
     "audio": "node tools/audio/generate.mjs",
     "audio:check": "node tools/audio/check-browser.mjs"
   },

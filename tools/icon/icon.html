@@ -1,0 +1,242 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Scriptorium icon</title>
+<style>html, body { margin: 0; background: transparent; } canvas { display: block; }</style>
+<canvas id="c"></canvas>
+<script>
+// The app icon, drawn by script: a sheet of parchment on the dark desk, three lines of ink, the quill
+// and the red wax seal. Seeded, original. ?size=1024 sets the side in pixels.
+const S = Number(new URLSearchParams(location.search).get('size') || 1024);
+const c = document.getElementById('c');
+c.width = c.height = S;
+const g = c.getContext('2d');
+const u = S / 1024; // every number below is in a 1024 px design
+g.scale(u, u);
+
+let seed = 20261215;
+const rnd = () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const between = (a, b) => a + (b - a) * rnd();
+
+function tile() {
+  g.beginPath();
+  g.roundRect(56, 56, 912, 912, 196);
+}
+
+// the desk
+g.save();
+tile();
+g.clip();
+const wood = g.createLinearGradient(0, 56, 0, 968);
+wood.addColorStop(0, '#4a2a14');
+wood.addColorStop(1, '#1c0d06');
+g.fillStyle = wood;
+g.fillRect(0, 0, 1024, 1024);
+for (let i = 0; i < 260; i++) { // grain
+  const y = between(56, 968);
+  g.strokeStyle = `rgba(${rnd() < 0.5 ? '10,5,2' : '120,70,36'},${between(0.05, 0.16)})`;
+  g.lineWidth = between(1, 4);
+  g.beginPath();
+  const x0 = between(0, 700);
+  g.moveTo(x0, y);
+  g.bezierCurveTo(x0 + 120, y + between(-6, 6), x0 + 260, y + between(-6, 6), x0 + between(300, 520), y + between(-4, 4));
+  g.stroke();
+}
+for (const y of [330, 668]) { // gaps between the boards
+  g.fillStyle = 'rgba(8,4,2,0.7)';
+  g.fillRect(0, y, 1024, 7);
+  g.fillStyle = 'rgba(150,92,48,0.18)';
+  g.fillRect(0, y + 7, 1024, 3);
+}
+const lamp = g.createRadialGradient(250, 190, 20, 250, 190, 900); // the lamp, up and to the left
+lamp.addColorStop(0, 'rgba(255,195,135,0.55)');
+lamp.addColorStop(0.45, 'rgba(255,170,100,0.12)');
+lamp.addColorStop(1, 'rgba(0,0,0,0.5)');
+g.fillStyle = lamp;
+g.fillRect(0, 0, 1024, 1024);
+
+// the parchment: a sheet with an uneven edge, turned a little
+function sheetPath() {
+  const pts = [];
+  const edge = (x0, y0, x1, y1, n) => { for (let i = 0; i < n; i++) { const t = i / n; pts.push([x0 + (x1 - x0) * t + between(-7, 7), y0 + (y1 - y0) * t + between(-7, 7)]); } };
+  edge(-270, -330, 270, -330, 9);
+  edge(270, -330, 270, 330, 11);
+  edge(270, 330, -270, 330, 9);
+  edge(-270, 330, -270, -330, 11);
+  g.beginPath();
+  pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+  g.closePath();
+}
+g.save();
+g.translate(500, 512);
+g.rotate(-0.09);
+g.save();
+g.translate(18, 26);
+g.filter = 'blur(18px)';
+g.fillStyle = 'rgba(0,0,0,0.6)';
+sheetPath();
+g.fill();
+g.restore();
+seed = 77;
+sheetPath();
+const paper = g.createLinearGradient(-270, -330, 270, 330);
+paper.addColorStop(0, '#f6e2b4');
+paper.addColorStop(0.6, '#e6c98f');
+paper.addColorStop(1, '#c99f63');
+g.fillStyle = paper;
+g.fill();
+g.save();
+g.clip();
+for (let i = 0; i < 40; i++) { // stains and crumple
+  const x = between(-270, 270), y = between(-330, 330), r = between(30, 120);
+  const s = g.createRadialGradient(x, y, 0, x, y, r);
+  s.addColorStop(0, `rgba(${rnd() < 0.5 ? '120,80,30' : '255,240,200'},${between(0.04, 0.1)})`);
+  s.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = s;
+  g.fillRect(x - r, y - r, 2 * r, 2 * r);
+}
+const scorch = g.createRadialGradient(0, 0, 250, 0, 0, 440);
+scorch.addColorStop(0, 'rgba(90,50,15,0)');
+scorch.addColorStop(1, 'rgba(90,50,15,0.5)');
+g.fillStyle = scorch;
+g.fillRect(-300, -360, 600, 720);
+g.restore();
+// three lines of ink, written by a hand
+g.strokeStyle = '#3a2210';
+g.lineCap = 'round';
+g.lineJoin = 'round';
+[[-200, -210, 380], [-200, -120, 330], [-200, -30, 250]].forEach(([x, y, w]) => {
+  g.lineWidth = 17;
+  g.beginPath();
+  g.moveTo(x, y);
+  for (let t = 0; t <= w; t += 22) g.lineTo(x + t, y + Math.sin(t / 19) * 10 + between(-3, 3));
+  g.stroke();
+});
+g.restore();
+
+// the wax seal
+function seal(cx, cy, r) {
+  g.save();
+  g.translate(cx, cy);
+  g.save();
+  g.translate(10, 16);
+  g.filter = 'blur(12px)';
+  g.fillStyle = 'rgba(40,10,0,0.6)';
+  g.beginPath();
+  g.arc(0, 0, r * 1.04, 0, 7);
+  g.fill();
+  g.restore();
+  seed = 4242;
+  g.beginPath(); // the squeezed-out rim
+  const n = 40;
+  for (let i = 0; i <= n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    const rr = r * (1 + 0.07 * Math.sin(a * 5 + 1) + 0.05 * Math.sin(a * 9) + (i < n ? between(-0.015, 0.015) : 0));
+    const x = Math.cos(a) * rr, y = Math.sin(a) * rr;
+    i ? g.lineTo(x, y) : g.moveTo(x, y);
+  }
+  g.closePath();
+  const wax = g.createRadialGradient(-r * 0.35, -r * 0.4, r * 0.1, 0, 0, r * 1.15);
+  wax.addColorStop(0, '#d9412d');
+  wax.addColorStop(0.5, '#a32014');
+  wax.addColorStop(1, '#5e0f0a');
+  g.fillStyle = wax;
+  g.fill();
+  // the pressed field
+  g.beginPath();
+  g.arc(0, 0, r * 0.74, 0, 7);
+  const field = g.createRadialGradient(r * 0.25, r * 0.3, r * 0.1, 0, 0, r * 0.8);
+  field.addColorStop(0, '#b32a1b');
+  field.addColorStop(1, '#7c150d');
+  g.fillStyle = field;
+  g.fill();
+  g.lineWidth = r * 0.05;
+  g.strokeStyle = 'rgba(50,6,3,0.75)';
+  g.stroke();
+  g.beginPath();
+  g.arc(0, 0, r * 0.77, 0.6, 2.6);
+  g.strokeStyle = 'rgba(255,150,120,0.5)';
+  g.lineWidth = r * 0.03;
+  g.stroke();
+  // the device: a small quill, raised
+  const quillMark = (dx, dy, colour) => {
+    g.save();
+    g.translate(dx, dy);
+    g.rotate(-0.75);
+    g.fillStyle = colour;
+    g.beginPath();
+    g.moveTo(-r * 0.5, 0);
+    g.quadraticCurveTo(-r * 0.05, -r * 0.34, r * 0.52, -r * 0.04);
+    g.quadraticCurveTo(-r * 0.02, r * 0.2, -r * 0.5, 0);
+    g.fill();
+    g.fillRect(-r * 0.62, -r * 0.018, r * 0.2, r * 0.036);
+    g.restore();
+  };
+  quillMark(r * 0.03, r * 0.04, 'rgba(50,6,3,0.7)');
+  quillMark(0, 0, '#c93a28');
+  // a highlight
+  g.beginPath();
+  g.ellipse(-r * 0.52, -r * 0.62, r * 0.26, r * 0.1, -0.7, 0, 7);
+  g.fillStyle = 'rgba(255,200,170,0.4)';
+  g.filter = 'blur(6px)';
+  g.fill();
+  g.restore();
+}
+seal(640, 690, 178);
+
+// the quill, nib on the last line, feather out to the upper right
+g.save();
+g.translate(545, 470);
+g.rotate(-0.86);
+g.scale(0.86, 0.86);
+g.save();
+g.translate(-10, 34);
+g.filter = 'blur(14px)';
+g.fillStyle = 'rgba(30,12,2,0.5)';
+g.beginPath();
+g.ellipse(250, 0, 250, 40, 0, 0, 7);
+g.fill();
+g.restore();
+const vane = g.createLinearGradient(0, -80, 0, 80);
+vane.addColorStop(0, '#fff6e2');
+vane.addColorStop(0.5, '#e9d6b0');
+vane.addColorStop(1, '#b89868');
+g.fillStyle = vane;
+g.beginPath();
+g.moveTo(120, 0);
+g.bezierCurveTo(200, -105, 430, -110, 560, -22);
+g.bezierCurveTo(470, 4, 430, 50, 300, 62);
+g.bezierCurveTo(220, 66, 160, 40, 120, 0);
+g.fill();
+g.strokeStyle = 'rgba(120,90,50,0.55)';
+g.lineWidth = 4;
+for (let x = 170; x < 520; x += 34) { // barbs
+  g.beginPath();
+  g.moveTo(x, 0);
+  g.lineTo(x + 46, -60 + (x - 170) * 0.09);
+  g.moveTo(x, 0);
+  g.lineTo(x + 40, 44 - (x - 170) * 0.07);
+  g.stroke();
+}
+g.strokeStyle = '#8a6a3c'; // the shaft
+g.lineWidth = 13;
+g.lineCap = 'round';
+g.beginPath();
+g.moveTo(14, 0);
+g.lineTo(548, -18);
+g.stroke();
+g.fillStyle = '#3a2210'; // the nib
+g.beginPath();
+g.moveTo(-14, 0);
+g.lineTo(34, -11);
+g.lineTo(34, 11);
+g.closePath();
+g.fill();
+g.restore();
+
+g.restore(); // the tile's clip
+// the tile's edge
+tile();
+g.lineWidth = 6;
+g.strokeStyle = 'rgba(255,190,130,0.22)';
+g.stroke();
+</script>
