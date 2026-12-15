@@ -121,29 +121,31 @@ describe('letter bodies', () => {
 
   it('gives plain text, converted to UTF-8 whatever the charset', async () => {
     const ru = await body('Письмо из Новгорода');
-    assert.equal(ru.content.kind, 'text');
-    assert.match(ru.content.kind === 'text' ? ru.content.text : '', /Пишу тебе из Новгорода/);
+    assert.notEqual(ru.content.text, null);
+    assert.match((ru.content.text ?? ''), /Пишу тебе из Новгорода/);
     const he = await body('מכתב מירושלים');
-    assert.match(he.content.kind === 'text' ? he.content.text : '', /אני כותב לך מירושלים/);
-    assert.ok(he.content.kind === 'text' && !he.content.text.includes('\r'), 'line ends are \n only');
+    assert.match((he.content.text ?? ''), /אני כותב לך מירושלים/);
+    assert.ok(!(he.content.text ?? '\r').includes('\r'), 'line ends are \n only');
   });
 
-  it('prefers the plain part of an alternative', async () => {
+  it('gives both parts of an alternative', async () => {
     const alt = await body('Two ways of saying it');
-    assert.equal(alt.content.kind, 'text');
-    assert.match(alt.content.kind === 'text' ? alt.content.text : '', /PLAIN PART WINS/);
+    assert.notEqual(alt.content.text, null);
+    assert.match((alt.content.text ?? ''), /PLAIN PART WINS/);
+    assert.notEqual(alt.content.html, null, 'the HTML part comes too: the page decides which form shows');
   });
 
   it('gives the HTML exactly as sent when there is no plain part', async () => {
     const hostile = await body('Confirm your account');
-    assert.equal(hostile.content.kind, 'html');
-    assert.match(hostile.content.kind === 'html' ? hostile.content.html : '', /<img src="http:\/\/127\.0\.0\.1:\d+\/pixel\.gif"/);
+    assert.equal(hostile.content.text, null);
+    assert.notEqual(hostile.content.html, null);
+    assert.match((hostile.content.html ?? ''), /<img src="http:\/\/127\.0\.0\.1:\d+\/pixel\.gif"/);
   });
 
   it('cuts a long letter at 512 kB and says so', async () => {
     const long = await body('A very long letter');
-    assert.equal(long.truncated, true);
-    const text = long.content.kind === 'text' ? long.content.text : '';
+    assert.equal(long.truncated.text, true);
+    const text = (long.content.text ?? '');
     assert.ok(Buffer.byteLength(text) <= 512 * 1024 && Buffer.byteLength(text) > 500 * 1024);
     assert.ok(!text.endsWith('\uFFFD'));
   });
@@ -151,7 +153,7 @@ describe('letter bodies', () => {
   it('names an attachment without downloading it', async () => {
     const report = await body('The quarterly report');
     assert.deepEqual(report.attachments, [{ part: '2', name: 'report.pdf', type: 'application/pdf', bytes: 2999 }]);
-    assert.match(report.content.kind === 'text' ? report.content.text : '', /The report is enclosed/);
+    assert.match((report.content.text ?? ''), /The report is enclosed/);
   });
 
   it('reports a letter that is gone', async () => {
@@ -172,7 +174,7 @@ describe('files with letters', () => {
   after(() => session.close());
   const files = async (subject: string) => {
     const b = await session.run((c) => readBody(c, 'INBOX', bySubject(inbox, subject)));
-    return { names: b.attachments.map((a) => a.name), pictures: b.pictures.map((p) => p.name), body: b.content.kind === 'text' ? b.content.text : '', b };
+    return { names: b.attachments.map((a) => a.name), pictures: b.pictures.map((p) => p.name), body: (b.content.text ?? ''), b };
   };
   const fixture = (name: string) => readFileSync(path.join(import.meta.dirname, '../../tools/mail-test/fixtures/files', name));
   const save = (subject: string, part: string, dir: string) =>
@@ -336,7 +338,7 @@ describe('moving a letter', () => {
     assert.ok(!subjectsIn(t.server(), 'INBOX').includes('The lamp oil has arrived'));
     assert.ok(subjectsIn(t.server(), 'Archive').includes('The lamp oil has arrived'));
     const body = await session.run((c) => readBody(c, 'Archive', moved));
-    assert.match(body.content.kind === 'text' ? body.content.text : '', /lamp oil/i);
+    assert.match((body.content.text ?? ''), /lamp oil/i);
   });
 
   it('reads, marks read and fetches a picture of a kept letter', async () => {

@@ -136,8 +136,7 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
     if (!shown) return;
     if (kind === 'all' && !hasOthers(shown.letter, shown.body, host.own())) return;
     const { content } = shown.body;
-    const text =
-      content.kind === 'text' ? content.text : content.kind === 'html' ? (box.querySelector<HTMLElement>('.body')?.innerText ?? '') : '';
+    const text = content.text ?? (content.html !== null ? (box.querySelector<HTMLElement>('.body')?.innerText ?? '') : '');
     host.answer(kind, shown.letter, shown.body, text);
   }
   const showAnswers = () => {
@@ -174,10 +173,10 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
     offer.hidden = true;
     const text = el('div', 'body');
     let found: FoundPicture[] = [];
-    if (content.kind === 'text') {
+    if (content.text !== null) {
       text.classList.add('plain');
       text.append(plainText(content.text));
-    } else if (content.kind === 'html') {
+    } else if (content.html !== null) {
       const sanitised = sanitiseHtml(content.html);
       text.append(sanitised.fragment);
       found = sanitised.pictures;
@@ -187,7 +186,7 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
     const line = el('p', 'aside picture-line');
     line.hidden = true;
     place.append(offer, text, after, line);
-    if (truncated) place.append(el('p', 'aside', 'This letter is longer than Scriptorium shows.'));
+    if (content.text !== null ? truncated.text : truncated.html) place.append(el('p', 'aside', 'This letter is longer than Scriptorium shows.'));
     const files = host.files.section(letter, attachments);
     if (files) place.append(files);
     host.pictures.show({

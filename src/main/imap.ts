@@ -333,7 +333,7 @@ export async function moveLetter(client: ImapFlow, from: string, ref: LetterRef,
   });
 }
 
-/** The text of one letter, never the whole message. Plain text wins when it says anything. */
+/** The text of one letter, never the whole message: its plain part and its HTML part, each when it has one. */
 export async function readBody(client: ImapFlow, path: string, ref: LetterRef): Promise<LetterBody> {
   return withBox(client, path, async () => {
     if (String(client.mailbox && client.mailbox.uidValidity) !== ref.uidValidity) throw new MailFailure('letter-gone');
@@ -341,15 +341,14 @@ export async function readBody(client: ImapFlow, path: string, ref: LetterRef): 
     if (!message || !message.bodyStructure) throw new MailFailure('letter-gone');
     const parts = walk(message.bodyStructure);
     const base = { ref, attachments: parts.attachments, pictures: parts.pictures, heading: headingOf(message.envelope, message.headers) };
-    if (parts.plain !== null) {
-      const plain = await downloadText(client, ref.uid, parts.plain);
-      if (/\S/.test(plain.text)) return { ...base, content: { kind: 'text', text: plain.text }, truncated: plain.truncated };
-    }
-    if (parts.html !== null) {
-      const html = await downloadText(client, ref.uid, parts.html);
-      return { ...base, content: { kind: 'html', html: html.text }, truncated: html.truncated };
-    }
-    return { ...base, content: { kind: 'empty' }, truncated: false };
+    const plain = parts.plain === null ? null : await downloadText(client, ref.uid, parts.plain);
+    const html = parts.html === null ? null : await downloadText(client, ref.uid, parts.html);
+    const said = plain && /\S/.test(plain.text) ? plain : null;
+    return {
+      ...base,
+      content: { text: said?.text ?? null, html: html?.text ?? null },
+      truncated: { text: said?.truncated ?? false, html: html?.truncated ?? false },
+    };
   });
 }
 

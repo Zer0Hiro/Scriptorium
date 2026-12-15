@@ -162,9 +162,12 @@ export interface LetterHeading {
 
 export interface LetterBody {
   ref: LetterRef;
-  /** `html` is exactly what the server sent. The renderer must sanitise it before it touches the DOM. */
-  content: { kind: 'text'; text: string } | { kind: 'html'; html: string } | { kind: 'empty' };
-  truncated: boolean;
+  /**
+   * Each part as the server sent it, or null when the letter has none. A plain part of white space is
+   * null. `html` must be sanitised before it touches the DOM: the renderer decides which form shows.
+   */
+  content: { text: string | null; html: string | null };
+  truncated: { text: boolean; html: boolean };
   attachments: Attachment[];
   pictures: PicturePart[];
   heading: LetterHeading;

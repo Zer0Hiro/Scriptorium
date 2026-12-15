@@ -19,8 +19,8 @@ const letter: LetterSummary = {
 };
 const body: LetterBody = {
   ref: { box: 'inbox', uidValidity: '1', uid: 7 },
-  content: { kind: 'text', text: 'Come at seven.\n> earlier\nשלום' },
-  truncated: false,
+  content: { text: 'Come at seven.\n> earlier\nשלום', html: null },
+  truncated: { text: false, html: false },
   attachments: [],
   pictures: [],
   heading: {

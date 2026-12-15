@@ -106,20 +106,21 @@ describe('picture letters over IMAP', () => {
 
   it('pictures-attached: two pictures and the PDF', async () => {
     const b = await body('The valley and the chart');
-    assert.equal(b.content.kind, 'text');
+    assert.notEqual(b.content.text, null);
     assert.deepEqual(names(b), ['landscape.jpg', 'chart.png']);
     assert.deepEqual(b.attachments.map((a) => a.name), ['report.pdf']);
   });
 
   it('pictures-plain-related: the plain words and the portrait', async () => {
     const b = await body('A portrait, said plainly');
-    assert.match(b.content.kind === 'text' ? b.content.text : '', /PLAIN WORDS/);
+    assert.match((b.content.text ?? ''), /PLAIN WORDS/);
     assert.deepEqual(b.pictures.map((p) => [p.name, p.cid]), [['portrait.jpg', 'plain-portrait@scriptorium.test']]);
   });
 
   it('pictures-inline-html: the HTML, three pictures by cid and one by nothing', async () => {
     const b = await body('Pictures between the words');
-    assert.equal(b.content.kind, 'html');
+    assert.equal(b.content.text, null);
+    assert.notEqual(b.content.html, null);
     assert.deepEqual(b.pictures.map((p) => [p.name, p.cid]), [
       ['portrait.jpg', 'portrait@scriptorium.test'],
       ['night.jpg', 'night@scriptorium.test'],
@@ -130,7 +131,8 @@ describe('picture letters over IMAP', () => {
 
   it('pictures-remote: HTML with no parts', async () => {
     const b = await body('Our autumn catalogue');
-    assert.equal(b.content.kind, 'html');
+    assert.equal(b.content.text, null);
+    assert.notEqual(b.content.html, null);
     assert.deepEqual(b.pictures, []);
   });
 
