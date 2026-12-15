@@ -2,7 +2,12 @@
   "name": "scriptorium",
   "productName": "Scriptorium",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.7.0",
+  "description": "An email client staged as a medieval writing desk.",
+  "author": "Scriptorium",
+  "homepage": "https://scriptorium.invalid/",
+  "license": "UNLICENSED",
+  "desktopName": "scriptorium.desktop",
   "type": "module",
   "main": "dist-electron/main.js",
   "scripts": {
@@ -21,20 +26,20 @@
     "audio:check": "node tools/audio/check-browser.mjs"
   },
   "dependencies": {
-    "@fontsource/caveat": "^5.3.1",
-    "@fontsource/gveret-levin": "^5.3.1",
-    "dompurify": "^3.5.1",
     "fast-xml-parser": "^5.12.1",
     "imapflow": "^2.12.4",
-    "nodemailer": "^10.6.7",
-    "three": "^0.187.0"
+    "nodemailer": "^10.6.7"
   },
   "devDependencies": {
+    "@fontsource/caveat": "^5.3.1",
+    "@fontsource/gveret-levin": "^5.3.1",
     "@types/node": "^26.6.12",
     "@types/three": "^0.187.0",
+    "dompurify": "^3.5.1",
     "electron": "^45.7.0",
     "hoodiecrow-imap": "^3.3.1",
     "smtp-server": "^3.21.12",
+    "three": "^0.187.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.2"
   }
