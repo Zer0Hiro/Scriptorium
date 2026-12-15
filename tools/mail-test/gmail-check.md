@@ -23,7 +23,7 @@ It also settles three facts that no test can measure without a real account. Wri
 2. Start the app.
 
    ```
-   cd ~/Projects/Scriptorium
+   cd Scriptorium   # the project folder
    npm run dev
    ```
 

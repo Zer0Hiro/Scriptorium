@@ -3391,7 +3391,7 @@ Words: an **attachment** is a file that came with a letter. An **enclosure** is 
 | `shell.openPath` | Returns `''` for a PDF, which opened in the PDF viewer. It also returns `''` for a file that does not exist, and for a file of an unknown type, which opened the web browser with a question. So its answer says nothing. | Measured |
 | `shell.showItemInFolder` | Opened the file manager on the folder. | Measured |
 | What this machine opens by itself | `.jar` goes to Java. `.html` goes to the browser. `.desktop` and `.sh` go to the editor. An ELF binary, a zip and an AppImage have no handler. | Read: `xdg-mime query default` |
-| `app.getPath('downloads')` | `/home/zero/Downloads`, from `XDG_DOWNLOAD_DIR`. | Measured |
+| `app.getPath('downloads')` | `~/Downloads`, from `XDG_DOWNLOAD_DIR`. | Measured |
 | `open(path, 'wx')` | `EEXIST` for a file that is there and for a dangling symbolic link with that name. A new file had mode `0600`. | Measured |
 | Sizes the big providers take | Gmail announces `SIZE 35882577`, iCloud `28319744`, Yahoo `41697280`, Fastmail `71000000`. | Measured in step 4 |
 | What Gmail does with a program in a letter | It refuses the message with a `552 5.7.0` answer, also when the program is inside an archive. | From memory |
@@ -3936,7 +3936,7 @@ electronFuses:
 - `tools/licenses.mjs` writes that file: for imapflow, nodemailer, fast-xml-parser and each package they need, and for three, DOMPurify, Caveat and Gveret Levin, the name, the version and the text of its licence file from `node_modules`. It fails when a package has no licence file, so a new dependency cannot ship without one.
 - `default_app.asar` stays in `resources/` because the whole of `node_modules/electron/dist` is copied. With `onlyLoadAppFromAsar` nothing loads it.
 
-**The owner's metadata.** The packages carry a maintainer, an author and a homepage, and electron-builder refuses to build without them (measured). The values above name no person: `Scriptorium` as the author, an address and a homepage under `.invalid`, which is reserved and reaches nobody, and `"license": "UNLICENSED"`. They are right for a package that stays on the owner's machines. Before a package goes to anyone else, the owner puts in a real name, a real address and a real homepage. See "Open decisions".
+**The owner's metadata.** The packages carry a maintainer, an author and a homepage, and electron-builder refuses to build without them (measured). The values above name no person: `Scriptorium` as the author, an address and a homepage under `.invalid`, which is reserved and reaches nobody, and the MIT licence. They are right for a package that stays on the owner's machines. Before a package goes to anyone else, the owner puts in a real name, a real address and a real homepage. See "Open decisions".
 
 ### Changes in the main process
 

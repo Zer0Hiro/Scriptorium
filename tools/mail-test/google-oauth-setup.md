@@ -58,7 +58,7 @@ Do not enable the Gmail API. IMAP is not expected to need it. Part 3 step 3 says
 
 ## Part 2: give Scriptorium the client
 
-1. Make the file `~/Projects/Scriptorium/.env.local` with these two lines and your two values.
+1. Make the file `.env.local` in the project folder with these two lines and your two values.
 
    ```
    SCRIPTORIUM_GOOGLE_CLIENT_ID=1234567890-abcdefg.apps.googleusercontent.com
@@ -68,7 +68,7 @@ Do not enable the Gmail API. IMAP is not expected to need it. Part 3 step 3 says
 2. Check that git does not see the file.
 
    ```
-   cd ~/Projects/Scriptorium
+   cd Scriptorium   # the project folder
    git status --short .env.local
    ```
 
@@ -81,7 +81,7 @@ Run the app with your normal profile. Do not set `SCRIPTORIUM_USER_DATA` or `SCR
 1. Start the app and write your Gmail address on the sheet.
 
    ```
-   cd ~/Projects/Scriptorium
+   cd Scriptorium   # the project folder
    npm run dev
    ```
 

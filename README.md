@@ -71,4 +71,4 @@ npm run dist         # pacman package, AppImage and deb, in release/
 
 ## Licence
 
-No licence has been chosen, and `package.json` says `UNLICENSED`. `tools/licenses.mjs` collects third-party licences into `build/THIRD-PARTY-LICENSES.txt` when a package is built. The scripts in `tools/` generate all of the app's art and audio. The painting in `docs/` belongs to its unknown artist.
+Scriptorium is under the MIT licence: see `LICENSE`. The painting in `docs/` is not covered by it. `tools/licenses.mjs` collects third-party licences into `build/THIRD-PARTY-LICENSES.txt` when a package is built. The scripts in `tools/` generate all of the app's art and audio. The painting belongs to its unknown artist.
