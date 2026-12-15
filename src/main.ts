@@ -14,6 +14,7 @@ import { createQuill } from './quill';
 import { createDeskObjects } from './objects';
 import { createCeremony } from './delivery';
 import { createCarry } from './carry';
+import { createParticles } from './particles';
 import { createStatus, mountDesk } from './desk';
 import { createSound } from './sound';
 import { mountSoundbar } from './soundbar';
@@ -61,8 +62,12 @@ async function boot(): Promise<void> {
   const pilePan = () => 0.35 * screenX(stage.letters.getWorldPosition(new THREE.Vector3()));
   const ceremony = createCeremony({ stage, play: sound.play, pilePan, reducedMotion: () => reduced.matches });
   const objectPan = (object: THREE.Object3D) => 0.35 * Math.max(-1, Math.min(1, screenX(new THREE.Box3().setFromObject(object).getCenter(new THREE.Vector3()))));
+  const textAt = stage.textArea.getWorldPosition(new THREE.Vector3());
+  const { width: textWidth, height: textHeight } = stage.textArea.userData as { width: number; height: number };
+  const particles = createParticles(stage.renderer, stage.scene, new THREE.Vector4(textAt.x, textAt.z, textWidth / 2, textHeight / 2));
   const carry = createCarry({
     stage,
+    particles,
     reducedMotion: () => reduced.matches,
     play: (name, where) => sound.play(name, where === 'pile' ? pilePan() : objectPan(where === 'coffer' ? stage.model.coffer : stage.model.brazier)),
   });
@@ -166,6 +171,7 @@ async function boot(): Promise<void> {
     stage.parallax.update(dt, now);
     quill.update(dt, now, editor.caret);
     desk.update(dt, now);
+    particles.update(now);
     stage.render();
     editor.afterRender(now);
     if (import.meta.env.DEV) {
@@ -206,6 +212,8 @@ async function boot(): Promise<void> {
         },
         mail: mail.dev,
         files: mail.filesDev,
+        carry,
+        particles,
         courier: Object.assign(mail.arrivals.dev, {
           hide: (seconds: number) => window.scriptoriumDev?.hide(seconds),
         }),

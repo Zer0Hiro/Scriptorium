@@ -2,6 +2,8 @@
 // the coffer's lid and the brazier's coals. It only shows a move: the lists on the page have changed
 // before it starts. Advanced in the frame loop; nothing waits for it.
 import * as THREE from 'three';
+import { BURN_MS, BURN_TAG, createBurnLetter } from './burn';
+import type { Particles } from './particles';
 import { need, type Stage } from './scene';
 import type { Box } from './shared/ipc';
 import type { SoundName } from './sound';
@@ -13,11 +15,8 @@ const LID_MS = 300;
 const COALS_RISE_MS = 400;
 const COALS_FALL_MS = { back: 800, burnt: 1200 } as const;
 const TIP_MS = 300;
-const BURN_MS = 1500;
-const BURNT = new THREE.Color('#140b06');
-const BURN_GLOW = new THREE.Color('#ff5a1e');
-const BURN_EMISSIVE = 1.2;
-const BURN_SHRINK = 0.35;
+/** The fire's light on the coals: up at once, then steady while the sheet burns, then down. */
+const FIRE = { upMs: 120, steady: 0.55, steadyMs: 1500, downMs: 900 } as const;
 /** Between the pile and the brazier the letter bends round the lamp through here (world). */
 const ROUND_THE_LAMP = new THREE.Vector3(-0.19, 0.12, 0.02);
 /** To or from the coffer it crosses the page this high. */
@@ -54,6 +53,8 @@ interface Flight {
 }
 interface Burn {
   readonly at: number;
+  /** The sheet lies on the coals and its flames and ash are on their way. */
+  readonly caught: boolean;
 }
 
 export interface Carry {
@@ -80,6 +81,7 @@ export interface Carry {
 
 export interface CarryEnv {
   readonly stage: Stage;
+  readonly particles: Particles;
   readonly play: (name: SoundName, where: 'coffer' | 'brazier' | 'pile') => void;
   readonly reducedMotion: () => boolean;
 }
@@ -89,13 +91,14 @@ const smooth = (t: number) => t * t * (3 - 2 * t);
 const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
 const valueAt = (t: Tween | null, now: number, rest = 0) => (t ? t.from + (t.to - t.from) * smooth(clamp01((now - t.at) / t.ms)) : rest);
 
-export function createCarry({ stage, play, reducedMotion }: CarryEnv): Carry {
+export function createCarry({ stage, particles, play, reducedMotion }: CarryEnv): Carry {
   const coffer = stage.model.coffer;
   const brazier = stage.model.brazier;
   const embers = need(brazier, 'embers');
 
+  // one letter, cut and compiled now, shown whenever a letter is carried
+  const burning = createBurnLetter(stage.newLetter(), stage.renderer, stage.scene, stage.camera);
   let letter: THREE.Object3D | null = null;
-  let materials: THREE.MeshStandardMaterial[] = [];
   let flight: Flight | null = null;
   let burn: Burn | null = null;
   let lid: Tween | null = null;
@@ -139,25 +142,18 @@ export function createCarry({ stage, play, reducedMotion }: CarryEnv): Carry {
 
   const ensureLetter = () => {
     if (letter) return letter;
-    const made = stage.newLetter();
-    // a material of its own, made with the letter, so burning it costs no hitch later
-    materials = [];
-    made.traverse((o) => {
-      if (!(o instanceof THREE.Mesh)) return;
-      const own = (o.material as THREE.MeshStandardMaterial).clone();
-      o.material = own;
-      materials.push(own);
-    });
-    stage.scene.add(made);
-    letter = made;
-    return made;
+    stage.scene.add(burning.object);
+    letter = burning.object;
+    return letter;
   };
 
   const remove = () => {
     if (!letter) return;
     letter.removeFromParent();
-    for (const m of materials) m.dispose();
-    materials = [];
+    burning.burnt(-1);
+    letter.traverse((o) => {
+      o.castShadow = o instanceof THREE.Mesh;
+    });
     letter = null;
     flight = null;
     burn = null;
@@ -222,16 +218,18 @@ export function createCarry({ stage, play, reducedMotion }: CarryEnv): Carry {
       letter.quaternion.copy(rim.quaternion).slerp(new THREE.Quaternion(), e);
       return;
     }
-    const t = clamp01((ms - TIP_MS) / BURN_MS);
     letter.position.copy(coalsAt);
     letter.quaternion.identity();
-    letter.scale.setScalar(1 - (1 - BURN_SHRINK) * smooth(t));
-    for (const m of materials) {
-      m.color.setRGB(1, 1, 1).lerp(BURNT, smooth(Math.min(1, t * 1.5)));
-      m.emissive.copy(BURN_GLOW);
-      m.emissiveIntensity = BURN_EMISSIVE * Math.sin(Math.PI * t);
+    if (!burn.caught) {
+      burn = { ...burn, caught: true };
+      // the holes the fire eats are not in the shadow map, so the sheet stops casting as it catches
+      letter.traverse((o) => {
+        o.castShadow = false;
+      });
+      burning.smoke(particles, coalsAt, burn.at + TIP_MS);
     }
-    if (t >= 1) remove();
+    burning.burnt((ms - TIP_MS) / 1000);
+    if (ms - TIP_MS >= BURN_MS) remove();
   };
 
   const playDue = (now: number, all = false) => {
@@ -249,7 +247,12 @@ export function createCarry({ stage, play, reducedMotion }: CarryEnv): Carry {
       if (then === 'gone') remove();
       else put(to);
     }
-    if (burn) remove();
+    if (burn) {
+      particles.clear(BURN_TAG);
+      remove();
+      // the fire is out: its light on the coals goes down from here
+      flareAt = Math.min(flareAt, now - FIRE.steadyMs);
+    }
     if (lid) lid = { ...lid, at: now - lid.ms };
     if (coals) coals = { ...coals, at: now - coals.ms };
   };
@@ -289,7 +292,7 @@ export function createCarry({ stage, play, reducedMotion }: CarryEnv): Carry {
       flareAt = now;
       coals = { from: valueAt(coals, now, 0), to: 0, at: now, ms: COALS_FALL_MS.burnt };
       if (reducedMotion() || !letter) remove();
-      else burn = { at: now };
+      else burn = { at: now, caught: false };
     },
     back: (from, to, now) => {
       skip();
@@ -322,6 +325,7 @@ export function createCarry({ stage, play, reducedMotion }: CarryEnv): Carry {
     },
     drop: () => {
       cues = [];
+      if (burn) particles.clear(BURN_TAG);
       remove();
       lid = null;
       coals = null;
@@ -335,8 +339,15 @@ export function createCarry({ stage, play, reducedMotion }: CarryEnv): Carry {
     lid: (now) => valueAt(lid, now),
     coals: (now) => {
       const ms = now - flareAt;
-      // the step 2 flare: up in 120 ms, down over 800 ms
-      const flare = ms < 0 ? 0 : ms < 120 ? smooth(ms / 120) : ms < 920 ? 1 - smooth((ms - 120) / 800) : 0;
+      const { upMs, steady, steadyMs, downMs } = FIRE;
+      const flare =
+        ms < 0 || !Number.isFinite(ms)
+          ? 0
+          : ms < upMs
+            ? smooth(ms / upMs)
+            : ms < steadyMs
+              ? steady + (1 - steady) * (1 - smooth(clamp01((ms - upMs) / 500)))
+              : steady * (1 - smooth(clamp01((ms - steadyMs) / downMs)));
       return { level: valueAt(coals, now), flare };
     },
     busy: () => letter !== null,
