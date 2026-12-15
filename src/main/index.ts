@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEV_BLOCKED, DEV_FLAG, DEV_HIDE, DEV_PICK, DEV_REMOTE_FETCHES } from '../shared/ipc.ts';
+import { DEV_BLOCKED, DEV_DROP, DEV_FLAG, DEV_HIDE, DEV_PICK, DEV_REMOTE_FETCHES } from '../shared/ipc.ts';
 import { registerMailHandlers, type MailHandlers } from './handlers.ts';
 import { kicksFor, type Reading } from './tick.ts';
 
@@ -210,6 +210,19 @@ function start(): void {
       if (!fromOurPage(e.senderFrame?.url) || typeof seconds !== 'number' || !(seconds > 0 && seconds <= 3600)) return;
       win.hide();
       setTimeout(() => win.show(), seconds * 1000);
+    });
+    // the checks cannot drag from a file manager: the debugger drops the files on the middle of the window
+    ipcMain.handle(DEV_DROP, async (e, paths: unknown) => {
+      if (!fromOurPage(e.senderFrame?.url) || !Array.isArray(paths) || !paths.every((p) => typeof p === 'string')) return;
+      const debug = win.webContents.debugger;
+      debug.attach('1.3');
+      try {
+        const [width, height] = win.getContentSize();
+        const at = { x: Math.round(width! / 2), y: Math.round(height! / 2), data: { items: [], files: paths, dragOperationsMask: 1 }, modifiers: 0 };
+        for (const type of ['dragEnter', 'dragOver', 'drop']) await debug.sendCommand('Input.dispatchDragEvent', { type, ...at });
+      } finally {
+        debug.detach();
+      }
     });
   }
   // tools/dev.mjs asks for a reload when the preload is rebuilt

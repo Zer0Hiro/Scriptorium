@@ -1,5 +1,6 @@
-// The files of the letter being written: the heading's Files line, the Enclose button, and the
-// sentences for what was enclosed and what was left out. Main holds the bytes; the page gets names.
+// The files of the letter being written: the heading's Files line, the Enclose button, a drop on the
+// window, a pasted file, and the sentences for what was enclosed and what was left out. Main holds the bytes; the page gets names.
+import type { Say } from './desk';
 import { size } from './files';
 import type { Papers } from './papers';
 import { ENCLOSURES_MAX } from './shared/address';
@@ -9,9 +10,12 @@ import type { SoundName } from './sound';
 export interface EnclosingHost {
   readonly mail: MailApi;
   readonly papers: () => Papers;
-  readonly say: (text: string) => void;
+  readonly say: Say;
   readonly play: (name: SoundName) => void;
   readonly failed: () => void;
+  readonly signedIn: () => boolean;
+  /** Whether the draft lies on the page, rather than a letter, the list or the sheet. */
+  readonly onDraft: () => boolean;
 }
 
 export interface Enclosing {
@@ -97,13 +101,104 @@ export function mountEnclosing(host: EnclosingHost): Enclosing {
       return;
     }
     const known = new Set(before.map((e) => e.id));
-    const added = result.value.paper.enclosures.filter((e) => !known.has(e.id));
-    const carried = result.value.paper.enclosures.reduce((n, e) => n + e.bytes, 0);
-    const sentence = enclosedSentence(added, result.value.left, carried);
+    tell(result.value.paper.enclosures.filter((e) => !known.has(e.id)), result.value.left, result.value.paper.enclosures);
+  };
+
+  /** One sentence and one sound for a whole enclosing, however many files were in it. */
+  const tell = (added: readonly Enclosure[], left: readonly LeftOut[], now: readonly Enclosure[]) => {
+    const sentence = enclosedSentence(added, left, now.reduce((n, e) => n + e.bytes, 0));
     if (sentence) host.say(sentence);
     if (added.length > 0) host.play('letter-lay');
-    if (result.value.left.length > 0) host.failed();
+    if (left.length > 0) host.failed();
   };
+
+  /**
+   * Files a drop or a paste gave the page, one at a time. A file over the room left is not read, and
+   * one that cannot be read is a folder.
+   */
+  const encloseFiles = async (files: readonly File[]) => {
+    const papers = host.papers();
+    const before = papers.files();
+    const added: Enclosure[] = [];
+    const left: LeftOut[] = [];
+    let now = before;
+    for (const file of files) {
+      if (now.length >= ENCLOSURES_MAX.files) {
+        left.push({ name: file.name, why: 'too-many' });
+        continue;
+      }
+      if (file.size > ENCLOSURES_MAX.bytes - now.reduce((n, e) => n + e.bytes, 0)) {
+        left.push({ name: file.name, why: 'too-large', bytes: file.size });
+        continue;
+      }
+      let data: Uint8Array;
+      try {
+        data = new Uint8Array(await file.arrayBuffer());
+      } catch {
+        left.push({ name: file.name, why: 'not-a-file' });
+        continue;
+      }
+      const result = await papers.enclose((id) => host.mail.encloseBytes(id, file.name, data));
+      if (!result) return report(null, before);
+      if (!result.ok) {
+        if (result.error.kind !== 'cancelled') left.push({ name: file.name, why: 'unreadable' });
+        continue;
+      }
+      const known = new Set(now.map((e) => e.id));
+      added.push(...result.value.paper.enclosures.filter((e) => !known.has(e.id)));
+      left.push(...result.value.left);
+      now = result.value.paper.enclosures;
+    }
+    tell(added, left, now);
+  };
+
+  /** Why a drop cannot go on the page now, or null when it can. */
+  const refusal = () => (!host.signedIn() ? 'Sign in before you enclose a file.' : !host.onDraft() ? 'Go back to your letter first.' : null);
+  const hasFiles = (e: DragEvent) => e.dataTransfer?.types.includes('Files') ?? false;
+  let dragging = false;
+  const release = () => {
+    if (dragging) host.say('', 1);
+    dragging = false;
+  };
+  window.addEventListener('dragover', (e) => {
+    if (!hasFiles(e)) return; // text dropped into the editor is the browser's business
+    e.preventDefault();
+    const refused = refusal();
+    e.dataTransfer!.dropEffect = refused ? 'none' : 'copy';
+    if (dragging) return;
+    dragging = true;
+    // with 'none' Chromium sends no drop: the refusal is said while the file hangs over the window
+    const n = e.dataTransfer!.items.length;
+    host.say(refused ?? (n === 1 ? 'Let go to enclose the file.' : `Let go to enclose ${n} files.`), true);
+  });
+  window.addEventListener('dragleave', (e) => {
+    if (e.relatedTarget === null) release();
+  });
+  window.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    release();
+    const refused = refusal();
+    if (refused) {
+      host.say(refused);
+      host.failed();
+      return;
+    }
+    void encloseFiles([...e.dataTransfer!.files]);
+  });
+  // a pasted file or screenshot; a paste that has text is the editor's
+  document.getElementById('draft')!.addEventListener(
+    'paste',
+    (e) => {
+      const data = e.clipboardData;
+      if (!data || data.files.length === 0 || data.types.includes('text/plain')) return;
+      e.preventDefault();
+      const refused = refusal();
+      if (refused) return host.say(refused);
+      void encloseFiles([...data.files]);
+    },
+    true,
+  );
 
   const takeOff = async (file: Enclosure) => {
     const result = await host.papers().unenclose(file.id);

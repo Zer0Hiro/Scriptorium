@@ -335,5 +335,7 @@ export const DEV_REMOTE_FETCHES = 'dev:remote-fetches';
 export const DEV_HIDE = 'dev:hide';
 /** Dev builds only: the next file chooser takes these paths and shows no window. */
 export const DEV_PICK = 'dev:pick';
+/** Dev builds only: drops these files on the middle of the window, through the debugger. */
+export const DEV_DROP = 'dev:drop';
 /** Passed to the renderer process in dev, so the preload exposes `window.scriptoriumDev`. */
 export const DEV_FLAG = '--scriptorium-dev';

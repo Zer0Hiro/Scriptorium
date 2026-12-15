@@ -26,7 +26,7 @@ import type { SoundName } from './sound';
 declare global {
   interface Window {
     mail?: MailApi;
-    scriptoriumDev?: { blocked(): Promise<number>; remoteFetches(): Promise<number>; hide(seconds: number): Promise<void> };
+    scriptoriumDev?: { blocked(): Promise<number>; remoteFetches(): Promise<number>; hide(seconds: number): Promise<void>; pick(paths: string[]): Promise<void>; drop(paths: string[]): Promise<void> };
   }
 }
 
@@ -230,7 +230,15 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     },
   });
 
-  const enclosing = mountEnclosing({ mail, papers: () => papers, say: env.say, play: (name) => env.play(name), failed });
+  const enclosing = mountEnclosing({
+    mail,
+    papers: () => papers,
+    say: env.say,
+    play: (name) => env.play(name),
+    failed,
+    signedIn: () => account !== null && !account.needsSignIn,
+    onDraft: () => env.page.view() === 'draft',
+  });
   const papers: Papers = mountPapers({
     mail,
     heading: env.heading,
