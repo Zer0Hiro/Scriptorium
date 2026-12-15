@@ -6,6 +6,8 @@
 //   npm run mail:knock -- --old      dated an hour back
 //   npm run mail:knock -- --seen     already read
 //   npm run mail:knock -- --from="<b>Eve</b> & co"   the sender's name
+//   npm run mail:knock -- --from-address=miriam@example.org   every letter from that address
+//   npm run mail:knock -- 2 --leaflet   newsletters: with List-Unsubscribe and List-Id
 //   npm run mail:knock -- --port=19993   another server (the Dovecot check)
 //   npm run mail:knock -- --read-newest     another device reads the newest unread letter
 //   npm run mail:knock -- --remove-newest   another device removes the newest letter for good
@@ -26,10 +28,14 @@ function nameHeader(name) {
   return /^[\w .'-]*$/.test(name) ? `"${name}"` : `=?UTF-8?B?${Buffer.from(name).toString('base64')}?=`;
 }
 
-function knockLetter(i, { from = null, date = new Date() } = {}) {
-  const [name, address] = SENDERS[i % SENDERS.length];
+function knockLetter(i, { from = null, fromAddress = null, leaflet = false, date = new Date() } = {}) {
+  const [name, address] = fromAddress
+    ? (SENDERS.find(([, a]) => a === fromAddress) ?? [fromAddress.split('@')[0], fromAddress])
+    : SENDERS[i % SENDERS.length];
+  const list = leaflet ? [`List-Id: News from ${name} <news.${address.split('@')[1]}>`, `List-Unsubscribe: <mailto:leave@${address.split('@')[1]}>`] : [];
   return [
     `From: ${nameHeader(from ?? name)} <${address}>`,
+    ...list,
     `To: ${USER.address}`,
     `Subject: A knock at ${date.toISOString().slice(11, 19)}, letter ${i + 1}`,
     `Date: ${date.toUTCString().replace('GMT', '+0000')}`,
@@ -48,6 +54,8 @@ const count = Math.max(1, Math.min(20, Number(args.find((a) => /^\d+$/.test(a)) 
 const old = args.includes('--old');
 const seen = args.includes('--seen');
 const from = option('from');
+const fromAddress = option('from-address');
+const leaflet = args.includes('--leaflet');
 const port = Number(option('port') ?? 1993);
 
 const client = new ImapFlow({
@@ -81,9 +89,9 @@ try {
   } else {
     const date = new Date(Date.now() - (old ? 3600_000 : 0));
     for (let i = 0; i < count; i++) {
-      await client.append('INBOX', Buffer.from(knockLetter(i, { from, date })), seen ? ['\\Seen'] : [], date);
+      await client.append('INBOX', Buffer.from(knockLetter(i, { from, fromAddress, leaflet, date })), seen ? ['\\Seen'] : [], date);
     }
-    console.log(`Appended ${count} letter${count === 1 ? '' : 's'} to ${USER.address} on port ${port}${old ? ', dated an hour back' : ''}${seen ? ', read' : ''}.`);
+    console.log(`Appended ${count} letter${count === 1 ? '' : 's'} to ${USER.address} on port ${port}${old ? ', dated an hour back' : ''}${seen ? ', read' : ''}${leaflet ? ', as leaflets' : ''}.`);
   }
 } finally {
   await client.logout();

@@ -49,6 +49,9 @@ export interface ReadingHost {
   readonly own: () => string;
   /** Reply, reply to all, or forward: `text` is the letter as the page showed it. */
   readonly answer: (kind: Answer, letter: LetterSummary, body: LetterBody, text: string) => void;
+  /** Whether the letter's sender is on the important list, and putting it on or taking it off. */
+  readonly important: (letter: LetterSummary) => boolean;
+  readonly markImportant: (letter: LetterSummary, on: boolean) => void;
 }
 
 export interface Reading {
@@ -108,16 +111,23 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
   const reply = barButton('Reply', () => respond('reply'));
   const replyAll = barButton('Reply to all', () => respond('all'));
   const forward = barButton('Forward', () => respond('forward'));
+  const importantSender = barButton('Important sender', () => {
+    const letter = openLetter();
+    if (!letter || isOwn(letter)) return;
+    host.markImportant(letter, !host.important(letter));
+    showAnswers();
+  });
   const putBack = barButton('Put back on the pile', () => {
     const letter = openLetter();
     if (letter && letter.box !== 'inbox') host.putBack(letter);
   });
   const all = barButton('All letters', () => openList(state.kind === 'closed' ? 'inbox' : state.box));
-  bar.append(back, newer, counter, older, reply, replyAll, forward, putBack, all);
+  bar.append(back, newer, counter, older, reply, replyAll, forward, importantSender, putBack, all);
   const answers = [reply, replyAll, forward];
 
   /** The open letter and its body, when the body has come. */
   const openLetter = () => (state.kind === 'letter' ? state.letter : null);
+  const isOwn = (letter: LetterSummary) => letter.from.address.toLowerCase() === host.own().toLowerCase();
   /** Where the open letter is in its list: -1 once it has left it (another device moved it). */
   const indexOf = (letter: LetterSummary) => letters().findIndex((l) => key(l) === key(letter));
   const shownBody = (): { letter: LetterSummary; body: LetterBody } | null => {
@@ -139,6 +149,9 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
     for (const b of answers) b.disabled = !shown;
     replyAll.hidden = !shown || !hasOthers(shown.letter, shown.body, host.own());
     reply.hidden = forward.hidden = state.kind !== 'letter';
+    const letter = openLetter();
+    importantSender.hidden = !letter || isOwn(letter);
+    importantSender.ariaPressed = String(!!letter && host.important(letter));
     putBack.hidden = state.kind !== 'letter' || state.box === 'inbox';
   };
 
@@ -351,6 +364,7 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
       KeyR: () => respond('reply'),
       KeyA: () => respond('all'),
       KeyF: () => respond('forward'),
+      KeyI: () => importantSender.click(),
       KeyE: () => host.moveKey('kept'),
       Delete: () => host.moveKey('burned'),
       KeyZ: () => host.moveKey('back'),

@@ -5,7 +5,7 @@ import { mountArrivals, type Arrivals, type ArrivalsEnv } from './arrivals';
 import type { Carry } from './carry';
 import { mountKeeping } from './keeping';
 import { key, pileKind, type PileKind } from './courier';
-import { readDelivered, writeDelivered, type CustomsHolder } from './customs';
+import { readDelivered, withImportant, writeDelivered, type CustomsHolder } from './customs';
 import type { Ceremony } from './delivery';
 import type { Say } from './desk';
 import type { Heading } from './heading';
@@ -302,6 +302,12 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     },
     own: () => account?.address ?? '',
     answer: answerLetter,
+    important: (letter) => arrivals.important(letter),
+    markImportant: (letter, on) => {
+      const { address } = letter.from;
+      env.customs.set(withImportant(env.customs.get(), address, on));
+      env.say(on ? `A messenger will bring letters from ${address}.` : `Letters from ${address} come with the courier again.`);
+    },
     openLink: (href) => void mail.openLink(href),
     say: env.say,
     play: (name) => env.play(name),
@@ -577,6 +583,9 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
       return null;
     },
   };
+
+  // an important sender's letters are ribboned in the pile
+  env.customs.onChange(() => env.setPile(pileKinds()));
 
   // F5 and Ctrl+R look for letters and never reload the page
   addEventListener(
