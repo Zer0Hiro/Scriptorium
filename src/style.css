@@ -272,6 +272,39 @@ body.pointing {
   outline: 2px solid #ffd9a0;
 }
 
+/* a letter held for the coffer or the brazier: one button to take it back, above the reading bar */
+#held {
+  position: fixed;
+  left: 50%;
+  bottom: 104px;
+  transform: translateX(-50%);
+  font: 500 15px/1.35 system-ui, sans-serif;
+  color: #fbe9d0;
+}
+
+#held[hidden] {
+  display: none;
+}
+
+#held-back {
+  font: inherit;
+  color: inherit;
+  background: rgb(20 11 5 / 0.82);
+  border: 0;
+  border-radius: 4px;
+  padding: 4px 9px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+#held-back:focus-visible {
+  outline: 2px solid #ffd9a0;
+}
+
+#letter .note {
+  font-size: 40px;
+}
+
 #suggestions {
   margin: 0;
   padding: 2px 0;
@@ -589,6 +622,10 @@ body.pointing {
   margin: 0 0 20px;
   font: inherit;
   font-size: 64px;
+}
+
+#letter .more {
+  margin-top: 24px;
 }
 
 #letter .look {

@@ -147,6 +147,7 @@ export function summarise(m: FetchMessageObject, box: Box, uidValidity: string):
  */
 export async function readInbox(client: ImapFlow): Promise<Inbox & { mark: Mark }> {
   return withBox(client, 'INBOX', async () => {
+    await settle(client);
     const mailbox = client.mailbox;
     if (!mailbox) throw new MailFailure('no-inbox');
     const total = mailbox.exists;
@@ -234,6 +235,14 @@ async function downloadText(client: ImapFlow, uid: number, part: string): Promis
   return { text: text.replace(/\r\n?/g, '\n'), truncated };
 }
 
+/**
+ * A connection kept open between operations has not yet heard what other clients removed: the server
+ * tells it at its next command, and until then a FETCH can still return a removed letter. A NOOP first.
+ */
+async function settle(client: ImapFlow): Promise<void> {
+  await client.noop();
+}
+
 /** Makes the folder, or finds it there: safe to repeat. */
 export async function makeFolder(client: ImapFlow, path: string): Promise<void> {
   await client.mailboxCreate(path);
@@ -245,6 +254,7 @@ export async function makeFolder(client: ImapFlow, path: string): Promise<void> 
  */
 export async function readPage(client: ImapFlow, path: string, box: Box, before: LetterRef | null): Promise<Page> {
   return withBox(client, path, async () => {
+    await settle(client);
     const mailbox = client.mailbox;
     if (!mailbox) throw new MailFailure(path === 'INBOX' ? 'no-inbox' : 'no-folder');
     const total = mailbox.exists;

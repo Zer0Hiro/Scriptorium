@@ -58,6 +58,10 @@ export interface Stage {
   readonly letters: THREE.Group;
   /** Rebuilds the pile with this many letters, at most five. Nothing animates in. */
   readonly setPile: (count: number) => void;
+  /** A letter that is not in the pile, for one carried between the pile, the coffer and the brazier. */
+  readonly newLetter: () => THREE.Object3D;
+  /** Draws an object on the canvas above the text as well, as the quill is drawn, or stops. */
+  readonly aboveText: (object: THREE.Object3D, on: boolean) => void;
   /** Where letter k of the pile rests, in the pile's own space: its place and its turn about Y. */
   readonly pileSlot: (k: number) => { readonly position: THREE.Vector3; readonly rotY: number };
   /** The cold light from the door off to the left, at 0 until a letter is delivered. */
@@ -315,6 +319,8 @@ export async function loadStage(): Promise<Stage> {
     dip: need(model.inkwell, 'dip').getWorldPosition(new THREE.Vector3()),
     doorLight,
     pileSlot,
+    newLetter: () => letterGltf.scene.clone(),
+    aboveText: (object, on) => object.traverse((o) => (on ? o.layers.enable(QUILL_LAYER) : o.layers.disable(QUILL_LAYER))),
     ...createFlicker(light, lightAnchor, glow.material, flame),
     parallax: createParallax(camera, restPosition),
     resize,

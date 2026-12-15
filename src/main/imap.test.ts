@@ -372,3 +372,20 @@ describe('folders without flags', () => {
     }
   });
 });
+
+describe('a letter removed elsewhere', () => {
+  const t = withServer();
+  it('is gone from the next inbox read on a connection kept open', async () => {
+    const session = passwordSession(t.server());
+    try {
+      const first = await session.run(readInbox);
+      const newest = first.letters[0]!;
+      await t.server().removeElsewhere(newest.uid);
+      const again = await session.run(readInbox);
+      assert.ok(!again.letters.some((l) => l.uid === newest.uid));
+      assert.equal(again.total, first.total - 1);
+    } finally {
+      await session.close();
+    }
+  });
+});

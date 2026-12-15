@@ -7,6 +7,7 @@ import { mountEditor } from './editor';
 import { createQuill } from './quill';
 import { createDeskObjects } from './objects';
 import { createCeremony } from './delivery';
+import { createCarry } from './carry';
 import { createStatus, mountDesk } from './desk';
 import { createSound } from './sound';
 import { mountSoundbar } from './soundbar';
@@ -50,6 +51,12 @@ async function boot(): Promise<void> {
   const screenX = (at: THREE.Vector3) => at.clone().project(stage.camera).x;
   const pilePan = () => 0.35 * screenX(stage.letters.getWorldPosition(new THREE.Vector3()));
   const ceremony = createCeremony({ stage, play: sound.play, pilePan, reducedMotion: () => reduced.matches });
+  const objectPan = (object: THREE.Object3D) => 0.35 * Math.max(-1, Math.min(1, screenX(new THREE.Box3().setFromObject(object).getCenter(new THREE.Vector3()))));
+  const carry = createCarry({
+    stage,
+    reducedMotion: () => reduced.matches,
+    play: (name, where) => sound.play(name, where === 'pile' ? pilePan() : objectPan(where === 'coffer' ? stage.model.coffer : stage.model.brazier)),
+  });
   const mail = mountMail({
     page,
     introduction: byId('introduction'),
@@ -69,6 +76,9 @@ async function boot(): Promise<void> {
     unsentGroup: byId('unsent'),
     breakSeal: () => objects.seal.breakSeal(performance.now()),
     reducedMotion: () => reduced.matches,
+    carry,
+    heldStrip: byId('held'),
+    heldButton: byId('held-back') as HTMLButtonElement,
   });
   // the body first: an empty body finds its caret by its own first line
   const fields = [el, ...heading.fields.filter((f) => f !== el), ...(mail.addressLine ? [mail.addressLine] : [])];
@@ -81,6 +91,8 @@ async function boot(): Promise<void> {
     say,
     play: sound.play,
     pile: mail.pile,
+    boxes: mail.boxes,
+    carry,
     ceremony,
     quietEnded: mail.arrivals.quietEnded,
   });

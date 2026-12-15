@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { approach, easeInOut } from './ease';
 import { createFlame, need, type Stage } from './scene';
+import type { Carry } from './carry';
 import type { Ceremony } from './delivery';
 import type { SoundName } from './sound';
 
@@ -52,6 +53,13 @@ export interface LetterPile {
   readonly activate: () => string | null;
 }
 
+/** The coffer or the brazier as the mail sees it: what a press would do now, and doing it. */
+export interface BoxControl {
+  readonly label: () => string;
+  /** `opened`: the press opened its list, and the object plays step 2's animation for it. */
+  readonly activate: () => { readonly said: string | null; readonly opened: boolean };
+}
+
 export interface DeskObjects {
   readonly seal: Seal;
   readonly letters: DeskObject;
@@ -71,6 +79,9 @@ interface Env {
   readonly sealer: Sealer;
   /** The delivery of new letters onto the pile. */
   readonly ceremony: Ceremony;
+  readonly boxes: { readonly kept: BoxControl; readonly burned: BoxControl };
+  /** The letter carried to the coffer or the brazier, and its timelines. */
+  readonly carry: Carry;
   /** The quiet time ended: what to add to the status sentence, if anything came during it. */
   readonly quietEnded: () => string | null;
 }
@@ -334,8 +345,9 @@ function createCoffer(env: Env): DeskObject {
   const root = env.stage.model.coffer;
   const lid = need(root, 'coffer_lid');
   const restX = lid.rotation.x;
+  let swung = 0;
   const swing = createSwell(env, [300, 500, 300], (amount) => {
-    lid.rotation.x = restX - deg(35) * amount;
+    swung = amount;
   });
   // the close sounds as the lid starts down, so it lands with the sound; or at once when skipped
   let closeAt: number | null = null;
@@ -351,8 +363,11 @@ function createCoffer(env: Env): DeskObject {
   return {
     id: 'coffer',
     root,
-    label: () => 'Coffer: keep a letter',
+    label: env.boxes.kept.label,
     activate: (now) => {
+      env.carry.skip();
+      const { said, opened } = env.boxes.kept.activate();
+      if (!opened) return said ?? '';
       if (closeAt !== null) skip();
       else if (env.reducedMotion()) sfx(env, root, 'coffer-close');
       else {
@@ -360,17 +375,24 @@ function createCoffer(env: Env): DeskObject {
         closeAt = now + COFFER_CLOSE_MS;
         swing.start(now);
       }
-      return 'Nothing to keep yet.';
+      return said ?? '';
     },
     update: (_dt, now) => {
       if (closeAt !== null && now >= closeAt) close();
       swing.update(now);
+      env.carry.update(now);
+      lid.rotation.x = restX - deg(35) * Math.max(swung, env.carry.lid(now));
     },
-    skip,
+    skip: () => {
+      skip();
+      env.carry.skip();
+    },
   };
 }
 
 const FLARE_UP_MS = 120;
+/** The coals' glow while a letter leans on the rim. */
+const COALS_RAISED = 1.6;
 const FLARE_DOWN_MS = 800;
 
 function createBrazier(env: Env): DeskObject {
@@ -392,24 +414,30 @@ function createBrazier(env: Env): DeskObject {
   return {
     id: 'brazier',
     root,
-    label: () => 'Brazier: burn a letter',
+    label: env.boxes.burned.label,
     // A flare is a glow, not a movement: it runs with reduced motion too.
     activate: (now) => {
+      env.carry.skip();
+      const { said, opened } = env.boxes.burned.activate();
+      if (!opened) return said ?? '';
       flare = flare.kind === 'moving' ? REST : { kind: 'moving', startedAt: now };
       if (flare.kind === 'moving') sfx(env, root, 'brazier-flare');
-      return 'Nothing to burn yet.';
+      return said ?? '';
     },
     update: (_dt, now) => {
-      // idle, the coals breathe within 8% of 1 over a few seconds
+      // idle, the coals breathe within 8% of 1 over a few seconds; a letter at the rim raises them
       const s = now / 1000;
       const breath = 1 + 0.08 * (0.6 * Math.sin(s * 2.03) + 0.4 * Math.sin(s * 1.31 + 1));
-      const f = flareAmount(now);
-      embers.emissiveIntensity = breath + 1.5 * f;
-      glow.scale.setScalar(0.2 + 0.1 * f);
-      glow.material.opacity = 0.3 + 0.3 * f;
+      const carried = env.carry.coals(now);
+      const f = Math.max(flareAmount(now), carried.flare);
+      const c = carried.level;
+      embers.emissiveIntensity = breath + (COALS_RAISED - breath) * c + 1.5 * f;
+      glow.scale.setScalar(0.2 + 0.06 * c + 0.1 * f);
+      glow.material.opacity = 0.3 + 0.15 * c + 0.3 * f;
     },
     skip: () => {
       flare = REST;
+      env.carry.skip();
     },
   };
 }

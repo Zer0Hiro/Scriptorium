@@ -4,24 +4,41 @@ import { key } from './courier';
 import type { Pictures } from './pictures';
 import { hasOthers, type Answer } from './reply';
 import { plainText, sanitiseHtml, type FoundPicture } from './sanitise';
-import type { Inbox, LetterBody, LetterSummary, Picture, Result } from './shared/ipc';
+import type { Box, LetterBody, LetterSummary, Picture, Result } from './shared/ipc';
 import type { SoundName } from './sound';
 
-/** closed: the draft shows. letter: the letter at `index` in the inbox. list: all letters. */
+/** closed: the draft shows. letter: the letter at `index` in its box's list. list: a box's letters. */
 export type ReadingState =
   | { readonly kind: 'closed' }
-  | { readonly kind: 'letter'; readonly index: number }
-  | { readonly kind: 'list' };
+  | { readonly kind: 'letter'; readonly box: Box; readonly letter: LetterSummary }
+  | { readonly kind: 'list'; readonly box: Box };
+
+/** The loaded letters of a box, newest first. `older`: the box holds letters before these. */
+export interface BoxList {
+  readonly letters: LetterSummary[];
+  readonly total: number;
+  readonly older: boolean;
+}
 
 export interface ReadingHost {
-  readonly inbox: () => Inbox | null;
+  /** The letters of a box loaded so far, or null while none are. */
+  readonly list: (box: Box) => BoxList | null;
+  /** Loads the 30 letters before the oldest loaded. */
+  readonly more: (box: Box) => void;
+  /** Fetches a box's newest letters again. */
+  readonly look: (box: Box) => void;
+  /** Keeps (E), burns (Delete) or takes back (Z) the open letter, as the coffer and the brazier do. */
+  readonly moveKey: (what: 'kept' | 'burned' | 'back') => void;
+  /** Moves a kept or burned letter back to the inbox at once. */
+  readonly putBack: (letter: LetterSummary) => void;
   readonly body: (letter: LetterSummary) => Promise<Result<LetterBody>>;
   readonly picture: (letter: LetterSummary, part: string) => Promise<Result<Picture>>;
   readonly remotePicture: (url: string) => Promise<Result<Picture>>;
   readonly pictures: Pictures;
   /** Marks the letter read, here at once and on the server. */
   readonly markRead: (letter: LetterSummary) => void;
-  readonly refresh: () => void;
+  /** A letter went: fetch its box again. */
+  readonly gone: (box: Box) => void;
   /** The page shows the letter box, or goes back to the draft. */
   readonly showLetterBox: (shown: boolean) => void;
   readonly openLink: (href: string) => void;
@@ -36,12 +53,14 @@ export interface ReadingHost {
 
 export interface Reading {
   readonly state: () => ReadingState;
-  readonly open: (index: number) => void;
-  readonly openList: () => void;
+  readonly open: (box: Box, index: number) => void;
+  readonly openList: (box: Box) => void;
+  /** The open letter, if one is open. */
+  readonly letter: () => LetterSummary | null;
   /** `quiet`: a reply takes the letter's place, with its own sound. */
   readonly close: (quiet?: boolean) => void;
-  /** The inbox changed: keep the open letter if it is still there, redraw the list. */
-  readonly inboxChanged: () => void;
+  /** A box's list changed: keep the open letter if it is still there, redraw. */
+  readonly changed: () => void;
   /** Forget every body fetched in this session. */
   readonly forget: () => void;
 }
@@ -62,7 +81,12 @@ function size(bytes: number): string {
   return `${(bytes / 1_000_000).toFixed(1)} MB`;
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const COUNT = new Intl.NumberFormat('en-GB');
+const HEADINGS: Record<Box, (shown: number, total: number) => string> = {
+  inbox: (shown, total) => `${shown} of ${total === 1 ? '1 letter' : `${COUNT.format(total)} letters`}`,
+  kept: (shown, total) => `Kept letters: ${shown} of ${COUNT.format(total)}`,
+  burned: (_shown, total) => `Burned letters: ${COUNT.format(total)}`,
+};
 
 export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHost): Reading {
   let state: ReadingState = { kind: 'closed' };
@@ -84,14 +108,20 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
   const reply = barButton('Reply', () => respond('reply'));
   const replyAll = barButton('Reply to all', () => respond('all'));
   const forward = barButton('Forward', () => respond('forward'));
-  const all = barButton('All letters', () => openList());
-  bar.append(back, newer, counter, older, reply, replyAll, forward, all);
+  const putBack = barButton('Put back on the pile', () => {
+    const letter = openLetter();
+    if (letter && letter.box !== 'inbox') host.putBack(letter);
+  });
+  const all = barButton('All letters', () => openList(state.kind === 'closed' ? 'inbox' : state.box));
+  bar.append(back, newer, counter, older, reply, replyAll, forward, putBack, all);
   const answers = [reply, replyAll, forward];
 
   /** The open letter and its body, when the body has come. */
+  const openLetter = () => (state.kind === 'letter' ? state.letter : null);
+  /** Where the open letter is in its list: -1 once it has left it (another device moved it). */
+  const indexOf = (letter: LetterSummary) => letters().findIndex((l) => key(l) === key(letter));
   const shownBody = (): { letter: LetterSummary; body: LetterBody } | null => {
-    if (state.kind !== 'letter') return null;
-    const letter = letters()[state.index];
+    const letter = openLetter();
     const result = letter && bodies.get(key(letter));
     return letter && result?.ok ? { letter, body: result.value } : null;
   };
@@ -109,9 +139,10 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
     for (const b of answers) b.disabled = !shown;
     replyAll.hidden = !shown || !hasOthers(shown.letter, shown.body, host.own());
     reply.hidden = forward.hidden = state.kind !== 'letter';
+    putBack.hidden = state.kind !== 'letter' || state.box === 'inbox';
   };
 
-  const letters = () => host.inbox()?.letters ?? [];
+  const letters = () => (state.kind === 'closed' ? [] : (host.list(state.box)?.letters ?? []));
 
   const renderBody = (place: HTMLElement, letter: LetterSummary, result: Result<LetterBody> | undefined) => {
     place.replaceChildren();
@@ -174,21 +205,19 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
       bodies.set(k, result);
       if (!result.ok) {
         host.failed();
-        if (result.error.kind === 'letter-gone') host.refresh();
+        if (result.error.kind === 'letter-gone') host.gone(letter.box);
       }
-      if (state.kind === 'letter' && letters()[state.index] && key(letters()[state.index]!) === k) show();
+      if (openLetter() && key(openLetter()!) === k) show();
     });
   };
 
-  let shownKey = '';
-  const showLetter = (index: number) => {
-    const letter = letters()[index];
-    if (!letter) return;
-    shownKey = key(letter);
+  const showLetter = (letter: LetterSummary) => {
+    const index = indexOf(letter);
     host.pictures.leave();
     const article = el('div', 'letter');
+    delete box.dataset['list'];
     article.append(
-      el('p', 'sender', letter.from.name),
+      el('p', 'sender', sender(letter)),
       el('p', 'meta', `${letter.from.address}, ${DATE.format(new Date(letter.date))}`),
       el('p', 'subject', letter.subject),
     );
@@ -198,35 +227,58 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
     box.replaceChildren(article);
     box.setAttribute('aria-label', `Letter from ${letter.from.name}: ${letter.subject}`);
     counter.textContent = `${index + 1} of ${letters().length}`;
-    counter.hidden = false;
-    newer.disabled = index === 0;
-    older.disabled = index === letters().length - 1;
+    counter.hidden = index < 0;
+    newer.disabled = index <= 0;
+    older.disabled = index < 0 || index === letters().length - 1;
     all.disabled = false;
     showAnswers();
     fetchBody(letter);
   };
 
-  const showList = () => {
+  /** "You, to {name}" for a letter the account sent: Gmail's All Mail holds those too. */
+  const sender = (letter: LetterSummary) => {
+    const own = host.own().toLowerCase();
+    if (!own || letter.from.address.toLowerCase() !== own) return letter.from.name;
+    return `You, to ${letter.to?.name || letter.to?.address || 'nobody'}`;
+  };
+
+  const showList = (where: Box) => {
     host.pictures.leave();
-    const inbox = host.inbox();
+    const loaded = host.list(where);
     const list = letters();
-    const heading = el('h1', '', `${list.length} of ${plural(inbox?.total ?? list.length, 'letter', 'letters')}`);
-    const look = el('button', 'look', 'Look for new letters');
+    const parts: Node[] = [el('h1', '', HEADINGS[where](list.length, loaded?.total ?? list.length))];
+    if (where === 'burned') parts.push(el('p', 'aside note', 'The mail server throws these away for good after a while. Gmail does it after 30 days.'));
+    const look = el('button', 'look', where === 'inbox' ? 'Look for new letters' : 'Look again');
     look.type = 'button';
-    look.addEventListener('click', () => host.refresh());
+    look.addEventListener('click', () => host.look(where));
+    parts.push(look);
+    if (!loaded) parts.push(el('p', 'waiting', 'Fetching the letters.'));
     const ol = el('ol', 'rows');
     list.forEach((letter, i) => {
       const row = el('button', letter.seen ? 'row' : 'row unread');
       row.type = 'button';
       if (!letter.seen) row.append(el('span', 'dot'));
-      row.append(el('span', 'from', letter.from.name), el('span', 'subject', letter.subject), el('span', 'date', SHORT_DATE.format(new Date(letter.date))));
-      const said = `${letter.from.name}: ${letter.subject}, ${SHORT_DATE.format(new Date(letter.date))}`;
+      const from = sender(letter);
+      row.append(el('span', 'from', from), el('span', 'subject', letter.subject), el('span', 'date', SHORT_DATE.format(new Date(letter.date))));
+      const said = `${from}: ${letter.subject}, ${SHORT_DATE.format(new Date(letter.date))}`;
       row.setAttribute('aria-label', letter.seen ? said : `Unread. ${said}`);
-      row.addEventListener('click', () => open(i));
+      row.addEventListener('click', () => open(where, i));
       ol.append(el('li', '', row));
     });
-    box.replaceChildren(heading, look, ol);
-    box.setAttribute('aria-label', 'All letters');
+    parts.push(ol);
+    if (loaded?.older) {
+      const more = el('button', 'look more', 'Older letters');
+      more.type = 'button';
+      more.addEventListener('click', () => host.more(where));
+      parts.push(more);
+    }
+    // more letters below keep the scroll place; a different list starts at the top
+    const top = box.scrollTop;
+    const same = box.dataset['list'] === where;
+    box.replaceChildren(...parts);
+    box.dataset['list'] = where;
+    if (same) box.scrollTop = top;
+    box.setAttribute('aria-label', where === 'inbox' ? 'All letters' : where === 'kept' ? 'Kept letters' : 'Burned letters');
     counter.hidden = true;
     newer.disabled = older.disabled = true;
     all.disabled = true;
@@ -235,8 +287,8 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
 
   /** Redraw whatever is open. */
   const show = () => {
-    if (state.kind === 'letter') showLetter(state.index);
-    else if (state.kind === 'list') showList();
+    if (state.kind === 'letter') showLetter(state.letter);
+    else if (state.kind === 'list') showList(state.box);
   };
 
   const enter = (next: ReadingState) => {
@@ -245,31 +297,32 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
     bar.hidden = false;
     if (wasClosed) host.showLetterBox(true);
     box.scrollTop = 0;
+    delete box.dataset['list'];
     show();
     box.focus();
   };
 
-  function open(index: number) {
-    const letter = letters()[index];
+  function open(where: Box, index: number) {
+    const letter = host.list(where)?.letters[index];
     if (!letter) return;
     if (!letter.seen) host.markRead(letter);
-    enter({ kind: 'letter', index });
+    enter({ kind: 'letter', box: where, letter });
     host.play('letter-open');
     host.say(`Letter from ${letter.from.name}.`);
   }
 
   function leaf(step: number) {
     if (state.kind !== 'letter') return;
-    const index = state.index + step;
-    const letter = letters()[index];
+    const at = indexOf(state.letter);
+    const letter = at < 0 ? undefined : letters()[at + step];
     if (!letter) return;
     if (!letter.seen) host.markRead(letter);
-    enter({ kind: 'letter', index });
+    enter({ kind: 'letter', box: state.box, letter });
     host.play('letter-pick');
   }
 
-  function openList() {
-    enter({ kind: 'list' });
+  function openList(where: Box) {
+    enter({ kind: 'list', box: where });
   }
 
   function close(quiet = false) {
@@ -284,14 +337,24 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
 
   // keys act only while the letter or the bar has focus; letter keys by position, for any layout
   const onKey = (e: KeyboardEvent) => {
-    if (state.kind === 'closed' || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (state.kind === 'closed' || e.altKey || e.metaKey) return;
+    if (e.ctrlKey) {
+      if (e.code !== 'KeyZ' || e.shiftKey) return;
+      e.preventDefault();
+      host.moveKey('back');
+      return;
+    }
     const keys: Record<string, () => void> = {
       KeyK: () => leaf(-1),
       KeyJ: () => leaf(1),
-      KeyL: openList,
+      KeyL: () => openList(state.kind === 'closed' ? 'inbox' : state.box),
       KeyR: () => respond('reply'),
       KeyA: () => respond('all'),
       KeyF: () => respond('forward'),
+      KeyE: () => host.moveKey('kept'),
+      Delete: () => host.moveKey('burned'),
+      KeyZ: () => host.moveKey('back'),
+      KeyP: () => putBack.click(),
     };
     const action = e.key === 'Escape' ? () => close() : (keys[e.code] ?? null);
     if (!action) return;
@@ -329,12 +392,9 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
     open,
     openList,
     close,
-    inboxChanged: () => {
-      if (state.kind === 'letter') {
-        // new letters arrive at the front: follow the open letter to its new place
-        const index = letters().findIndex((l) => key(l) === shownKey);
-        state = index >= 0 ? { kind: 'letter', index } : { kind: 'list' };
-      }
+    letter: openLetter,
+    changed: () => {
+      // an open letter stays open even when it has left its list: its counter and leafing follow the list
       show();
     },
     forget: () => {
