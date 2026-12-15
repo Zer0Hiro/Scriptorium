@@ -403,9 +403,12 @@ export function mountPictures(dialog: HTMLElement, files: Files): Pictures {
   const showSaving = () => {
     const entry = viewing && current?.shown[viewing.index];
     const part = entry?.source.kind === 'part' ? entry.source.part : null;
-    save.hidden = !part;
     const row = part && current ? files.row(current.view.letter, part.part) : null;
-    save.disabled = row?.kind === 'saving' || row?.kind === 'saved';
+    const off = !part || row?.kind === 'saving' || row?.kind === 'saved';
+    // a focused button that is disabled or hidden drops focus to the body, out of the dialog
+    if (off && document.activeElement === save) back.focus();
+    save.hidden = !part;
+    save.disabled = off;
     savedNote.textContent = row?.kind === 'saved' ? files.savedWords(row.saved, part!.name) : row?.kind === 'saving' ? 'Saving.' : '';
     savedNote.hidden = !savedNote.textContent;
   };
