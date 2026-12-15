@@ -318,8 +318,8 @@ The desk has sound effects for every object the user can act on, and one piece o
   - The run writes spectrograms and waveforms to `tools/audio/preview/`: `sfx.png` and `sfx-wave.png` (every effect in file order, 0.25 s apart), `music.png`, `music-wave.png`, and `music-seam.png` (the last 4 s followed by the first 4 s).
 - `npm run audio:check` decodes every file in headless Chromium, the engine the app runs on. It prints each decoded length, plays the music loop across its seam in an `OfflineAudioContext`, and compares the step at the seam with the steps around it. It needs `chromium` on PATH (or `CHROMIUM=/path`).
 - Files: `lib.js` (noise, filters, reverb, the BS.1770 loudness meter, WAV writer), `effects.js` (one function and one loudness per effect), `music.js` (the score, the instruments, the mix), `generate.mjs`, `check-browser.mjs`.
-- **Format: Ogg Opus, 48 kHz, for everything.** Chromium decodes it without a plugin, and `decodeAudioData` drops the encoder's padding, so a decoded file has exactly the samples that went in (checked for all 26 files, in ffmpeg and in Chromium). That exact length is what makes the music loop. MP3 pads both ends and cannot loop cleanly. WAV would make the music 82 MB. Effects are mono at 64 kbit/s, the music is stereo at 80 kbit/s, both variable bitrate.
-- **Layout:** `public/audio/sfx/<name>.ogg` and `public/audio/music/<name>.ogg`, kebab-case. All of it is 3.0 MB on disk: the music 2.7 MB, the 25 effects 0.3 MB.
+- **Format: Ogg Opus, 48 kHz, for everything.** Chromium decodes it without a plugin, and `decodeAudioData` drops the encoder's padding, so a decoded file has exactly the samples that went in (checked for all 27 files, in ffmpeg and in Chromium). That exact length is what makes the music loop. MP3 pads both ends and cannot loop cleanly. WAV would make the music 82 MB. Effects are mono at 64 kbit/s, the music is stereo at 80 kbit/s, both variable bitrate.
+- **Layout:** `public/audio/sfx/<name>.ogg` and `public/audio/music/<name>.ogg`, kebab-case. All of it is 3.0 MB on disk: the music 2.7 MB, the 26 effects 0.3 MB (332 kB with the pigeon).
 - **Loudness.** The mix is in the files. The app plays every effect at the same gain, and the number in `effects.js` decides how loud each one is.
   - Effects are measured by their loudest 400 ms (BS.1770 momentary), because most are too short for an integrated reading. Targets run from -21 LUFS (seal, knock) down to -38 LUFS (quill scratch). No effect peaks above -1.5 dBFS.
   - Music: -23 LUFS integrated, loudness range 4.8 LU, true peak -5.5 dBFS (ffmpeg `ebur128`, which agrees with the generator's own meter).
@@ -354,6 +354,7 @@ Measured on the decoded files. "Loudest" is the loudest 400 ms in LUFS, "peak" i
 | `knock-ring.ogg` | 2.10 | 15.0 | -22.0 | -6.0 | The messenger: two strokes of the iron ring on the same door, 0.36 s apart. The wood answers low and the ring sings over it at 612, 1466 and 2381 Hz. For step 6b. |
 | `leaflet.ogg` | 1.80 | 12.1 | -30.0 | -16.0 | A printed leaf pushed under the door: it scrapes the sill, slides and stops 0.8 s in. For step 6b. |
 | `candle-end.ogg` | 4.34 | 36.8 | -27.0 | -15.4 | The quiet time is over: two strokes of a small bell, A and then D a fifth below, 0.62 s apart, ringing out over 3.5 s. For step 6b. |
+| `pigeon.ogg` | 3.30 | 26.5 | -26.0 | -5.6 | A carrier pigeon leaves by the window with the letter. A soft two-note coo in the first 0.45 s, around 340 to 400 Hz. From 0.5 s the wings: the first five strokes carry a clap, 0.11 s apart. Then wingbeats that slow from 10 a second to 7, lose their top and go into the distance. 30 dB down by 2.4 s. For step 4's leaving. Built by `pigeon` in `effects.js`, seed 89. |
 
 There is no lamp sound. The lamp is not an object the user acts on, and a constant flame hiss tires the ear. There is no hover sound for the same reason.
 
@@ -374,7 +375,7 @@ Name the data first. A suggested shape, in `src/sound.ts`:
 type SoundName =
   | 'seal-stamp' | 'seal-rock' | 'letter-pick' | 'letter-lay' | 'letter-open' | 'letter-close'
   | 'candle-light' | 'candle-out' | 'coffer-open' | 'coffer-close' | 'brazier-flare' | 'brazier-burn'
-  | 'quill-dip' | 'quill-scratch' | 'sheet' | 'bell' | 'thud' | 'knock' | 'door' | 'knock-ring' | 'leaflet' | 'candle-end';
+  | 'quill-dip' | 'quill-scratch' | 'sheet' | 'bell' | 'thud' | 'knock' | 'door' | 'knock-ring' | 'leaflet' | 'candle-end' | 'pigeon';
 interface SoundSettings { muted: boolean; master: number; music: number; effects: number; scratch: boolean } // volumes are slider positions, 0 to 1
 interface Sound {
   /** Plays at once or not at all. Never throws, never returns a promise. `pan` is -1 (left) to 1 (right). */
@@ -388,7 +389,7 @@ interface Sound {
 
 **Nothing sounds before the first gesture.** Chromium does not let a page start audio before the user acts, and the app should not want to. Create the context in the first `pointerdown` or `keydown` on `window`, not before. Do not switch the rule off in Electron with `autoplay-policy`: the browser and the shell must behave the same.
 
-**Loading.** After the first frame is drawn, fetch the 25 effect files as `ArrayBuffer`s (0.3 MB). On the first gesture, create the context and decode them. Fetch and decode the music only when it will be heard (not muted, music volume above 0): decoded, it is 82 MB of memory. A sound that is asked for before it is decoded does not play. Never queue it for later: a late sound is worse than none.
+**Loading.** After the first frame is drawn, fetch the 26 effect files as `ArrayBuffer`s (0.3 MB). On the first gesture, create the context and decode them. Fetch and decode the music only when it will be heard (not muted, music volume above 0): decoded, it is 82 MB of memory. A sound that is asked for before it is decoded does not play. Never queue it for later: a late sound is worse than none.
 
 **Music.** Play the decoded buffer through an `AudioBufferSourceNode` with `loop = true`. Do not use an `<audio loop>` element: it leaves a gap at the loop point. Start the music 1.5 s after it is decoded, with a 3 s fade in. When the window is hidden (`visibilitychange`), fade the master gain out over 1 s and call `context.suspend()`. When the window shows again, call `resume()` and fade in over 1 s. A window that is visible but not focused keeps playing.
 
@@ -418,6 +419,7 @@ interface Sound {
 | A letter is delivered (step 5) | `knock`, `door` and `letter-lay`, by the rows in "The delivery on the desk" in "Step 5 spec". Until step 5 is built, nothing plays the first two. |
 | A letter is kept, burned, taken back or put back (step 6a) | By the rows in "The coffer and the brazier on the desk" in "Step 6a spec". They replace the two rows above for the coffer and the brazier when a letter is open. `brazier-burn` plays when a letter burns. |
 | A messenger, leaflets, the candle's end (step 6b) | `knock-ring`, `leaflet` and `candle-end`, by the rows in "The delivery on the desk" in "Step 6b spec". Until step 6b is built, nothing plays them. |
+| A sealed letter leaves the page (step 4) | `letter-close` at once, `sheet` 350 ms later, `pigeon` 600 ms after the leaving, panned 0.5. With reduced motion, `letter-close` at once and `pigeon` at 600 ms, with no `sheet`. |
 
 Each object's animation state machine fires its sounds on its transitions. A sound that has started is never cut off, also when its animation is skipped.
 
@@ -452,7 +454,7 @@ Each object's animation state machine fires its sounds on its transitions. A sou
 
 ### Sound acceptance checks
 
-1. `npm run build` passes. `npm run audio:check` prints 26 files, each with a length, and exits 0.
+1. `npm run build` passes. `npm run audio:check` prints 27 files, each with a length, and exits 0.
 2. A fresh load makes no `AudioContext` and no sound until the first key or click. The console shows no autoplay warning.
 3. After the first gesture the music fades in within 5 s. Left running for 8 minutes, it passes its loop point twice with no click and no gap. The owner checks this by ear.
 4. Each row of the table above plays its sound at its moment. Check with the dev hook's `played` list and by ear.
@@ -472,6 +474,8 @@ What nobody can vouch for until the owner listens:
 
 - Whether each effect is recognisable as what it stands for. The paper, fire and creak sounds are filtered noise, and that kind can sound like static.
 - Whether the three sounds of step 6b do what they are for. `knock-ring.ogg` is the knock's wood with four ringing partials over it, faint beside the wood in its spectrogram: whether the ring is heard at all, and whether it tells the messenger from the courier, is open. `leaflet.ogg` is the paper noise of the other effects, longer and further away: it may be static. `candle-end.ogg` is the hand bell's model struck twice, a fourth lower and then an octave lower: whether it is a pleasant end to a quiet hour or a clock is open. Each is one function in `effects.js`.
+- Whether `pigeon.ogg` is a bird. The wingbeats are short bursts of filtered noise, 10 a second, and that kind can sound like a flag in the wind or like static. The claps are dry slaps of noise and may read as paper. The coo is three sines with an 18 Hz roll and a little breath noise: it may sound like an owl, a dove or a synthesiser. Seen in its spectrogram and waveform: the coo's two notes with harmonics at 340, 700 and 1050 Hz, peak -19.9 dBFS. Five claps from 0.49 s, peak -5.6 dBFS at 0.60 s. Separate strokes to about 1.7 s, then a wash that falls to -27.5 dBFS by 2.5 s. Each part is a few lines in `pigeon` in `effects.js`. If the coo is wrong, set its gain (0.11) to 0 and the wings stand alone. If the owner hears it on every letter and tires of it, lower its number in the table from -26.
+- Whether 600 ms after the fold is the right moment, and whether three sounds for one leaving are too many. If they are, drop `sheet` from the leaving before the pigeon: the owner asked for the bird.
 - Whether `door.ogg` sounds like a door. It was added for step 5 and is the coffer's hinge model slowed to 20 to 44 pulses a second behind the knock's low-pass filter and reverb. Seen in its spectrogram: the latch in the first 120 ms, at -24.4 dBFS, then 15 to 20 separate pulses up to 0.74 s, at -32.8 dBFS. If the owner rejects it, remove its row from the step 5 timeline: the light and the letter stand without it.
 - Whether the music is pleasant. The notes follow modal practice on paper. Whether the tunes hold up, whether the synthetic recorder is sweet or shrill, and whether the lute sounds like a lute are open.
 - Whether 3 min 33 s of one piece gets tiring over an evening. If it does, the cheap fixes are a lower default music volume or a second piece in `music.js`.
@@ -1966,9 +1970,23 @@ The stamp's animation is step 2's and does not change: the arc, the press, the r
 **Leaving.** At the end of the wait, at once:
 
 1. `send(id)` is called.
-2. `letter-close` sounds. The four fields are emptied and the impression shrinks away. 350 ms later a fresh sheet is there and `sheet` sounds. With reduced motion, `letter-close` alone, and the fields are empty at once.
+2. `letter-close` sounds. The four fields are emptied and the impression shrinks away. 350 ms later a fresh sheet is there and `sheet` sounds. 600 ms after the leaving `pigeon` sounds, panned 0.5: the bird leaves by the window on the right of the room. With reduced motion, `letter-close` at once, the fields are empty at once, and `pigeon` still sounds at 600 ms.
 3. The status line says "The letter is on its way."
 4. The page is a new, empty letter with the caret in the body. The user can write the next one while the first is still going.
+
+Rules for the pigeon:
+
+- **It sounds when the letter leaves the page, not at the `sent` event.** The leaving is the user's own moment: the wait ends or the seal is pressed again, the page empties, and the status line says "The letter is on its way." The bird says the same thing. The `sent` event comes when the server answers, which can be seconds, an hour or the next launch later, and by then the user is writing the next letter. A late sound is worse than none.
+- **The 600 ms is a timer on the clock, not part of an animation.** It puts the coo after the fold's pat (0.36 s into `letter-close`) and the first wing clap at 1.1 s, after the fresh sheet has landed (0.85 s). So the three sounds do not cover each other.
+- **Send now.** A second press of the seal makes the letter leave at once, and the pigeon follows by the same 600 ms.
+- **Reduced motion** does not silence it. Sound is not motion. `sheet` is dropped there because no sheet slides in. The pigeon has no picture, so it stays.
+- **Mute:** nothing sounds. The sentence "The letter is on its way." is the message.
+- **A letter that waits for a connection.** The pigeon has flown when the letter left the page. If the letter then waits, `thud` and the waiting sentence say so, as now. Later tries, a try at launch, "Send now" in the Unsent list and the final `sent` event are silent. One letter gets one pigeon each time it leaves the page: a returned letter that is sealed again gets another.
+- **A window hidden at the end of the wait:** the audio context is suspended, so nothing sounds, and nothing is played later.
+- **The candle** does not silence it. It is the sound of the user's own action.
+- **No bridge** (`npm run dev:web`): nothing leaves the page, so no pigeon.
+- The pan is fixed at 0.5. The window is on the right of the room in `room-env.png`, and the door, where mail comes in, is on the left at -0.6. Mail comes in by one side and goes out by the other.
+- If the coo and the wings play over a `seal-stamp` of the next letter, both play. The pigeon never starts twice within 40 ms, by the engine's own rule.
 
 **What comes back**, through `onPaper`:
 
@@ -1988,7 +2006,7 @@ The stamp's animation is step 2's and does not change: the arc, the press, the r
 |---|---|
 | The seal presses a valid letter | `seal-stamp`, at the press, as now |
 | The seal is refused (empty page, no recipient, a bad address, a letter on the page) | `seal-rock`, at once |
-| The letter leaves the page | `letter-close`, at once. `sheet` 350 ms later. With reduced motion, `letter-close` alone. |
+| A sealed letter leaves the page | `letter-close` at once, `sheet` 350 ms later, `pigeon` 600 ms after the leaving, panned 0.5. With reduced motion, `letter-close` at once and `pigeon` at 600 ms, with no `sheet`. |
 | A letter starts to wait, or comes back | `thud`, by step 3a's rule for error sentences |
 | A reply or a forward is laid on the page | `sheet` |
 | The seal is taken back; the letter is sent | none |
@@ -2068,15 +2086,15 @@ Run 2 to 20 in Electron with `SCRIPTORIUM_USER_DATA` set to an empty temporary f
 4. With `david@example.com, "Levy, Miriam" <miriam@example.org>; nobody` in To, the strip shows two recipients and marks `nobody`. The seal rocks, names `nobody`, and focus is in To.
 5. The seal with an empty To says to write who the letter is for. With an empty page it says so. With a letter open it says to go back first. None of the three seals anything.
 6. The first seal with a valid letter rocks and says "Scriptorium does not know the outgoing mail server of scriptorium.test.", and the form shows. Port 1466 gives the refused sentence and keeps the fields. 127.0.0.1, 1465 and TLS are saved, and the letter is still on the page.
-7. A letter to `alice@scriptorium.test` with an English, a Hebrew and a Russian paragraph: the stamp, the glow, the sentence with the name, the strip with "Take it back". After 10 s the page is empty, the two sounds play, and then "Sent to alice@scriptorium.test." A key typed during any of it appears with no delay.
+7. A letter to `alice@scriptorium.test` with an English, a Hebrew and a Russian paragraph: the stamp, the glow, the sentence with the name, the strip with "Take it back". After 10 s the page is empty, `letter-close`, `sheet` and `pigeon` play in that order, and then "Sent to alice@scriptorium.test." A key typed during any of it appears with no delay.
 8. F5: the letter is in the pile. Opened, it reads as written, each paragraph in its direction. In the SMTP server's record: an encrypted session, `EHLO [127.0.0.1]`, a `Message-ID` on `scriptorium.test`, a `Date` in `+0000`, two parts, no line over 78 bytes, and no header that names Scriptorium or this machine.
 9. The Sent folder of the test account holds the letter once, read. Start the mail server again with `--files-sent`, which makes its SMTP side file a copy as some providers do, and send another letter: Sent holds that one once too.
 10. Escape in the wait breaks the seal, and the server's record does not grow. So does typing a character. So does "Take it back". A second Ctrl+Enter one second after the first sends at once. A double click on the seal does not.
-11. With `prefers-reduced-motion`: no travel, the impression and its fading glow, `letter-close` alone, and the same sentences.
+11. With `prefers-reduced-motion`: no travel, the impression and its fading glow, `letter-close` and then `pigeon`, no `sheet`, and the same sentences.
 12. Quit during the wait. At the next launch the letter is on the page with "Scriptorium closed before the letter ... left. It was not sent.", and the server's record did not grow.
 13. To `nobody@scriptorium.test`: the letter comes back on the page with the refused-address sentence and the server's words. To `alice` and `nobody` together: `alice` gets it, and Unsent holds a copy for `nobody` alone.
 14. To `full@` and `limit@`: each sentence, and the letter is kept. To `later@`: the waiting sentence, "Unsent: 1", then "Sent to ..." within a minute with no action.
-15. Stop the SMTP server and seal a letter: it waits. Start the server: it goes within 30 s. Stop it, seal, quit, start the server, start the app: "1 letter is still waiting to go.", then it goes.
+15. Stop the SMTP server and seal a letter: it waits. Start the server: it goes within 30 s. Stop it, seal, quit, start the server, start the app: "1 letter is still waiting to go.", then it goes. A letter that waits and goes later plays `pigeon` once, at the leaving, and nothing when it goes.
 16. With a letter half written, open a letter and press R. The reply is on the page: To is the sender, the subject has one `Re:`, the body has the attribution and the quote, the caret is above them. Unsent holds the unfinished letter, and "Open" brings it back as it was. Seal the reply: the server's record has `In-Reply-To` and `References` with the first letter's id.
 17. "Reply to all" on the `thread` fixture fills To with its Reply-To address and its other To recipient, and Cc with its Cc, without the user's own address. F forwards with `Fwd:`, the block and an empty To with the caret in it. On `pictures-attached` the status line says that only the words go.
 18. As `alice@oauth.scriptorium.test`, signed in through the browser: a letter goes with no form and no question. With the token changed on the servers, the next letter still goes and the mock saw one refresh. With the mock revoked, the letter comes back with the sign-in sentence, and the letters object says "Letters: sign in again".
@@ -2522,7 +2540,7 @@ Each unit ends in something that can be run.
 
 Run 2 to 19 in Electron with `SCRIPTORIUM_USER_DATA` set to an empty temporary folder, `npm run mail:server` running, and `SCRIPTORIUM_OAUTH_MOCK=http://127.0.0.1:1982 npm run dev`. Sign in as `alice@scriptorium.test`.
 
-1. `npm run build` and `npm test` pass. Every test of steps 3a to 4 still passes. `npm run audio:check` prints 23 files.
+1. `npm run build` and `npm test` pass. Every test of steps 3a to 4 still passes. `npm run audio:check` prints 27 files.
 2. With the desk at rest, `npm run mail:knock`: three raps from the left, the door, a cold light on the mat and the pile, the lamp's shadows sway once, a letter comes in over the left edge and lands with a pat, and the light goes. The status line says "A letter from ...". The label counts one more. All of it within 4 s of the command.
 3. The parchment does not change brightness during check 2. Compare two screenshots of the text area, one at rest and one at the light's peak.
 4. A key typed at any moment of check 2 appears with no delay, and ends the ceremony with the letter in its slot. So does Escape. A click on the pile during the knock opens the new letter.
@@ -3265,7 +3283,7 @@ Each unit ends in something that can be run.
 
 Run 2 to 17 in Electron with `SCRIPTORIUM_USER_DATA` set to an empty temporary folder, `npm run mail:server` running, and `npm run dev`. Sign in as `alice@scriptorium.test`. Checks 3 to 9 use `scriptorium.courier.roundAt(Date.now() + 60_000)` in place of waiting for a round.
 
-1. `npm run build` and `npm test` pass. Every test of the earlier steps still passes. `npm run audio:check` prints 26 files.
+1. `npm run build` and `npm test` pass. Every test of the earlier steps still passes. `npm run audio:check` prints 27 files.
 2. On first launch the inbox shows as before, in silence. The letters object's label ends with the next round's time. The seeded leaflet lies in the pile as a leaflet when it is among the five newest unread.
 3. `npm run mail:knock -- 2` between rounds: nothing happens on the desk. The settings panel says "2 letters wait at the door." The count on the pile is as it was.
 4. At the round: one knock, two letters in flight, "The courier has come with 2 letters...". The panel says nothing waits.
@@ -4503,7 +4521,8 @@ From the address the user types, in this order, stopping at the first hit:
 - Letters that wait across a restart. A letter sealed with no connection goes when the connection is back, also at the next launch, after the status line has said that one is waiting. The other choice is to ask first. Recommendation: keep it. It is what the user asked for when sealing, and "Take back" under Unsent is there until it goes.
 - Unsent letters on disk. `papers.json` holds drafts and waiting letters as readable text with mode `0600`, like the mail store of any desktop client. Encrypting them with the keyring would lose them when the keyring is reset. Recommendation: leave them readable, and revisit only if the owner shares this computer's account.
 - Bcc and attachments. Attachments are step 7a. Bcc is not built and not planned: the heading is full, and nothing else needs it. If the owner misses it, it is a small step of its own, and "Decisions in one place" in "Step 7a spec" says what nodemailer does with it.
-- A sound for a letter that has gone. Step 4 is silent on success: the stamp and the folding are the sounds of sending. Recommendation: wait for the owner's ear. If a confirmation is missed, make one effect in `tools/audio/` (a door closing across the room) with the knock of step 5.
+- A sound for a letter that has gone. Settled: the owner asked for a carrier pigeon, and `pigeon` plays when a sealed letter leaves the page. The `sent` event stays silent.
+- A pigeon for every letter. It plays each time a letter leaves the page, at -26 LUFS, the level of `letter-close`. Recommendation: keep it on every letter until the owner has sent a few. It has no setting of its own. "Effects" and Mute cover it.
 - The HTML part. Step 4 sends each letter as plain text and as an HTML part that only says which way each line runs. Recommendation: keep it, and let the owner's check with Hebrew at another provider say whether it earns its place.
 - A knock for every letter. Settled by step 6b's rounds. Until 6b is built, a busy inbox knocks all day, softened as step 5 says. If the owner uses step 5 for long, the cheap stopgap is the one number in `plan`: 2 minutes becomes 15.
 - The desktop notification. With the window hidden, Scriptorium shows one notification that names the sender and nothing else. It has no setting, and Mute does not silence it, because Mute is for sound. Step 6b gives it a checkbox in the settings panel, on by default. Mute still does not silence it.
