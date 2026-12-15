@@ -33,7 +33,7 @@ Positioning: a slow, focused email ritual, not a full Gmail replacement. Every a
 - Auth: OAuth2 for Google (step 3b), app passwords elsewhere. Microsoft needs OAuth2 too and is deferred. See "Mail and accounts".
 - Spellcheck: `spellcheck="true"` on the editor. In Electron, call `session.setSpellCheckerLanguages(['en-US', 'he', 'ru'])`; in the browser prototype it follows the browser's own language settings.
 
-Versions in `package.json` (installed, current on npm on 2026-12-13): `three` 0.187.0, `@types/three` 0.187.0, `vite` 8.4.2, `typescript` 7.0.2, `@fontsource/caveat` 5.3.1, `@fontsource/gveret-levin` 5.3.1. To install at step 3a (current on npm on 2026-12-14): `electron` 45.7.0, `imapflow` 2.12.4, `dompurify` 3.5.1, `fast-xml-parser` 5.12.1, `hoodiecrow-imap` 3.3.1, and the current `@types/node`.
+Versions in `package.json` (installed, current on npm on 2026-12-13): `three` 0.187.0, `@types/three` 0.187.0, `vite` 8.4.2, `typescript` 7.0.2, `@fontsource/caveat` 5.3.1, `@fontsource/gveret-levin` 5.3.1. To install at step 7b (current on npm on 2026-12-15): `electron-builder` 26.18.0, as a dev dependency. To install at step 3a (current on npm on 2026-12-14): `electron` 45.7.0, `imapflow` 2.12.4, `dompurify` 3.5.1, `fast-xml-parser` 5.12.1, `hoodiecrow-imap` 3.3.1, and the current `@types/node`.
 
 ## Fonts
 
@@ -139,6 +139,8 @@ Clutter (never interactive):
 | `lens.glb` | glass radius 0.028, handle to x 0.10 | under the centre of the glass | `lens_frame`, `lens_glass` (blended). |
 
 Loose textures: `public/textures/lamp-glow.png` (256x256, radial falloff with alpha, for the additive sprites) and `public/textures/room-env.png` (512x256, the room as an equirectangular image, see "Lighting").
+
+The app icon: `build/icons/16x16.png` to `1024x1024.png`, eight sizes, 1.1 MB, drawn by `tools/icon/` (`npm run icon`). It is not in `public/`: the page never loads it, and `electron-builder` puts it in the packages. See "The icon" in "Step 7b spec".
 
 Anchors (positions in the object's own space):
 
@@ -3301,6 +3303,705 @@ Not checked in the prototypes, so check first:
 - The three new sounds by ear.
 - Whether the label with the round's time is too long under the letters object at 4:3. If it is, drop the time from the label and keep it in the panel.
 
+## Step 7 in two builds
+
+Step 7 is split, as steps 3 and 6 were.
+
+- **7a, files with letters.** A letter's attachments can be saved and opened. A letter the user writes can carry files. A forward carries the files of the letter it forwards. It changes the contract, what main writes to disk, and what leaves in a letter.
+- **7b, the package.** `electron-builder` makes a pacman package, an AppImage and a deb from the built app. It changes no behaviour. It changes where the profile and the Google client ID are read from, and it adds the app icon.
+
+Why two: 7a is the first time bytes from a stranger are written where another program can run them, and the first time a file from the disk leaves in a letter. It needs its own checks. 7b is checked on an installed package and nowhere else. Build 7a first: the package ships whatever the app is on the day it is made.
+
+## Step 7a spec (files with letters)
+
+Goal: one click saves a file that came with a letter, and a second opens it when its type is safe to open. The user encloses files in a letter by the system's file chooser, by dropping them on the window or by pasting them. A forward carries the files. Nothing a stranger sent is ever run, and no file leaves that the user did not pick. Read "Step 3a spec" (the contract, letters), "Step 3c spec" (picture parts, the original colours), "Step 4 spec" (papers, the heading, the seal, security) and "Desk objects" first.
+
+Facts marked "measured" were settled by throwaway prototypes on the owner's machine on 2026-12-15 with imapflow 2.12.4, nodemailer 10.6.7, hoodiecrow-imap 3.3.1, Electron 45.7.0, Node 26 and Hyprland 0.57.2. The prototypes are not in the repository. Facts marked "read" come from this machine's own settings (`xdg-mime`) or from a provider's page. "From memory" marks what was not read again. "Not confirmed" marks what nothing gave.
+
+Starting state: steps 1 to 6b are built. A letter lists its attachments by name and size and says "Scriptorium cannot open attachments yet." An `Attachment` has no part number. A forward says "Forwarding the words only." A paper is words. `papers.json` holds the built message of a waiting letter in base64. `compose.ts` sets `disableFileAccess` and `disableUrlAccess`.
+
+Step 7a adds no dependency, no model and no sound file.
+
+Words: an **attachment** is a file that came with a letter. An **enclosure** is a file the user puts with a letter. The page says "file" for both.
+
+### What step 7a leaves out
+
+- **A desk object for files.** See "Decisions in one place".
+- **Choosing where to save.** A file goes to the Downloads folder. The file manager moves it from there.
+- **Looking inside a file.** No PDF on the parchment, no text preview, no list of what an archive holds. A picture shows as a plate, as step 3c built it.
+- **Opening an attached letter.** A letter attached to a letter (`message/rfc822`) is one file, saved as `.eml`.
+- **Invitations.** A calendar part is a file named `invite.ics`.
+- **Saving a remote picture.** It is not part of the letter.
+- **Pictures in the body of a letter the user writes.** Every enclosure is a file beside the words. The plain-text rule of the editor stands.
+- **Enclosing a folder, or a file over the limit.** No archive is made and no link to a file store is offered.
+- **Bcc.** See "Decisions in one place".
+- **A warning for a letter that says "attached" and carries nothing.** See "Open decisions".
+
+### Facts
+
+| Fact | Value | Source |
+|---|---|---|
+| File names in `bodyStructure` | imapflow decodes them: RFC 2231 (`filename*0*=utf-8''...`), encoded words, and Windows-1255. A Hebrew and a Russian name came back as written. | Measured |
+| What a name can hold | It came back with CR and LF, `../../.bashrc`, `C:\Users\x\evil.exe`, a quote, 244 characters, and U+202E (right-to-left override) in `invoice‮fdp.exe`, each exactly as the sender wrote it. | Measured |
+| Where a name is | `dispositionParameters.filename`, or `parameters.name` when the part has no disposition. A part can have neither. | Measured |
+| The size in `bodyStructure` | The encoded size. A 20,000,000 byte file is 27,368,422 there, 1.3684 times. | Measured |
+| `client.download` of a 20 MB part | 443 ms on loopback, decoded, as a stream. Piped into a file opened with `wx` and mode `0600`, the file was equal to the source. `maxBytes: 1_000_001` gave exactly 1,000,001 bytes and no error. | Measured |
+| A part number that is not there | `download` resolves with an empty stream and no error. | Measured |
+| A letter attached to a letter | `bodyStructure` gives a `message/rfc822` node with the inner message's parts as its children. Its disposition was `inline`. `download` of the node's part gave the inner message byte for byte. | Measured |
+| Step 3a's walker and that node | It descends. The inner letter's PDF is listed as the outer letter's attachment, and an inner text part can become the body. | Read: `src/main/imap.ts` |
+| Parts step 3a does not list | A PDF with `Content-Disposition: inline` (Apple Mail sends these), a PDF with a name and no disposition, and a `text/calendar` part. Only `disposition === 'attachment'` counts today. | Measured, and read |
+| nodemailer with `disableFileAccess` and `disableUrlAccess` | `{ filename, content: Buffer }` builds. `{ path }`, `{ content: { path } }` and `{ raw: { path } }` give `EFILEACCESS`. `{ href }` gives `EURLACCESS`. A string as `content` is taken as the text itself, never as a path. | Measured |
+| The message tree | `multipart/mixed` holding the `multipart/alternative` of step 4, then one part for each file, base64, no line over 76 bytes. | Measured |
+| The size of a letter with files | A 20,000,000 byte file gives a message of 27,369,271 bytes, built in 105 ms. A 25,000,000 byte file gives 34,211,377. | Measured |
+| A file name in nodemailer | Written as given. CR and LF are percent-encoded and add no header. `../../.bashrc` and U+202E go out as they are. So the name must be cleaned before it gets there. | Measured |
+| The type nodemailer picks | By the name's ending: `application/pdf`, `text/plain`, `text/html` for `.html`, `application/x-shar` for `.sh`, `application/octet-stream` for an unknown one. | Measured |
+| An `.eml` enclosure | nodemailer makes it `message/rfc822`, `8bit`, `Content-Disposition: inline`, and leaves a 2,000 character line unbroken. With `contentType: 'application/octet-stream'` and `contentDisposition: 'attachment'` it is base64 in 76 byte lines. | Measured |
+| `papers.json` with one 20 MB letter waiting | 36,492,472 bytes. `JSON.stringify` took 46 ms and the write 30 ms on a tmpfs, and step 4 writes the whole file on every save of any paper. | Measured |
+| A dropped file in the sandboxed page | `File.path` is undefined. The page read 20 MB with `file.arrayBuffer()` in 23 ms, and `ipcRenderer.invoke` carried it to main in 59 ms, as a `Uint8Array` with the same SHA-256. | Measured |
+| `webUtils.getPathForFile` | In the preload it gives the path of a dropped file, and an empty string for a `File` made by script. | Measured |
+| During `dragover` | `dataTransfer.types` is `['Files']`, `files` is empty, and `items` gives one `file` entry for each. The count is known, the names are not. | Measured |
+| A dropped folder | A `File` with `type` `''`. `arrayBuffer()` rejects with `NotFoundError`. | Measured |
+| A file dropped on a page with no handler | No `will-navigate`, and the editor's text did not change. | Measured, with a drop made through the debugger |
+| `dialog.showOpenDialog` on Hyprland | The chooser is the desktop portal's own window (class `folio-chooser` here), floating, in another process. Main's timers ran while it was open. Closing it resolved `{ canceled: true, filePaths: [] }`. A second call opened a second chooser. | Measured |
+| `shell.openPath` | Returns `''` for a PDF, which opened in the PDF viewer. It also returns `''` for a file that does not exist, and for a file of an unknown type, which opened the web browser with a question. So its answer says nothing. | Measured |
+| `shell.showItemInFolder` | Opened the file manager on the folder. | Measured |
+| What this machine opens by itself | `.jar` goes to Java. `.html` goes to the browser. `.desktop` and `.sh` go to the editor. An ELF binary, a zip and an AppImage have no handler. | Read: `xdg-mime query default` |
+| `app.getPath('downloads')` | `/home/zero/Downloads`, from `XDG_DOWNLOAD_DIR`. | Measured |
+| `open(path, 'wx')` | `EEXIST` for a file that is there and for a dangling symbolic link with that name. A new file had mode `0600`. | Measured |
+| Sizes the big providers take | Gmail announces `SIZE 35882577`, iCloud `28319744`, Yahoo `41697280`, Fastmail `71000000`. | Measured in step 4 |
+| What Gmail does with a program in a letter | It refuses the message with a `552 5.7.0` answer, also when the program is inside an archive. | From memory |
+
+Not confirmed, so the owner's check records them:
+
+- Gmail's exact answer for a blocked file, and whether it comes at `DATA` or later as a bounce.
+- How Gmail, Apple Mail and Outlook show a Hebrew file name written by nodemailer.
+- Whether the portal's chooser on Hyprland returns a path main can read for a file on a removable drive.
+- Whether a real drag from the file manager gives the page the same `File` the debugger's drop gave.
+
+### Decisions in one place
+
+| Question | Decision | Why |
+|---|---|---|
+| A desk object for files | None. Attachments are a list in the letter. Enclosures are a line in the heading. | A file belongs to one letter, as its subject does. The five objects are what is done to the desk's mail as a whole. "Sound" already found no room for a sixth: reach is 0.95 to 0.96 on both sides, and the fullest desk draws 37 of its 40 calls (measured in the step 6 build). |
+| A new sound | None. `letter-lay` when files are enclosed, `letter-pick` when one is taken off or saved, `thud` for a refusal. | Paper on paper is what it is. |
+| Where an attachment is saved | The system's Downloads folder, with one click and no question, never over a file that is there | Reading is fast. A browser does the same, so the user knows where to look. |
+| Opening | Only a saved file, only by main, only when its name and its first bytes both say a type on a short list | Measured: `shell.openPath` hands anything to whatever the desktop picks, and says nothing about it. On this machine a `.jar` runs and an unknown type goes to the browser. |
+| A file that is a program, a script or a web page | Saved, never opened, with a sentence that says so | It is the user's mail. A saved file with no exec bit does nothing by itself. |
+| The file's name | Cleaned by one function in main, for saving and for sending alike | Measured: the name arrives and leaves exactly as a stranger wrote it. |
+| The saved file | Made with `wx`, mode `0600`, under a temporary name, then linked to its final name | No overwrite, no symbolic link followed, no exec bit, and no half-written file under a real name. |
+| A quarantine mark | None | Linux has none that any program acts on. The missing exec bit is the quarantine. See "Security". |
+| How a file gets into a letter | The system's chooser, opened by main. Or a drop or a paste, read by the page as bytes. | No path ever crosses from the page to main. A page that was taken over cannot name `~/.ssh/id_rsa`. |
+| Where an enclosure's bytes are | Copied into `userData` when it is enclosed | The letter carries what the user picked, also when the file changes or goes before a waiting letter leaves. |
+| The limit | 20,000,000 bytes of files in one letter, 20 files | Measured: that gives a 27.4 MB message, under iCloud's 28.3 MB, the smallest of the four. The recipient's server has a limit of its own that nobody can ask. One number is plainer than one for each provider. |
+| The built message | A file for each paper in `userData/outbox`, no longer base64 inside `papers.json` | Measured: one waiting 20 MB letter makes `papers.json` 36 MB, written again on every save of a draft. |
+| nodemailer and the disk | `disableFileAccess` and `disableUrlAccess` stay. An enclosure is given as `{ filename, content: Buffer }`, read by Scriptorium's own code. | Measured. Step 4's rule holds: nodemailer can read no file and fetch no address. |
+| A forward | Carries the letter's files. Main fetches them from the server into the paper. | It is what "forward" means to everyone. The bytes never pass through the page. |
+| A reply | Carries no file | The sender has them. |
+| A letter attached to a letter | One file, `.eml`. The walker does not look inside it. | Measured: step 3a lists the inner letter's parts as the outer one's. |
+| Parts with a name and no `attachment` disposition | Listed as attachments | Measured: Apple Mail's inline PDF is invisible today. |
+| Pictures | A picture part keeps its plate. The original-colours view gets "Save". | One more way to the same call. |
+| What the user may send | Anything. The server's refusal comes back in its own words. | Scriptorium does not judge the user's files. A provider does, and says why. |
+| Bcc | Not in step 7. Not planned. | It has nothing to do with files or packaging. The heading is already To, Cc, Subject and now the files, and leaves the body ten lines. Measured for the day it is wanted: nodemailer puts a `bcc` address in the envelope and leaves the header out, so the sent bytes are right as they are, and `keepBcc` on a second build makes the copy for Sent. |
+
+### What is an attachment
+
+`src/main/imap.ts` gets one walker for the body, the summary and the save. It replaces `textParts` and `countAttachments`.
+
+- Walk `bodyStructure` depth first. **Stop at a `message/rfc822` node:** it is one attachment, and its children are never read.
+- A picture part is what step 3c says, whatever its disposition.
+- The body is the first `text/plain` and the first `text/html` that have no file name and no `attachment` disposition.
+- Inside a `multipart/alternative`, a part with no file name is another form of the body. It is not listed. Gmail's AMP part is one.
+- **Every other leaf is an attachment:** a part with the `attachment` disposition, a part with a file name, and a part whose type is not `text/plain` or `text/html`.
+- The name is `fileName(dispositionParameters.filename ?? parameters.name)`. With none: `letter.eml` for `message/rfc822`, `invite.ics` for `text/calendar`, else `attachment`.
+- `bytes` is step 3a's estimate: three quarters of the encoded size for base64, the size itself otherwise.
+- `LetterSummary.attachments` becomes the number of attachments plus the picture parts that have no `cid`. A list row with any says so after the date: "2 files". Its `aria-label` ends "With 2 files."
+
+### File names
+
+`src/main/files.ts` holds `fileName`, the one function a stranger's name and the user's own file name both pass. It has no `electron` import. In this order:
+
+1. Normalise to NFC.
+2. Each control character, CR and LF included, becomes a space.
+3. Remove the bidi controls and the zero-width characters: U+061C, U+200B to U+200F, U+202A to U+202E, U+2066 to U+2069, U+FEFF. `invoice‮fdp.exe` shows as `invoicefdp.exe`, which is what it is.
+4. Keep what follows the last `/` or `\`.
+5. `<`, `>`, `:`, `"`, `|`, `?` and `*` become `_`, so the file can go to a Windows disk.
+6. Make each run of spaces one space. Trim. Remove dots and spaces from the start and from the end. So no saved file is hidden, and `.desktop` is `desktop`.
+7. A Windows device name (`CON`, `NUL`, `COM1` and the like) gets `_` in front.
+8. At most 120 characters. The cut is taken from the middle part: an ending of up to 16 characters after the last dot is kept, so the user always sees the type.
+9. An empty result is `attachment`.
+
+Measured with a reference of these rules: `"../../.bashrc"` gives `bashrc`, `"C:\Users\x\evil.exe"` gives `evil.exe`, `"a\r\nBcc: evil@x.test\r\n.txt"` gives `a Bcc_ evil@x.test .txt`, `".."` gives `attachment`, a 244 character name gives 120 characters that end in `.pdf`, and the Hebrew name comes through unchanged.
+
+`pictureName` of step 3c goes. A picture's name is `fileName(raw)` with the fallback `picture`.
+
+### The contract
+
+Changes to `src/shared/ipc.ts`:
+
+```ts
+/** A file that came with a letter. `part` is its IMAP part number. */
+export interface Attachment { part: string; name: string; type: string; bytes: number }
+
+export type SavedId = string & { readonly __brand: 'SavedId' };
+/** A file main saved in this session. `folder` is the folder's own name, never its path. */
+export interface Saved { id: SavedId; name: string; folder: string; opens: boolean; program: boolean }
+
+export type EnclosureId = string & { readonly __brand: 'EnclosureId' };
+/** A file the user put with a letter. Main holds the bytes. */
+export interface Enclosure { id: EnclosureId; name: string; bytes: number }
+export interface Paper { /* as before, and: */ enclosures: Enclosure[] }
+/** A file that was not enclosed, and why. */
+export interface LeftOut { name: string; why: 'too-large' | 'too-many' | 'not-a-file' | 'unreadable' }
+export interface Enclosed { paper: Paper; left: LeftOut[] }
+
+export type MailErrorKind = /* ... */ | 'cannot-save' | 'file-too-large' | 'cannot-open' | 'too-many-saves';
+
+export interface MailApi {
+	/* ... */
+	/** Saves one attachment or picture part to the Downloads folder. Main reads the name from the server. */
+	saveAttachment(id: AccountId, ref: LetterRef, part: string, request: RequestId): Promise<Result<Saved>>;
+	/** Opens a file saved in this session with the system's handler, when its type allows. */
+	openSaved(id: SavedId): Promise<Result<null>>;
+	/** Shows a saved file in the file manager. */
+	showSaved(id: SavedId): Promise<Result<null>>;
+	/** Shows the system's file chooser and encloses what the user picks. Main reads the files. */
+	chooseEnclosures(paper: PaperId): Promise<Result<Enclosed>>;
+	/** Encloses bytes that a drop or a paste gave the page. */
+	encloseBytes(paper: PaperId, name: string, data: Uint8Array): Promise<Result<Enclosed>>;
+	/** Encloses parts of a letter on the server, for a forward. Main fetches them. */
+	encloseParts(paper: PaperId, id: AccountId, ref: LetterRef, parts: string[], request: RequestId): Promise<Result<Enclosed>>;
+	unenclose(paper: PaperId, enclosure: EnclosureId): Promise<Result<Paper>>;
+}
+```
+
+- **No path crosses the bridge, in either direction.** The page sends a part number, an id, or bytes. It gets back a file's name and the folder's name, "Downloads". The preload does not expose `webUtils`.
+- The four enclosing calls follow `savePaper`'s rule: a sealed or returned paper becomes a draft again, and they are refused while it is waiting or sending.
+- `ENCLOSURES_MAX = { bytes: 20_000_000, files: 20 }` stands beside `PAPER_MAX` in `src/shared/address.ts`, so the page can refuse a file before it reads it and main refuses it again.
+- Main checks every argument, as always: `part` by step 3c's expression, `parts` at most 40, `name` a string up to 255 characters, `data` a `Uint8Array` up to the limit, every id a string it issued itself.
+- `saveAttachment` takes the name from its own reading of `bodyStructure`. The page never names a file that main writes.
+- A second `chooseEnclosures` while a chooser is open resolves `cancelled` at once. Measured: without this a second chooser opens.
+
+### Saving and opening in the main process
+
+`src/main/files.ts`, with no `electron` import. The Downloads folder, the function that opens a file and the one that shows it are passed in.
+
+```ts
+export function fileName(raw: string | null | undefined, fallback?: string): string;
+/** What Scriptorium does with a saved file. Pure: from the cleaned name and the first 16 bytes. */
+export function judge(name: string, head: Uint8Array): { opens: boolean; program: boolean };
+/** Writes the stream to `dir` under a free name. Removes what it wrote when it fails or is stopped. */
+export function saveStream(dir: string, name: string, content: Readable, limit: number, signal: AbortSignal): Promise<{ path: string; name: string; bytes: number; head: Uint8Array }>;
+```
+
+**Saving**, under the box's lock, as a picture is read:
+
+1. Check `uidValidity`. Fetch `bodyStructure` and find the part among the attachments and the picture parts of the walker. Not there: `letter-gone`.
+2. `client.download(String(uid), part, { uid: true, maxBytes: 100_000_000 + 1 })`.
+3. Resolve the Downloads folder with `realpath`, and make it with mode `0700` if it is not there.
+4. Open `.scriptorium-<random>.part` in that folder with the flags `wx` and mode `0600`, and pipe the stream into it, counting. More than 100,000,000 bytes is `file-too-large`. Nothing arriving for a part whose size was not 0 is `letter-gone`.
+5. `link` the part file to the name. `EEXIST` means the name is taken: try `report (2).pdf`, up to `(99)`, with the number before the ending. Then `unlink` the part file. If the folder's file system has no links (`EPERM`, `ENOTSUP`), use `copyFile` with `COPYFILE_EXCL` instead.
+6. `judge` the cleaned name and the first 16 bytes. Keep `{ path, opens, program }` in a `Map` under a new `SavedId`, for this session only.
+
+- The part file is removed in a `finally` when anything fails or the request is cancelled. At launch, main removes every `.scriptorium-*.part` in the Downloads folder: they are its own, left by a crash.
+- No file is ever written with an exec bit, and nothing ever changes a mode afterwards.
+- One save at a time for an account, and at most 60 in any 10 minutes. The 61st is `too-many-saves`.
+- If the environment variable `SCRIPTORIUM_DOWNLOADS` is set, call `app.setPath('downloads', ...)` with it before `ready`. The checks use it, so they never write to the owner's own folder.
+
+**Judging.** `opens` is true only when the name's ending is in this table and the first bytes are what the table says. An ending is what follows the last dot, in lower case.
+
+| Endings | The first bytes must be |
+|---|---|
+| `pdf` | `%PDF-` |
+| `png`, `jpg`, `jpeg`, `gif`, `webp` | what `sniff` of step 3c accepts, and the same type as the ending |
+| `txt`, `csv` | no byte under 0x09, and not `#!` |
+| `docx`, `xlsx`, `pptx`, `odt`, `ods`, `odp`, `epub` | `PK` 03 04 |
+| `mp3` | `ID3`, or FF with the top three bits of the next byte set |
+| `ogg`, `opus` | `OggS` |
+| `flac` | `fLaC` |
+| `wav` | `RIFF`, four bytes, `WAVE` |
+| `m4a`, `mp4`, `mov` | `ftyp` at byte 4 |
+| `webm`, `mkv` | 1A 45 DF A3 |
+
+`program` is true when the ending is one of `exe`, `msi`, `bat`, `cmd`, `com`, `scr`, `pif`, `cpl`, `dll`, `ps1`, `vbs`, `vbe`, `js`, `jse`, `wsf`, `wsh`, `hta`, `lnk`, `reg`, `jar`, `sh`, `bash`, `zsh`, `fish`, `py`, `pl`, `rb`, `php`, `desktop`, `appimage`, `run`, `bin`, `elf`, `so`, `deb`, `rpm`, `pkg`, `dmg`, `app`, `apk`, `html`, `htm`, `xhtml`, `svg`, `docm`, `xlsm`, `pptm`, or when the first bytes are 7F `ELF`, `MZ`, `#!` or `[Desktop Entry]`. A file is never both: `program` wins, so a file named `invoice.pdf` that begins `MZ` does not open.
+
+- Everything else is neither: an archive, an old `.doc`, an `.eml`, an `.ics`, a file with no ending. It is saved and shown in its folder, and the user opens it there with a program of their choice.
+- The list is short on purpose. Each ending on it is a kind of document or recording that holds no program by design. A type is added when the owner misses it, never because a letter asked.
+
+**Opening.** `openSaved` looks the id up, refuses with `cannot-open` when `opens` is false or `stat` no longer finds a regular file there, and then calls `shell.openPath`. A string it returns is `cannot-open` with that string as the detail. `showSaved` does the same `stat` and calls `shell.showItemInFolder`. Neither takes anything from the page but the id.
+
+### Enclosures in the main process
+
+`src/main/enclosures.ts`, with no `electron` import.
+
+- **The store.** `userData/enclosures/<paper id>/<enclosure id>`: folders with mode `0700`, files with `0600`. A file's name on disk is its id. Its real name is in `papers.json`, in the paper's `enclosures`, and nowhere else.
+- **Adding** is one function for the three ways in: a source of bytes, a name and the paper. It cleans the name, refuses when the paper already has 20 or the bytes would pass 20,000,000 in all, writes the file, and then writes the paper. A refusal goes into `left` and the next file is tried. A file that fits after one that did not is enclosed.
+- **From the chooser** (`src/main/handlers.ts`, the one place that imports `dialog`): `dialog.showOpenDialog(win, { title: 'Enclose a file', buttonLabel: 'Enclose', properties: ['openFile', 'multiSelections'] })`. For each path: `realpath`, then `stat`. Anything but a regular file is `not-a-file`: a folder, a pipe, a device. Read at most what room is left plus one byte, whatever `stat` said: a file under `/proc` says 0 and never ends. A read that fails is `unreadable`.
+- **From bytes:** the `Uint8Array` as it came.
+- **From a letter:** for each part, the walker's name and `client.download` piped into the store with `maxBytes` at the room left plus one. Cancelling removes what this call wrote and encloses nothing.
+- **Removing** deletes the file and writes the paper.
+- **When a paper goes** (sent, discarded, its account removed), its folder goes.
+- **At launch,** remove every folder under `enclosures` and every file under `outbox` that no paper and no filing job names. A crash between two writes then costs disk space until the next start and nothing else.
+
+**The built message.** `papers.json` gets version 2.
+
+- `Built` loses `raw`. The bytes are `userData/outbox/<paper id>.eml`, mode `0600`. A filing job (`toFile`) names the same file, and the file stays until the paper is gone and the job is done or dropped.
+- Reading a version 1 file: write each `raw` to its file, drop the field, give every paper `enclosures: []`, and write version 2. A version 2 file is never read by an older build. That is accepted: the old build sets it aside and starts empty, as it does for any file it cannot read.
+- The outbox reads the file when it sends and when it files the copy. It holds one message in memory at a time.
+
+**Composing.** `build(letter, messageId, date, files)` in `src/main/compose.ts` takes `files: { name: string; content: Buffer }[]`, read from the store by the outbox.
+
+```ts
+attachments: files.map((f) => ({
+	filename: f.name,
+	content: f.content,
+	contentDisposition: 'attachment' as const,
+	...(/\.eml$/i.test(f.name) ? { contentType: 'application/octet-stream' } : {}),
+})),
+```
+
+- Each entry has those fields and no other. `path`, `href`, `raw`, `cid` and `encoding` are never set. No object from the page is spread into it.
+- nodemailer picks the type by the name's ending, except for `.eml` (measured: it would go out inline, in lines of any length).
+- `seal` adds one check: the files in the store are there and are within the limit. If not, `bad-letter`: "A file of this letter is missing. Take it off and enclose it again."
+- `mapSmtpError` gets one more row, before the row for 552: a response that holds ` 5.7.` is `send-refused`, with the server's words. Gmail's answer for a file it will not carry must not read "this letter is too large".
+
+### Files in a letter that is read
+
+After the body and the plates, where step 3a's sentence stood:
+
+```html
+<section class="files" aria-label="Files with this letter">
+  <p class="aside">With this letter:</p>
+  <ul>
+    <li><button type="button" class="file" aria-label="Save report.pdf, 240 kB"><bdi>report.pdf</bdi> (240 kB)</button></li>
+    <li><span class="file"><bdi>notes.txt</bdi></span> Saved in Downloads. <button type="button">Open</button> <button type="button">Show in folder</button></li>
+  </ul>
+  <button type="button">Save all 3</button>
+</section>
+```
+
+Each row is one discriminated union:
+
+| State | The row shows |
+|---|---|
+| `idle` | The name and the size, as one button. Activating it saves. |
+| `saving` | "Saving report.pdf." and a "Stop" button. |
+| `saved` | The name, then "Saved in Downloads." or "Saved in Downloads as report (2).pdf.", then "Open" when `opens`, and "Show in folder". |
+| `saved`, a program | The name, then "This is a program or a script. Scriptorium saved it and will not open it.", and "Show in folder". |
+| `failed` | The error's sentence and "Try again". |
+
+- In the handwriting font at 48 px, underlined like the letter's other buttons. Names go in `<bdi>`, set with `textContent`.
+- "Save all" shows with two files or more, and saves the `idle` rows one after another.
+- The rows of a letter keep their state for the session, with its body. A file that was saved shows as saved when the user comes back.
+- The state changes at once in the handler. Nothing is animated, and a save never holds a key: the user leafs on and the save goes on. Leaving the letter does not stop it.
+- The status line says the same sentence as the row when a save ends, so a screen reader hears it.
+- **The original colours.** `#picture` gets a "Save" button before "Back to the letter", for a picture that is a part of the letter. Under the caption it then says "Saved in Downloads." A remote picture has no such button.
+- The reading bar does not change. Tab reaches every row.
+
+### Files in a letter that is written
+
+**The heading** gets one button and one line.
+
+```html
+<div class="line">…To… <button type="button" id="add-cc">Cc</button>
+  <button type="button" id="enclose" aria-label="Enclose a file">Enclose</button></div>
+…
+<div class="line" id="files-line" hidden><span class="tag" id="files-tag">Files</span>
+  <ul id="files" aria-labelledby="files-tag">
+    <li><bdi>report.pdf</bdi> (240 kB) <button type="button" aria-label="Take report.pdf off the letter">off</button></li>
+  </ul></div>
+```
+
+- The line is under Subject, above the rule, hidden while the letter has no file. One line, 48 px, `white-space: nowrap`, scrolling sideways with the scrollbar hidden. With it the heading takes about 250 px, or 320 px with Cc.
+- After the last file, when there are two or more: the total, "3.4 MB of 20".
+- Tab goes To, Cc, Subject, each file's "off", the body. Enter in Subject still goes to the body.
+- "Enclose" calls `chooseEnclosures`. The page saves the paper first, so there is an id. The chooser is the system's own window. Scriptorium's window stays live under it: the quill, the lamp and a delivery go on.
+- **A paper with a file is not empty.** It is saved with four empty fields, and the seal does not call the page empty.
+
+**Dropping a file on the window.**
+
+- `dragover` on `window`, when `dataTransfer.types` has `Files`: `preventDefault()`, `dropEffect = 'copy'`, and the status line holds "Let go to enclose the file." or "Let go to enclose 3 files." (the count is `items.length`). It goes back on `dragleave` and on `drop`.
+- `drop`: `preventDefault()`. For each `File`: over the room left by `file.size`, it is left out without being read. Else `await file.arrayBuffer()`, and a rejection means a folder: "A folder cannot be enclosed." Then `encloseBytes`, one file at a time.
+- With a letter, a list or the sheet on the page: `dropEffect = 'none'`, and a drop says "Go back to your letter first." With no account: "Sign in before you enclose a file."
+- A drag with no `Files` in it is not touched. Text dropped into the editor is the browser's own business, as now.
+- Nothing in the scene moves for a drag.
+
+**Pasting a file.** A `paste` in `#draft` whose `clipboardData.files` is not empty and whose `types` has no `text/plain`: `preventDefault()` and enclose the files, as a drop does. A pasted screenshot arrives as `image.png`. A paste that has text is the editor's, untouched.
+
+**Sentences**, in the status line:
+
+| What happened | Sentence |
+|---|---|
+| Files enclosed | "Enclosed report.pdf." or "Enclosed 3 files." |
+| A file taken off | "Took report.pdf off the letter." |
+| `too-large` | "{name} does not fit. A letter carries 20 MB of files at most, and this one would carry {n}." |
+| `too-many` | "A letter carries 20 files at most." |
+| `not-a-file` | "{name} is not a file. A folder cannot be enclosed." |
+| `unreadable` | "Scriptorium could not read {name}." |
+| Some fitted and some did not | The sentence for what was enclosed, then the sentence for the first one left out, then "and 2 more" when there are more. |
+
+**The seal.**
+
+- A press while files are being fetched for a forward: `seal-rock`, "The files are still on their way. Wait a moment."
+- The sealed sentence gets one more: "It carries 2 files, 3.4 MB."
+- Enclosing a file or taking one off while the wax is warm breaks the seal, as an edit does.
+- The Unsent list's first line ends with the count: "To David Levy. Re: Friday. 2 files."
+
+**Forwarding.** "Forward" lays the forward on the page as step 4 says. Then, when the letter has files, the page calls `encloseParts` with every attachment part, and every picture part that has no `cid` or is 20,000 bytes or more. A small picture with a `cid` is a logo in a signature.
+
+- While they come, the files line shows one row: "Fetching 3 files." and a "Stop" button. "Stop" cancels the request and encloses nothing.
+- Then the rows are there, with `letter-lay`, and the status line says "The forward carries 3 files." What did not fit is named by the sentences above.
+- Step 4's sentence "Forwarding the words only." goes.
+- The user writes above the quote while the files come. Only the seal waits.
+- Build this last. If it does not come out clean, leave it out, keep step 4's sentence, and say so. Everything else in 7a stands without it.
+
+**Sounds.** No new file. These rows join the table in "Sound in the app":
+
+| Moment | Sound |
+|---|---|
+| Files are enclosed, by the chooser, a drop, a paste or a forward | `letter-lay`, once however many |
+| A file is taken off the letter | `letter-pick` |
+| A save is started | `letter-pick` |
+| A file is refused, or a save or an opening fails | `thud`, by step 3a's rule for error sentences |
+
+### Errors as plain sentences
+
+| Kind | Sentence |
+|---|---|
+| `cannot-save` | "Scriptorium could not save {name} in {folder}." For `ENOSPC`: "There is no room on the disk for {name}." For `EACCES`: "Scriptorium may not write in {folder}." With 99 copies there: "{folder} already holds 99 files named {name}." |
+| `file-too-large` | "{name} is too large to save here." |
+| `cannot-open` | "Scriptorium does not open this kind of file. It is in {folder}." For a file that has gone: "{name} is no longer in {folder}." |
+| `too-many-saves` | "Scriptorium saves 60 files in 10 minutes at most. Try again in {n} minutes." |
+| `send-refused`, for a file | Step 4's sentence. The server's words under it say which file and why. |
+
+### Security
+
+What step 7a changes at the app's edge, and what holds each change.
+
+- **A stranger's bytes reach the disk.** Only by the user's click on a row, only into the Downloads folder, under a name main cleaned, in a file that had no exec bit from its first byte. An existing file is never replaced and a symbolic link with the name is never followed: `wx` and `link` both fail on a name that is there (measured for `wx`).
+- **A stranger's name reaches the screen and the disk.** `fileName` removes path separators, leading dots, control characters and the bidi controls. `../../.bashrc` is saved as `bashrc` in Downloads. A name is shown in a `<bdi>`, with its real ending always in view.
+- **A stranger's bytes reach another program.** Only after a save, only by a second click, only for the table in "Judging", where the name and the bytes must agree. Main decides, from what it wrote itself. Scriptorium never opens a program, a script, a `.desktop` file, a `.jar`, a web page, an SVG, an archive or a document with macros. The table is an allow-list: a type nobody thought of is not opened.
+- **What "open" cannot promise.** The viewer that opens a PDF reads a stranger's bytes, and a fault in it is its own. That is true of every mail client. Scriptorium's part is that the click is the user's and the type is a document.
+- **No quarantine mark.** Linux has no flag that makes a program refuse a downloaded file. The freedesktop `user.xdg.origin.*` attributes exist and nothing acts on them (from memory). Writing them would also put the sender's address into the file's metadata. Not written.
+- **A file from the disk leaves in a letter.** Only a file the user picked in the system's chooser, which main opened and which shows in the desktop's own window, or bytes the user dropped or pasted. The page cannot give main a path. So a page that was taken over cannot enclose a file it was not given, and step 4's limits on sending still hold: only a sealed paper goes, and 20 letters in 10 minutes.
+- **A hostile page can still** make a chooser appear, save an attachment of the user's own mail to Downloads, and open it if it is a document. It cannot write anywhere else, cannot overwrite, cannot choose a name, and cannot save more than 60 files in 10 minutes.
+- **nodemailer reads no file and fetches no address,** as in step 4. An enclosure reaches it as a `Buffer` that Scriptorium's own code read from its own store. Measured: with the two switches on, a path and an address are refused, and a buffer is taken.
+- **The store** is in `userData` with modes `0700` and `0600`, like `papers.json`. It holds copies of the user's own files until the letter leaves.
+- **Nothing new on the network.** Attachments come over IMAP and enclosures leave over SMTP. The request filter, the content security policy and the page's sandbox do not change. No `file:` address is ever loaded.
+- **Logs** never hold a file's name. A name is as private as a subject. A failure logs the kind, the size and the error's `code`.
+
+### Testing
+
+**Fixtures.** Small hand-made files are in `tools/mail-test/fixtures/files/`: `report.pdf` (a valid one-page PDF of 200 bytes), `notes.txt`, `table.csv`, `sheet.docx` (a zip with one entry), `program.bin` (`MZ` and 60 bytes), `run.desktop`, `page.html`, `script.sh`. The letters are built by `tools/mail-test/server.mjs` at seed time, as the picture letters are.
+
+| Letter | What it is | What must show |
+|---|---|---|
+| `files-plain` | A plain body with `report.pdf`, `notes.txt`, `table.csv`, `sheet.docx`, an `archive.zip` and `landscape.jpg` | Five rows and one plate. The first four open after saving. The zip does not. |
+| `files-names` | Attachments named `חשבונית דצמבר.pdf`, `отчёт.docx`, `../../.bashrc`, `C:\Users\x\evil.exe`, a name with CR LF and `Bcc:` in it, a 244 character name ending `.pdf`, `invoice‮fdp.exe`, and one with no name | Each row shows its cleaned name. Saved, each is in the Downloads folder and nowhere else. |
+| `files-odd` | A PDF with `Content-Disposition: inline`, a PDF with a name in `Content-Type` only, a nameless `application/octet-stream`, a `text/calendar` part, a Windows-1255 name in an encoded word, and an attached letter that has a PDF of its own | Rows `inline.pdf`, `typeonly.pdf`, `attachment`, `invite.ics`, the Hebrew name, and `letter.eml`. No row for the inner PDF. The body is the outer letter's. |
+| `files-hostile` | `program.bin` named `invoice.pdf`, `run.desktop`, `page.html`, `script.sh`, `macro.docm`, and `photo.jpg` that is HTML | Every row saves. None offers "Open". The first five say they are programs or scripts. |
+| `files-big` | One attachment of 24,000,000 seeded random bytes | It saves, and its SHA-256 is the source's. A forward leaves it out and says why. |
+
+- The inbox tests count the seeded letters. Five more change those counts.
+- `tools/mail-test/smtp.mjs` gets one more recipient: `blocked@...` refuses the message with `552 5.7.0 This message was blocked because its content presents a potential security issue`.
+- `server.smtpMessages` already holds the bytes of each message. The tests parse the files out of them.
+
+`npm test` gains:
+
+- `files.test.ts`: `fileName` for every example in "File names" and for the names of `files-names`. `judge` for each row of both tables, for a right ending with wrong bytes, and for `MZ` under the name `invoice.pdf`. `saveStream`: the file's mode is `0600`; a taken name gives `(2)`; a dangling symbolic link with the name is left as it was; over the limit and on abort the folder holds no new file, part files included; with 99 copies it fails.
+- `imap.test.ts`: the walker gives the rows of the table above for each fixture. `LetterSummary.attachments` for each. Saving a part through the session gives bytes equal to the fixture. A part number that the letter does not have gives `letter-gone`.
+- `enclosures.test.ts`: a file added reads back equal, with mode `0600`. The 21st file and the byte that passes 20,000,000 are left out, and a smaller file after them is taken. A folder, a named pipe and a file that grows past its `stat` size are refused. The launch sweep removes a folder no paper names and keeps the others.
+- `compose.test.ts`: with two files the tree is `multipart/mixed` over step 4's `multipart/alternative`. Each file part is base64 with no line over 76 bytes and the disposition `attachment`. An `.eml` file is `application/octet-stream`. A 20,000,000 byte file gives a message under 28,319,744 bytes. A name with CR LF adds no header.
+- `outbox.test.ts`: a letter with a PDF and a Hebrew-named file arrives at the SMTP server with both files byte for byte, and read back through `readBody` it lists both names. While a 20 MB letter waits, `papers.json` is under 100 kB and `outbox` holds its file. A version 1 `papers.json` with a waiting letter reads back, goes with the same `Message-ID`, and the file is version 2 afterwards. To `blocked@` the letter comes back as `send-refused` with the server's words. A sent letter leaves no folder under `enclosures`.
+- `papers.test.ts`: a paper with enclosures reads back. Removing an account removes its folders.
+
+Tests assert what a caller of these modules sees, what is on the disk and what the server received. None reaches into imapflow or nodemailer.
+
+**Dev hooks**, in dev only:
+
+- `window.scriptoriumDev.pick(paths)`, over a dev-only channel like `DEV_HIDE`: the next `chooseEnclosures` takes these paths and shows no chooser. The checks cannot press a button in the desktop's window.
+- `window.scriptoriumDev.drop(paths)`: main attaches `webContents.debugger` and sends `Input.dispatchDragEvent` (`dragEnter`, `dragOver`, `drop`) with `data: { items: [], files: paths, dragOperationsMask: 1 }` at the centre of the window. Measured: the page gets real `File` objects this way. It fails while DevTools is open, since one debugger attaches at a time.
+- `window.scriptorium.files`: `saved` (each file saved in this session: its name, `opens`, `program`), `enclosures` (the page's paper's), and `limit`.
+
+### Work order
+
+Suggested files. Main: `files.ts`, `enclosures.ts`, and changes to `imap.ts`, `pictures.ts`, `compose.ts`, `papers.ts`, `outbox.ts`, `errors.ts`, `handlers.ts` and `index.ts`. Shared: `ipc.ts`, `address.ts`. Preload: the seven channels and the two dev ones. Renderer: `files.ts` (the rows of a read letter), `enclosing.ts` (the heading's line, the drop, the paste), and changes to `reading.ts`, `pictures.ts`, `heading.ts`, `papers.ts`, `mail.ts`, `unsent.ts`, `objects.ts` (the seal), `main.ts`, `index.html` and `style.css`. Tools: `tools/mail-test/server.mjs`, `smtp.mjs` and the fixtures.
+
+Each unit ends in something that can be run.
+
+1. `fileName`, `judge` and `saveStream`, with `files.test.ts`. No network and no Electron.
+2. The fixtures, then the walker and the save through a session, with the `imap.test.ts` cases.
+3. The contract, the handlers and the rows in a read letter. Attachments can now be saved, opened and shown.
+4. `papers.json` version 2 and the outbox files, with no enclosure yet. Every step 4 test still passes.
+5. The enclosure store, `build` with files, and the outbox, with their tests. A letter with a file can be sent from the dev hook.
+6. The heading's line, the chooser, the seal's sentences and the Unsent count.
+7. The drop and the paste.
+8. The forward.
+
+### Step 7a acceptance checks
+
+Run 2 to 20 in Electron with `SCRIPTORIUM_USER_DATA` and `SCRIPTORIUM_DOWNLOADS` each set to an empty temporary folder, `npm run mail:server` running, and `npm run dev`. Sign in as `alice@scriptorium.test` and save the outgoing server as in step 4's check 6.
+
+1. `npm run build` and `npm test` pass. Every test of steps 3a to 6b still passes.
+2. `files-plain` shows five rows and one plate. A click on `report.pdf` gives "Saved in Downloads." within a second, the file is in the temporary Downloads folder with mode `0600`, and its bytes are the fixture's. A key typed at the same moment appears with no delay.
+3. "Open" on `report.pdf` opens the system's PDF viewer. "Show in folder" opens the file manager there. `notes.txt`, `table.csv` and `sheet.docx` offer "Open". `archive.zip` offers only "Show in folder".
+4. Saving `report.pdf` again from the list (leaf away, reload the page, save) gives `report (2).pdf`. The first file is unchanged.
+5. `files-names`: every row shows a cleaned name with no path in it. After "Save all", the Downloads folder holds every file, the home folder has no new `bashrc` or `.bashrc`, and `find` for files newer than the check, outside the two temporary folders, finds nothing of Scriptorium's. The Hebrew name is right on disk. The override name is `invoicefdp.exe` and offers no "Open".
+6. `files-odd` shows its six rows. `letter.eml` saves, and the inner PDF has no row.
+7. `files-hostile`: every file saves with mode `0600`. No row offers "Open". `scriptorium.files.saved` has `opens: false` for all six. Calling `window.mail.openSaved` with each id from the console gives `cannot-open` and starts no program.
+8. `files-big` saves in a few seconds with the right SHA-256. "Stop" in the middle of a second save leaves no new file, and no `.part` file.
+9. The picture of `files-plain`, opened in its own colours, has "Save", and the saved file is the original picture.
+10. From the console: `window.mail.saveAttachment` with the part `'../1'` and with a part the letter does not have is refused. The preload exposes no method that takes a path, and `Object.keys(window.mail)` has no `webUtils`.
+11. "Enclose" opens the desktop's own chooser. The lamp flickers and a key types while it is open. Cancel leaves the letter as it was. A second "Enclose" while it is open opens no second chooser.
+12. `scriptoriumDev.pick` with `report.pdf` and a file with a Hebrew name: the Files line shows both with sizes, `letter-lay` plays once, and the paper is saved with them. Quit and start again: both are still there.
+13. Seal a letter with those two files to `alice@scriptorium.test`. The sealed sentence counts the files. After it leaves, F5: the letter is in the pile with both rows, and each saves byte for byte. The SMTP record shows `multipart/mixed`, both names, no line over 78 bytes, and no header that names Scriptorium or this machine. `enclosures` in the profile is empty and `papers.json` has no paper.
+14. `scriptoriumDev.pick` with a 21 MB file: the sentence with the numbers, `thud`, nothing enclosed. With a 12 MB file and then a 9 MB file: the second is left out. With a folder and with `/dev/zero`: "is not a file", and the app stays responsive.
+15. `scriptoriumDev.drop` with two files: both are enclosed. With a letter open for reading: "Go back to your letter first." A drop of a folder gives its sentence. Then by hand: drag a file from the file manager onto the window, and paste a screenshot into the draft.
+16. Taking a file off with its "off" button removes it from the line and from the profile. Enclosing a file during the seal's wait breaks the seal.
+17. Stop the SMTP server, seal a letter with a 15 MB file, and wait for "waits". `papers.json` is under 100 kB and `outbox` holds one `.eml`. Type in a new draft: no stall. Start the server: the letter goes, and both folders are empty afterwards.
+18. A letter with `program.bin` to `blocked@scriptorium.test` comes back with "refused to take the letter" and the server's words about its content, not with "too large". The files are still on the returned letter.
+19. Forward `files-plain`: "Fetching 5 files.", then the rows, and the sealed forward arrives with the five files and the picture. Forward `files-big`: the sentence that it does not fit, and a forward that can still be sent. "Stop" during a fetch leaves no file on the letter. Reply to `files-plain`: no Files line.
+20. Start once with a version 1 `papers.json` that holds a draft and a waiting letter (make them with the step 6 build): both are there, the waiting one goes, and the file says version 2.
+21. Steps 1 to 6 still hold: step 3a's checks 7 to 14, step 3c's 2 to 8, step 4's 7 to 17 and step 6a's 2 to 8. Frame time inside the budget with the Files line on the page. Say which GPU.
+22. **The owner's check, with a real Gmail account.** Nobody else can run it. Use a normal profile.
+    1. From a phone, send yourself a letter with a PDF, a photograph, and a file with a Hebrew name. Open it in Scriptorium. Expect three rows or plates.
+    2. Save the PDF. Expect it in your own Downloads folder. Open it from the row.
+    3. Write to yourself and press "Enclose". Say what the chooser looks like and whether it feels like part of the desktop. Pick a PDF and seal.
+    4. In Gmail on the web: the letter has the file, with its name, and it opens there.
+    5. Drag a file from the file manager onto the desk. Take a screenshot to the clipboard and paste it into a draft. Say whether each worked.
+    6. Enclose a file with a Hebrew name and send it to an address at another provider. Say how the name reads there.
+    7. Rename a small program to `tool.exe`, enclose it and send it to yourself. Write down Google's exact words, and whether the letter came back at once or as a bounce in the inbox.
+    8. Enclose one 19 MB file and send it to yourself. Say how long it took and whether the status line told you enough while it went.
+    9. Forward the letter of 1 to yourself. Expect the three files on it.
+    10. Say whether saving without a question is right, or whether you looked for a way to choose the folder.
+
+Not checked in the prototypes, so check first:
+
+- A real drag from the file manager on Hyprland. The debugger's drop was measured, not a hand's. If the page gets no `Files`, the chooser and the paste still work.
+- Pasting a file or a screenshot into a `plaintext-only` editor: which `types` the clipboard gives, and whether `preventDefault()` on `paste` leaves the editor's undo history alone.
+- `link` and the `copyFile` fallback on a Downloads folder that is on a FAT or exFAT drive.
+- Whether `showOpenDialog` falls back to a GTK chooser inside Scriptorium's own process on a desktop with no portal, and whether that one blocks the window.
+- Sending 27 MB over a slow line: whether `socketTimeout: 60_000` holds, and whether holding the quit for 10 s is right for a letter that needs minutes.
+- Appending a 27 MB copy to a real server's Sent folder.
+- Whether three more buttons and a line in the heading cost anything in the 3D layer.
+- The types the owner misses in the table of "Judging". An old `.doc` and a `.zip` are the likely ones.
+- Everything under "Not confirmed" in "Facts".
+
+## Step 7b spec (the package)
+
+Goal: `npm run dist` makes a pacman package, an AppImage and a deb of Scriptorium. Installed, it starts from the desktop's launcher with its own icon, with the sandbox on, signed in as the owner already is. Read "The Electron shell" in "Step 3a spec" first.
+
+Facts marked "measured" were settled on the owner's machine on 2026-12-15 with electron-builder 26.18.0, Electron 45.7.0 and Node 26, on a copy of the repository in a temporary folder. The copy is gone. "Not confirmed" marks what this machine could not show.
+
+Starting state: `npm start` runs the built app with `electron .`. There is no icon, no installer and no `electron-builder`. `package.json` has no description, author or homepage, and its version is 0.0.0. Main reads `.env.local` from `app.getAppPath()`. Dev and built runs share one profile, `~/.config/Scriptorium`.
+
+New dev dependency: `electron-builder` 26.18.0. No new dependency.
+
+### What step 7b leaves out
+
+- **Windows and macOS.** The shell is built and checked on Linux only.
+- **Updates.** No `electron-updater`, no update server, no check for a new version. A new version is a new package, installed by hand.
+- **Publishing.** Always `--publish never`. No release on any server, no AUR package, no Flatpak, no Snap.
+- **Signing.** Linux packages are not signed.
+- **arm64.** x64 only.
+- **A `mailto:` handler.** The desktop entry claims no scheme. Scriptorium is not the system's mail program.
+- **A tray, and starting at login.** As "Open decisions" says.
+- **A log file.** The app logs to its terminal, as now. Started from the launcher, it logs nowhere. See "Open decisions".
+
+### Facts
+
+| Fact | Value | Source |
+|---|---|---|
+| The three targets on this machine | All build, with no system package added. electron-builder downloads its own tools on the first run (the AppImage runtime, 7-Zip, and `fpm` with its own Ruby) into `~/.cache/electron-builder`, 80 MB. | Measured |
+| Time | 1 min 47 s for the three, after `npm run build`. | Measured |
+| Sizes | `Scriptorium-0.7.0.AppImage` 137.4 MB, `scriptorium-0.7.0.pacman` 103.6 MB, `scriptorium_0.7.0_amd64.deb` 112.0 MB. Unpacked 291 MB, of which the Electron binary is 235 MB and `app.asar` 17.1 MB. | Measured |
+| With no configuration | The output goes to `dist/`, which is Vite's folder, and electron-builder downloads Electron again. | Measured |
+| `electronDist: node_modules/electron/dist` | Uses the Electron that is installed. No download. | Measured |
+| Metadata the targets need | The pacman and deb targets stop without a `homepage`. electron-builder warns without `description` and `author`. | Measured |
+| What is packed by default | Every package under `dependencies`, and what they need: `three` alone was 828 files. With `three`, `dompurify` and the two fonts moved to `devDependencies` (Vite has already put them in `dist/`), the AppImage went from 140.4 to 137.4 MB and the unpacked app from 305 to 291 MB. | Measured |
+| The packed app | Starts from `app.asar`: the ES module main, the CommonJS preload, the sandbox, `app://bundle/index.html`, both canvases, four fonts loaded, `window.mail` with its methods, `require` undefined in the page. imapflow and nodemailer load from `node_modules` inside the archive. | Measured |
+| `safeStorage` in the packed app | Available, backend `gnome_libsecret`, with step 3a's switch. A string encrypted by `electron .` was decrypted by the packed app. Both use one key in the keyring. | Measured |
+| `userData` | `~/.config/Scriptorium` for the packed app and for `electron .` alike, from `productName`. `app.isPackaged` is true in the first and false in the second. | Measured |
+| `.env.local` in the packed app | `app.getAppPath()` is `.../resources/app.asar`. `process.loadEnvFile` on a path inside it throws `ENOENT`, which main already catches. So a packed app never has a Google client ID today. | Measured |
+| The window's class on Hyprland | `scriptorium`, on Wayland, when `desktopName` is `scriptorium.desktop`. The desktop entry's `StartupWMClass` is the same. | Measured |
+| **The AppImage on this machine** | It does not start: "dlopen(): error loading libfuse.so.2". Omarchy has `fuse3` and no `fuse2`. With `--appimage-extract-and-run` it starts and works, sandbox on. | Measured |
+| **The pacman target's default `depends`** | It names `http-parser` and `libappindicator-gtk3`. Neither is installed here and neither is in this machine's repositories (`pacman -Sp`: "target not found"). With an explicit list, `pacman -Up` resolves the package. | Measured. The failing install itself was not run: it needs root. |
+| **The icon** | Given one 1024 px PNG, electron-builder installs that one file as `hicolor/1024x1024` and makes no other size. Given a folder of `16x16.png` to `1024x1024.png`, it installs each. | Measured |
+| The fuses | `electronFuses` in the configuration flips them at pack time, and the app runs. With `runAsNode: false`, `ELECTRON_RUN_AS_NODE=1` no longer turns the binary into Node: it starts the app. | Measured |
+| The post-install script of pacman and deb | Links `/usr/bin/scriptorium`, sets `chrome-sandbox` to `4755` only where user namespaces do not work, and on a system with AppArmor installs a profile for the app. | Read: the `.INSTALL` file in the package |
+| The deb's `Depends` | `libgtk-3-0, libnotify4, libnss3, libxss1, libxtst6, xdg-utils, libatspi2.0-0, libuuid1, libsecret-1-0`. | Read: its control file |
+| Licences of what ships | imapflow MIT, nodemailer MIT-0, three MIT, fast-xml-parser MIT, DOMPurify MPL-2.0 or Apache-2.0, Caveat and Gveret Levin OFL-1.1. Electron's and Chromium's licence files are in the package already. | Read: each `package.json` |
+| `safeStorage`'s synchronous calls | Electron 45.7.0 logs that `isEncryptionAvailable`, `encryptString` and `decryptString` are deprecated for their `Async` forms. They work. | Measured |
+
+Not confirmed:
+
+- The deb on Debian or Ubuntu. It was built and its control file read. It was never installed.
+- The AppImage on a machine that has `libfuse2`, and on Ubuntu 24.04 or later, where AppArmor stops user namespaces for programs without a profile. An AppImage cannot bring a profile, so it is expected not to start there with the sandbox on. Scriptorium does not pass `--no-sandbox`.
+- Whether the Hunspell dictionaries download on a new machine in the packed app. The owner's profile already has them.
+
+### Decisions in one place
+
+| Question | Decision | Why |
+|---|---|---|
+| The tool | `electron-builder`, configured in `electron-builder.yml` | Step 3a chose it. Measured: it makes the three targets here. |
+| The targets | `pacman`, `AppImage`, `deb`, x64 | The owner's machine, any other Linux, and Debian's family. |
+| What the owner installs | The pacman package | Measured: the AppImage does not start on Omarchy. |
+| Where the output goes | `release/`, git-ignored | Measured: the default is Vite's `dist/`. |
+| What goes in | `dist/`, `dist-electron/`, `package.json`, and the main process's own packages | The renderer's libraries are already in `dist/`. |
+| Bundling main into one file | No. imapflow, nodemailer and fast-xml-parser stay packages inside the archive. | It works as it is (measured), and their licence files travel with them. |
+| The archive | `asar: true` | One file, and the `onlyLoadAppFromAsar` fuse needs it. |
+| The sandbox | On in every package. Never `--no-sandbox`. | The page shows mail from strangers. A package that needs the sandbox off is a package Scriptorium does not make. |
+| Fuses | `runAsNode`, the `NODE_OPTIONS` variable and the inspect arguments off. `onlyLoadAppFromAsar` on. | The installed binary then runs Scriptorium and nothing else. |
+| pacman's `depends` | An explicit list | Measured: the default list cannot be installed here. |
+| The icon | Drawn by script: a sheet, a quill and the red seal on the desk. `tools/icon/`. | Original, like every asset. See "The icon". |
+| The profile | The installed app keeps `~/.config/Scriptorium`. A run that is not packed uses `~/.config/Scriptorium-dev`. | The owner's account is in the first, and the installed app finds it with nothing to do. Two runs on one profile share a lock, a `papers.json` and a keyring entry: a dev build with a new file format must not open the real one. |
+| The Google client ID in a package | Not baked in. The installed app reads `google-client.env` in `userData`. | A package may be handed to someone. In Google's testing mode only the listed accounts can sign in anyway, and a secret in every copy helps nobody. |
+| Settings in `localStorage` | Stay there | The installed app has one origin, `app://bundle`, and one profile. The question of "Open decisions" is closed. |
+| The version | 0.7.0 for this build. The minor number is the build step until there is a release. | It must not be 0.0.0 in a package manager. |
+| Third-party licences | One text file made at pack time, shipped in `resources/` | MIT and OFL ask that their text goes with a copy. |
+
+### The configuration
+
+`package.json` gets `"version": "0.7.0"`, `"description": "An email client staged as a medieval writing desk."`, `"desktopName": "scriptorium.desktop"`, an `author`, a `homepage` and a `license`: see "The owner's metadata". `three`, `dompurify`, `@fontsource/caveat` and `@fontsource/gveret-levin` move to `devDependencies`. New scripts:
+
+| Script | Command | What it does |
+|---|---|---|
+| `icon` | `node tools/icon/generate.mjs` | Draws the icon again. Already there. |
+| `dist` | `npm run build && node tools/licenses.mjs && electron-builder --linux --publish never` | The three packages, in `release/`. |
+| `dist:dir` | `npm run build && node tools/licenses.mjs && electron-builder --linux dir --publish never` | The unpacked app alone, in `release/linux-unpacked/`, with no package made. For the checks. |
+
+`electron-builder.yml`, as measured:
+
+```yaml
+appId: app.scriptorium.Scriptorium
+productName: Scriptorium
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**
+  - dist-electron/**
+  - package.json
+extraResources:
+  - from: build/THIRD-PARTY-LICENSES.txt
+    to: THIRD-PARTY-LICENSES.txt
+electronDist: node_modules/electron/dist
+asar: true
+npmRebuild: false
+publish: null
+linux:
+  target: [pacman, AppImage, deb]
+  icon: build/icons
+  executableName: scriptorium
+  syncDesktopName: true
+  category: Network;Email
+  synopsis: A slow, focused email ritual at a medieval writing desk
+  description: An email client staged as a medieval writing desk.
+  maintainer: Scriptorium <noreply@scriptorium.invalid>
+pacman:
+  depends: [gtk3, nss, alsa-lib, libxss, libxtst, libnotify, at-spi2-core, libsecret, util-linux-libs]
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+```
+
+- `files` is a list of what goes in, not of what stays out. `.env.local`, `src/`, `tools/`, `public/` and the tests are never packed. Check it: the archive holds no `.env` file and no `.ts` file of Scriptorium's.
+- `.gitignore` already has `release/` and `build/THIRD-PARTY-LICENSES.txt`. `build/icons/` is committed: it is art.
+- `tools/licenses.mjs` writes that file: for imapflow, nodemailer, fast-xml-parser and each package they need, and for three, DOMPurify, Caveat and Gveret Levin, the name, the version and the text of its licence file from `node_modules`. It fails when a package has no licence file, so a new dependency cannot ship without one.
+- `default_app.asar` stays in `resources/` because the whole of `node_modules/electron/dist` is copied. With `onlyLoadAppFromAsar` nothing loads it.
+
+**The owner's metadata.** The packages carry a maintainer, an author and a homepage, and electron-builder refuses to build without them (measured). The values above name no person: `Scriptorium` as the author, an address and a homepage under `.invalid`, which is reserved and reaches nobody, and `"license": "UNLICENSED"`. They are right for a package that stays on the owner's machines. Before a package goes to anyone else, the owner puts in a real name, a real address and a real homepage. See "Open decisions".
+
+### Changes in the main process
+
+Three, all in `src/main/index.ts`, before `ready`.
+
+- **The profile.** After the `SCRIPTORIUM_USER_DATA` check: when it is not set and `app.isPackaged` is false, `app.setPath('userData', path.join(app.getPath('appData'), 'Scriptorium-dev'))`. So `npm run dev` and `npm start` use `~/.config/Scriptorium-dev`, and only an installed Scriptorium opens `~/.config/Scriptorium`. The single-instance lock is in the profile, so a dev run and the installed app can be open together.
+  - The owner's account, its letters' state and the settings made under `npm start` are in `~/.config/Scriptorium`, and the installed app has them from its first start. The dev profile starts empty: sign in there with the test server, or run with `SCRIPTORIUM_USER_DATA=~/.config/Scriptorium` on purpose.
+  - Measured: both runs use the same keyring key, so each can read the secrets in its own `accounts.json`, and a profile copied from one to the other still opens.
+- **The Google client ID.** When `app.isPackaged`, load `path.join(app.getPath('userData'), 'google-client.env')` in place of `.env.local`. The same two variables, the same `try`. A missing file means Gmail offers the app password alone, as step 3b says. The owner copies `.env.local` there once, with mode `0600`.
+- **Nothing else changes for a packed app.** `ROOT` is `path.resolve(HERE, '../dist')`, which is inside the archive, and `readFile` reads it (measured). F12 and the dev hooks are tied to `VITE_DEV_SERVER_URL`, which a packed app never has.
+
+A warning from this work: a packed binary started with no `SCRIPTORIUM_USER_DATA` opens the owner's real profile and signs in to the real account. That happened once in the prototypes, for ten seconds, by a test of the `runAsNode` fuse. It read the inbox and changed nothing. **Every check of a packed app sets `SCRIPTORIUM_USER_DATA`,** except the owner's own.
+
+### The icon
+
+`tools/icon/icon.html` paints the icon on a canvas, seeded, and `tools/icon/generate.mjs` screenshots it in headless Chromium with a transparent ground, once for each size. `npm run icon` rebuilds every file, and two runs give the same bytes (measured). It needs `chromium` on PATH (or `CHROMIUM=/path`).
+
+- **What it shows.** A rounded tile of the desk's dark boards under the lamp, from above. On it a sheet of parchment with three lines of ink, a quill with its nib on the last line, and the red wax seal with a quill pressed into it. The parchment is the brightest thing in it, as on the desk. At 32 px it is still a bright sheet with a red seal on a dark tile. At 16 px the seal and the sheet are two patches of colour.
+- **Files:** `build/icons/16x16.png`, `32x32`, `48x48`, `64x64`, `128x128`, `256x256`, `512x512` and `1024x1024`, 1.1 MB in all. Each is drawn at its own size from the same paths, not scaled down from the large one.
+- `tools/icon/preview.png` shows the sizes up to 256 px on a dark and on a light ground.
+- It is a placeholder in the sense of "Asset pipeline": computed shapes and computed paint. A final artist replaces the eight files under the same names. When they land, delete `tools/icon/`.
+- Nobody but the agent that drew it has looked at it. See the owner's check.
+
+### Installing, on the owner's machine
+
+```
+npm run dist
+sudo pacman -U release/scriptorium-0.7.0.pacman
+```
+
+- It installs to `/opt/Scriptorium`, with `/usr/bin/scriptorium`, `/usr/share/applications/scriptorium.desktop` and the icons under `/usr/share/icons/hicolor`.
+- `sudo pacman -R scriptorium` removes it. The profile in `~/.config/Scriptorium` stays, and so does the keyring entry.
+- A newer package installs over the older one with the same command.
+- The AppImage, for a machine with `libfuse2`: make it executable and run it. On this machine: `./Scriptorium-0.7.0.AppImage --appimage-extract-and-run`.
+
+### Testing
+
+Packaging has no `node:test` test. Its tests are the checks below, run on `release/linux-unpacked/` and on the packages' own file lists. One script makes them repeatable: `tools/check-package.mjs`, run by `npm run dist` after electron-builder, fails when
+
+- `app.asar` holds a file whose name starts with `.env`, a `.ts` file outside `node_modules`, or anything under `src/`, `tools/` or `reference/`;
+- `app.asar` lacks `dist/index.html`, `dist-electron/main.js`, `dist-electron/preload.cjs`, `node_modules/imapflow` or `node_modules/nodemailer`, or holds `node_modules/three`;
+- the pacman package's `.PKGINFO` has a `depend` that `pacman -Si` does not know, when `pacman` is on PATH;
+- the pacman package lacks any of the eight icon sizes or the desktop entry;
+- `resources/THIRD-PARTY-LICENSES.txt` is missing.
+
+### Work order
+
+1. The profile and the client ID file in `src/main/index.ts`. `npm run dev` now uses `Scriptorium-dev`. Every test still passes.
+2. `package.json`'s metadata and the move of the four renderer packages. `npm run build` still passes and `dist/` is byte for byte what it was.
+3. `electron-builder.yml`, `tools/licenses.mjs` and `npm run dist:dir`. The unpacked app starts on a temporary profile.
+4. `npm run dist`, `tools/check-package.mjs`, and the checks on the three files.
+5. The owner installs it.
+
+### Step 7b acceptance checks
+
+Run every packed app with `SCRIPTORIUM_USER_DATA` and `SCRIPTORIUM_DOWNLOADS` set to empty temporary folders, and `npm run mail:server` running.
+
+1. `npm run build` and `npm test` pass. `npm run dist` ends with three files in `release/` and `check-package` passing. `git status` shows nothing new: `release/` and the licence file are ignored.
+2. `release/linux-unpacked/scriptorium` starts on the letter of introduction, with the desk, the fonts, the lamp's flicker and the sound. Frame time is inside the budget. Say which GPU.
+3. Sign in as `alice@scriptorium.test`. Step 3a's checks 7 to 11, step 4's check 7 and step 5's check 2 pass in the packed app. With 7a built: its checks 2, 3 and 13.
+4. In the packed app the page has no `window.scriptorium` and no `window.scriptoriumDev`, and F12 does nothing.
+5. `accounts.json` in the temporary profile holds no readable password. Quit and start again: signed in, with no sheet.
+6. With `google-client.env` in the temporary profile holding the mock's client ID, and `SCRIPTORIUM_OAUTH_MOCK` set: the mock row does not appear, because the variable does nothing in a packed app, and a Gmail address offers "Sign in with Google". Without the file it offers the app password alone.
+7. `ELECTRON_RUN_AS_NODE=1 release/linux-unpacked/scriptorium -e "console.log(1)"`, with the two folders set, prints no `1` and opens the app. `--inspect` opens no debugging port (`ss -ltn`).
+8. `hyprctl clients` shows the window with the class `scriptorium`. No process of it has `--no-sandbox` on its command line.
+9. `bsdtar -tf` on the pacman package: `/opt/Scriptorium`, the desktop entry, eight icon sizes. `pacman -Up release/scriptorium-0.7.0.pacman` names the package and no missing dependency.
+10. The AppImage with `--appimage-extract-and-run` starts and passes check 2.
+11. `npm run dev` with no variable set creates `~/.config/Scriptorium-dev` and does not touch `~/.config/Scriptorium` (compare the folder's newest file time before and after).
+12. `npm run icon` twice gives the same eight files, byte for byte.
+13. **The owner's check.** Nobody else can install it.
+    1. `sudo pacman -U release/scriptorium-0.7.0.pacman`. Say whether pacman asked for anything that was not installed.
+    2. Open the launcher and type "Scriptorium". Say whether the icon is right at that size, and in the window list or the bar if yours shows icons.
+    3. Start it. Expect your account, signed in, with your letters, and no sheet. The sound and the rounds are as you left them under `npm start`, or at their defaults if you only ever used `npm run dev`.
+    4. Send yourself a letter and get it back at the next round or with F5.
+    5. If you sign in with Google: copy `.env.local` to `~/.config/Scriptorium/google-client.env`, `chmod 600` it, start again, and sign in through the browser.
+    6. Start `npm run dev` beside the installed app. Expect both open, the dev one on its own empty profile.
+    7. Leave the installed app open for an evening. Say whether anything differs from the app you ran from the terminal.
+    8. Look at the icon at full size (`build/icons/512x512.png`). Say whether it is Scriptorium, or what is wrong: too busy, too brown, the seal too large. Each is a few numbers in `tools/icon/icon.html`.
+    9. If you have a Debian or Ubuntu machine: install the deb there and start it. This is the only check of the deb.
+
+Not checked, so check first:
+
+- Whether moving the four renderer packages to `devDependencies` changes anything Vite builds. It should not: Vite reads `node_modules`, not the list.
+- The `pacman -U` itself. The dependency list was resolved with `-Up`, which installs nothing.
+- Whether the launcher on Omarchy picks up a new desktop entry and icon without a restart.
+- The first start on a machine that never ran Scriptorium: the dictionaries, and the keyring entry made by a packed app.
+- `tools/licenses.mjs` against the real tree: whether every package the three need has a licence file where the script looks.
+- Whether electron-builder 26 takes `electronFuses` and `syncDesktopName` under exactly these names in a later version. They were measured in 26.18.0.
+- Everything under "Not confirmed" in "Facts".
+
 ## Mail and accounts
 
 Must work with Gmail; should work with Yahoo, iCloud, Proton, Fastmail and any IMAP server. Outlook (Outlook.com and Microsoft 365) is deferred by the owner's decision of 2026-12-14: it cannot sign in until its OAuth is built, and the sheet says so. Provider facts below were checked on 2026-12-13 and they change: recheck before building step 3. The Google facts were rechecked on 2026-12-14: see "Facts about Google" in "Step 3b spec".
@@ -3375,7 +4076,10 @@ From the address the user types, in this order, stopping at the first hit:
 6. The desk's last duties, in two parts that do not depend on each other:
    - 6a. The coffer and the brazier act on real letters: a move to the archive or the trash folder after a 5 second wait in which the letter can be taken back, the kept and the burned letters as lists behind the two objects, a way to put a letter back on the pile, "Older letters" beyond the newest 30, and what another device read or removed. No new art and no new sound. See "Step 6a spec". Build it first.
    - 6b. The courier's rounds: letters come four times a day by default, an important sender's letter comes at once by a messenger, newsletters come as leaflets under the door, and nothing comes while the candle burns. The candle gets a length setting and a bell at its end. One settings panel. Two models and three sounds, already in `public/`. See "Step 6b spec".
-7. Not specified yet: attachments (reading and sending), then packaging with `electron-builder`. Microsoft OAuth stays deferred.
+7. Files and the package, in two parts. Build 7a first:
+   - 7a. Files with letters: a letter's attachments are saved to the Downloads folder with one click and opened with a second when their type is safe to open; the user encloses files by the system's chooser, a drop or a paste, 20 MB a letter at most; a forward carries the files. No desk object, no new sound. The built message of a waiting letter moves out of `papers.json` into a file. No Bcc. See "Step 7a spec".
+   - 7b. The package: `electron-builder` makes a pacman package, an AppImage and a deb. The installed app keeps the profile `~/.config/Scriptorium`, and runs from the source get `~/.config/Scriptorium-dev`. The app icon is drawn by `tools/icon/` and is in `build/icons/`. See "Step 7b spec".
+   - Microsoft OAuth stays deferred.
 
 ## Open decisions
 
@@ -3394,7 +4098,7 @@ From the address the user types, in this order, stopping at the first hit:
 - The length of the seal's wait. Step 4 fixes it at 10 seconds, and a second press sends at once. Recommendation: keep one length until the owner has sent letters for a week, then change the one number if it feels long.
 - Letters that wait across a restart. A letter sealed with no connection goes when the connection is back, also at the next launch, after the status line has said that one is waiting. The other choice is to ask first. Recommendation: keep it. It is what the user asked for when sealing, and "Take back" under Unsent is there until it goes.
 - Unsent letters on disk. `papers.json` holds drafts and waiting letters as readable text with mode `0600`, like the mail store of any desktop client. Encrypting them with the keyring would lose them when the keyring is reset. Recommendation: leave them readable, and revisit only if the owner shares this computer's account.
-- Bcc and attachments. Both are left out of step 4. Recommendation: attachments next, as their own step after step 6, since reading already lists them. Bcc only if the owner misses it.
+- Bcc and attachments. Attachments are step 7a. Bcc is not built and not planned: the heading is full, and nothing else needs it. If the owner misses it, it is a small step of its own, and "Decisions in one place" in "Step 7a spec" says what nodemailer does with it.
 - A sound for a letter that has gone. Step 4 is silent on success: the stamp and the folding are the sounds of sending. Recommendation: wait for the owner's ear. If a confirmation is missed, make one effect in `tools/audio/` (a door closing across the room) with the knock of step 5.
 - The HTML part. Step 4 sends each letter as plain text and as an HTML part that only says which way each line runs. Recommendation: keep it, and let the owner's check with Hebrew at another provider say whether it earns its place.
 - A knock for every letter. Settled by step 6b's rounds. Until 6b is built, a busy inbox knocks all day, softened as step 5 says. If the owner uses step 5 for long, the cheap stopgap is the one number in `plan`: 2 minutes becomes 15.
@@ -3421,4 +4125,14 @@ From the address the user types, in this order, stopping at the first hit:
 - How an important sender is told. Step 6b uses a list the user keeps, by address. Recommendation: keep it by hand. If the owner finds the list tiresome, offer at sending time to add the person just written to.
 - How a newsletter is told. Step 6b uses three list headers and nothing else. A shop's receipt with an unsubscribe header comes as a leaflet, and a newsletter sent by hand comes as a letter. Recommendation: look at a week of real mail (step 6b check 19.3) before adding any rule.
 - Whether a messenger passes the candle. In step 6b he waits like everyone. Recommendation: keep it. The candle is the user's own word, and it is 25 minutes.
-- Where the settings are kept. Step 6b keeps them in `localStorage`, as the sound settings are, so the built app and the dev app each have their own. Recommendation: leave it until packaging, then move every setting to one file in `userData` if the two origins are still in use.
+- Where the settings are kept. Settled in step 7b: they stay in `localStorage`. The installed app has one origin and one profile, and runs from the source have a profile of their own.
+- **The owner's call: saving with no question.** Step 7a saves an attachment to the Downloads folder at one click and never asks where. Recommendation: keep it, and let step 7a's check 22.10 say whether a "Save as" is missed. If it is, it is one more button on the row and one `dialog.showSaveDialog`.
+- **The owner's call: what Scriptorium opens.** Step 7a opens PDFs, pictures, plain text, modern office documents, and sound and video files, and nothing else. An old `.doc`, an archive and a web page are saved and shown in their folder. Recommendation: keep the list short, and add a type only when the owner has missed it twice. Each is one row in "Judging".
+- The 20 MB limit on a letter's files. It is the most iCloud takes, and one number for every provider. Gmail would take 25 MB and Fastmail 50. Recommendation: keep one number. A limit for each provider helps only a user who knows which provider the other side uses.
+- A letter that says "attached" and carries nothing. Not built. It needs the word in English, Hebrew and Russian and is wrong for a quoted letter that says it. Recommendation: do not build it. The sealed sentence already says how many files the letter carries, during the 10 seconds in which the seal can be broken.
+- **The owner's call: the name in the packages.** A pacman package and a deb carry a maintainer, an author and a homepage. Step 7b fills them with values that name no person and an address under `.invalid`. Recommendation: leave them for a package that stays on the owner's machines, and put in a real name, address, homepage, licence and `appId` before a package goes to anyone else.
+- **The owner's call: the Google client ID in a package.** Step 7b bakes none in. The installed app reads it from `~/.config/Scriptorium/google-client.env`, which the owner copies there once. Recommendation: keep it so until Google has verified the app. Then the two values go into the provider table, as "Step 3b spec" says, and every package has them.
+- The AppImage on Omarchy. It needs `libfuse2`, which Omarchy does not have (measured), and starts only with `--appimage-extract-and-run`. Recommendation: the owner installs the pacman package. The AppImage is for other people's machines.
+- A log file for the installed app. Started from the launcher, Scriptorium logs nowhere, and several owner's checks read the log. Recommendation: start it from a terminal (`scriptorium`) for those checks. If that is a nuisance, append the same lines to `~/.config/Scriptorium/log.txt`, cut at 1 MB.
+- The icon by eye. It was drawn by script and seen only by the agent that drew it. Recommendation: the owner looks at it in the launcher (step 7b check 13.2 and 13.8). A final artist replaces the eight files with the rest of the art.
+- `safeStorage`'s synchronous calls are deprecated in Electron 45 for their `Async` forms (measured: a warning in the log). Recommendation: change the calls in `src/main/handlers.ts` when Electron is next updated, not in step 7.
