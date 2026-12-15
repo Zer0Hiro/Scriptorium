@@ -33,7 +33,7 @@ Positioning: a slow, focused email ritual, not a full Gmail replacement. Every a
 - Auth: OAuth2 for Google (step 3b), app passwords elsewhere. Microsoft needs OAuth2 too and is deferred. See "Mail and accounts".
 - Spellcheck: `spellcheck="true"` on the editor. In Electron, call `session.setSpellCheckerLanguages(['en-US', 'he', 'ru'])`; in the browser prototype it follows the browser's own language settings.
 
-Versions in `package.json` (installed, current on npm on 2026-12-13): `three` 0.187.0, `@types/three` 0.187.0, `vite` 8.4.2, `typescript` 7.0.2, `@fontsource/caveat` 5.3.1, `@fontsource/gveret-levin` 5.3.1. To install at step 7b (current on npm on 2026-12-15): `electron-builder` 26.18.0, as a dev dependency. To install at step 3a (current on npm on 2026-12-14): `electron` 45.7.0, `imapflow` 2.12.4, `dompurify` 3.5.1, `fast-xml-parser` 5.12.1, `hoodiecrow-imap` 3.3.1, and the current `@types/node`.
+Versions in `package.json` (installed, current on npm on 2026-12-13): `three` 0.187.0, `@types/three` 0.187.0, `vite` 8.4.2, `typescript` 7.0.2, `@fontsource/caveat` 5.3.1, `@fontsource/gveret-levin` 5.3.1. Installed for step 8 (current on npm on 2026-12-15): `@fontsource/eb-garamond` 5.3.1 and `@fontsource/frank-ruhl-libre` 5.3.1, as dev dependencies. To install at step 7b (current on npm on 2026-12-15): `electron-builder` 26.18.0, as a dev dependency. To install at step 3a (current on npm on 2026-12-14): `electron` 45.7.0, `imapflow` 2.12.4, `dompurify` 3.5.1, `fast-xml-parser` 5.12.1, `hoodiecrow-imap` 3.3.1, and the current `@types/node`.
 
 ## Fonts
 
@@ -4002,6 +4002,409 @@ Not checked, so check first:
 - Whether electron-builder 26 takes `electronFuses` and `syncDesktopName` under exactly these names in a later version. They were measured in 26.18.0.
 - Everything under "Not confirmed" in "Facts".
 
+## Step 8 spec (HTML letters)
+
+Goal: a letter that a company laid out in HTML shows on the parchment with its layout: its columns, its tables, its buttons and its pictures. It is printed in sepia ink, like the plates of step 3c. Every colour the sender chose becomes an amount of ink, and the page is laid on the parchment as ink is, so the lamp lights it. A letter a person wrote stays handwriting. Nothing in a letter loads anything, remote pictures still come only when the user asks in that letter, and no style a sender wrote reaches the page as text. Read "Text on the parchment", "HTML mail" in "Step 3a spec", and "Step 3c spec" first: this step changes the first rule of each.
+
+The owner's words on 2026-12-15: "the app is still not showing images and also seems like some companies use html emails, make it work too. use sepia shader for it too". The first half has two causes. One is this step's: a newsletter with a plain part shows as words, and its pictures are never offered. The other, if there is one, is a fault in the installed app, and it is looked into apart from this spec.
+
+Facts marked "measured" were settled on the owner's machine on 2026-12-15 with DOMPurify 3.5.1, three 0.187.0 and headless Chromium, by the tool in `tools/html-samples/`. Every picture was rendered headless. Frame pace was measured on the Intel Arc 140V. "Not measured" marks what the tool could not show.
+
+Starting state: steps 1 to 7b are built. Main sends the plain part when a letter has one and the HTML part only when it has none. `sanitiseHtml` keeps words, links and picture slots, and drops every table and every style. Nothing in the text layer is blended.
+
+New dev dependencies, installed and in `package.json`: `@fontsource/eb-garamond` 5.3.1 and `@fontsource/frank-ruhl-libre` 5.3.1, both OFL-1.1. They are fonts the renderer bundles, so they go where step 7b put `three` and the other two fonts. Add both to `BUNDLED` in `tools/licenses.mjs`.
+
+Words: a **printed** letter is one shown from its HTML with its layout. A **written** letter is one shown as words in the handwriting face, as until now. The **look** of an element is what its sender said about how it appears: its `style` attribute and its old presentational attributes. A **ground** is an element's background colour. **Type** is text in a printed letter.
+
+### What step 8 leaves out
+
+- **The sender's `<style>` blocks and classes.** Only inline looks are read. A letter styled by a stylesheet alone shows with its tables and none of its colours. Media queries and dark-mode sheets go with it. See "Open decisions".
+- **The sender's fonts.** A printed letter has one face. No web font is ever fetched.
+- **Positioning, background pictures, gradients, shadows, transforms, animation.** Dropped, each with everything it could load or cover.
+- **Forms and controls.** As before.
+- **A flat view of the letter above the scene.** The letter is read on the page. See "Open decisions".
+- **Remembering how a letter was shown.** The switch between the printed letter and its plain words is for the open letter, for this session.
+- **Remote pictures without asking, and trust for a sender.** The owner's rule of step 3c stands.
+- **A printed look for mail the user writes.** Step 4's HTML part does not change.
+- **AMP, SVG, video, audio.** As before.
+
+### Facts
+
+| Fact | Value | Source |
+|---|---|---|
+| A `style` attribute under the app's policy (`style-src 'self'`) | Set with `setAttribute` or through `innerHTML`, it does nothing, and the policy reports a violation. Set through the CSSOM (`el.style.color = ...`, `el.style.cssText = ...`) it applies. | Measured: `generate.mjs --probe` |
+| What a DOMPurify hook can read of a `style` attribute | The hook gets the attribute's text. The element's own `style` object is empty (`length` 0), on DOMPurify's inert document and on a `DOMParser` document alike: the policy stops the attribute there too. | Measured |
+| Parsing a look without putting it in a document | `probe.style.cssText = text` on a detached `<span>` parses it with the browser's own CSS parser, under the policy. `background: #fafafa url(x.png)` reads back as `backgroundColor` `rgb(250, 250, 250)`. `position: fixed` and `expression(...)` read back as whatever they are, and nothing reads them. | Measured |
+| The body of the letter | DOMPurify's hooks see the `BODY` element and its attributes, and never the `HTML` element. With `RETURN_DOM_FRAGMENT` neither comes back. So the body's ground, colour and `dir` must be taken in the hook. | Measured |
+| A remote address in a style, under the policy | `el.style.backgroundImage = 'url(http://other-origin/x.png)'` and the same in a constructed stylesheet: 0 requests reached the other origin. The policy's `img-src` stops them. Step 8 never writes one. | Measured |
+| A constructed stylesheet (`new CSSStyleSheet()`, `replaceSync`, `adoptedStyleSheets`) | It applies under the policy. So a sender's `<style>` block could be supported one day without `'unsafe-inline'`. Not used. | Measured |
+| A letter in `<iframe srcdoc sandbox>` | It loads, and its inline styles do not apply: the frame inherits the policy. An iframe would need `'unsafe-inline'` for styles, for the whole app. | Measured |
+| `dir="auto"` on a wrapper | An element with `dir="auto"` takes its direction from its text, and skips every child that has a `dir` of its own. A table cell that holds only cells with `dir="auto"` finds no text and becomes left-to-right. Step 3a gives every block `dir="auto"`. In a right-to-left table that swapped the columns. | Measured: the first render of `emails/rtl.html` |
+| `mix-blend-mode: multiply` on the letter's own element | The letter is not drawn at all: the element is inside `CSS3DRenderer`'s `preserve-3d` tree. `out/real-blend-on-element.png`, git-ignored, is an empty parchment. | Measured, on the real scene with software GL |
+| `mix-blend-mode: multiply` on the whole text layer (`CSS3DRenderer`'s own element) | It works: the layer is multiplied onto the WebGL canvas under it. White is bare parchment, and the lamp's falloff shows through every ground. `out/real-newsletter.png`. | Measured, the same way |
+| Frame pace with the blend | No cost was resolved. 300 displayed frames, the letter scrolling 12 px a frame, the frame-rate cap off, three runs each, median ms a frame. Whole app frame (quill pass, copy, shadow pass, main pass, parallax): 6.3, 6.8, 6.3 without the blend and 6.1, 4.6, 6.5 with it. Text layer alone, no WebGL frame drawn: 1.2, 2.2, 1.0 without and 1.3, 1.4, 1.2 with. With a letter of 670 elements and 82 plates: 3.4, 8.1, 6.0 without and 7.7, 8.7, 7.7 with, and for the text layer alone 4.3, 2.3, 2.3 without and 2.1, 0.7, 2.6 with. The runs differ from each other by more than the two sides do. Other work was running on the machine. | Measured: `generate.mjs --pace`, Arc 140V |
+| Frame pace with a CSS `filter` over the letter as well | 7.9, 6.8, 6.1 for the whole frame and 1.3, 1.3, 1.6 for the text layer alone. No cost was resolved here either. So the filter is rejected for what it draws, not for what it costs: see "The sepia print". | Measured, the same way |
+| What the capped pace says | Nothing. Headless Chromium paced every page at 33.3 ms with the cap on, an empty one too. Only the uncapped numbers above are used. | Measured |
+| Sanitising and printing a letter | Median of 7 calls, on the main thread, in headless Chromium with other work running. The five sample letters, 2.5 to 4.5 kB and 32 to 65 elements: 4 to 6 ms in a quiet run and up to 13 ms in a busy one. The long one, 67 kB and 670 elements: 42 ms in the quiet run, of which DOMPurify's pass 12.4 ms, reading the looks 10.9 ms, the survey 1.4 ms and writing 7.4 ms, and 88 ms in the busy one (18.2, 17.2, 2.6 and 13.9 ms). The first call of a session took 17 to 37 ms for the small letters and 71 to 231 ms for the long one. The runs differ by a factor of two, so these are sizes, not limits. | Measured: the table `generate.mjs` prints |
+| The size of type on the screen | "Text on the parchment" gives 80 px on the page as about 37 px on a 1080p screen: a factor of 0.46. A mail's usual 14 px, scaled like its layout by 1.8, would be 25 px on the page and under 12 px on the screen, at a slant. | From that section |
+| The hostile sample | `emails/hostile.html` asks a counting server for a picture in 19 ways: a `background` attribute, `background`, `background-image`, `list-style`, `border-image`, `cursor`, `-webkit-mask`, `content` and a custom property in styles, a `<style>` block with `@import`, a `<link>`, a `<base>`, an `<img>`, an SVG `<image>`, a form, an iframe, an object, a video and a script. Printed with no policy at all: 0 requests. What is left of it: the tags `a div p table tbody td tr`, and no `url(`, `expression`, `var(` or `javascript:` anywhere. | Measured |
+| Properties ever written | Over all eight samples: `background-color`, `color`, `font-size`, `font-weight`, `line-height`, `text-align`, `text-decoration-line`, `text-transform`, `vertical-align`, `width`, `display`, `border-collapse`, and the `padding`, `margin`, `border` and `border-radius` longhands. | Measured |
+
+Not confirmed:
+
+- How real company mail looks through this. The six samples are hand-made, in the way such mail is made: nested tables 600 px wide, inline styles, `bgcolor` and `align` attributes. No real newsletter was read.
+- How much real mail depends on its `<style>` block. Mail made for Gmail's older clients carries its looks inline. Newer mail may not.
+- The blend's cost on an Iris Xe or a UHD chip.
+- What one more download a letter costs on a real server: see "The contract".
+
+### Decisions in one place
+
+| Question | Decision | Why |
+|---|---|---|
+| Which letters are printed | A letter whose HTML is laid out: it has a table, a ground, a border, or a remote picture. Every other letter is written, as now. | A person's letter from Gmail is HTML too, and it is a letter in a hand. A receipt is not. The line is whether the sender laid a page out. |
+| Which form shows first | The printed one, also when the letter has a plain part | The owner asked for it. A company's plain part is an afterthought, and it carries no pictures. |
+| How the user switches | One button in the reading bar, "Plain words" and "As printed" (V), for the open letter | The plain part is still the safest and the quickest to read. |
+| How a look reaches the page | Parsed on a detached element, read property by property, written back through the CSSOM from numbers and fixed words | Measured: under the policy nothing else applies a style at all. No text a sender wrote is ever a style's value. |
+| A shadow root | No | It scopes a stylesheet, and there is none. It isolates nothing that loads. |
+| An iframe | No | Measured: it needs `'unsafe-inline'` for styles. It also takes the keyboard, hides its height, and cannot hold a plate button that opens the app's own dialog. |
+| The sender's `<style>` blocks | Dropped | They need a CSS sanitiser: selectors, `@import`, `url()`. Inline looks carry most company mail. |
+| How much layout survives | Tables, widths, alignment, padding, margins, borders, rounded corners, grounds, type sizes, weights, floats. See "The look". | Enough for columns, a receipt's table and a button. |
+| What is dropped | Fonts, positions, background pictures and gradients, shadows, transforms, filters, animation, overflow, everything unknown | Each either loads something, covers something, or moves. |
+| Sepia | Every colour becomes an amount of ink at sanitise time, by the plate's own curve. Then the whole text layer is multiplied onto the parchment. | The first half makes the tones, once, and can guard contrast. The second half is the shader: it makes white into bare parchment and lets the lamp light every ground. |
+| A CSS `filter` for the sepia | No | It costs nothing that could be measured, but it cannot lift faint type, cannot turn a dark letter round, and gives the filter's tones, not the plate's. |
+| Ink with alpha and no blend | No | It cannot draw anything lighter than what is under it: light type on a dark band, a white logo. `out/real-no-blend.png`, git-ignored, loses the logo. |
+| A dark letter (dark ground, light type) | Printed the other way round: dark type on bare parchment | The parchment is the brightest area. A page soaked in ink is hard to read under a lamp. |
+| The face | A printed letter is set in type: EB Garamond for Latin and Cyrillic, Frank Ruhl Libre for Hebrew. The letter's header and everything the app says stay in the hand. | A table of prices in a 34 px handwriting face is hard to read (`out/desk-receipt-hand.png`, git-ignored). And the app's voice is then told from the sender's at a glance. |
+| Size | The layout is scaled by 1.8 and the type by 2.4, never under 34 px | 1.8 puts a 600 px mail on the 1080 px page. At 1.8 the type would be under 12 px on the screen. |
+| Pictures | Plates, as in step 3c, each at its place and size in the layout, with no caption. A cut-out logo that the sender set on a dark ground gets a plate of its own kind. | A white logo laid on white, as step 3c does, prints as nothing. |
+| Remote pictures | On request, for that letter, as step 3c decided. The empty places show the sender's words for each picture. | The owner's decision of 2026-12-14. |
+| A link's address | In the status line on hover and focus. In brackets after the link only when the link's text is itself an address that names another place. | Step 3a's bracket after every link breaks a button and a row of links. The disguise it was made for is still caught. |
+| Hidden text | Removed. Type too faint to read is lifted to readable ink. | A preheader is not part of the letter. What the user cannot see, the user cannot judge. |
+| Both parts from main | Main sends the plain part and the HTML part, each when the letter has it | The renderer must sanitise the HTML to know whether it is laid out. |
+
+### Which form shows
+
+`src/reading.ts` decides, from what `sanitiseHtml` returns. One discriminated union for the open letter's body:
+
+```ts
+type Shown =
+	| { kind: 'printed'; hasPlain: boolean }   // the HTML part, laid out
+	| { kind: 'written-html' }                 // the HTML part as words: the letter has no plain part
+	| { kind: 'plain'; hasPrinted: boolean }   // the plain part
+	| { kind: 'empty' };
+```
+
+| The letter has | Shown first | The switch |
+|---|---|---|
+| HTML that is laid out, and a plain part | printed | "Plain words" |
+| HTML that is laid out, no plain part | printed | none |
+| HTML that is not laid out, and a plain part | plain | none |
+| HTML that is not laid out, no plain part | written from the HTML, as step 3a | none |
+| A plain part only | plain | none |
+
+- **Laid out** means that the sanitised letter has a `table`, or an element that gets a ground or a border, or a remote picture. A `blockquote`'s border does not count: Gmail quotes with one. `sanitiseHtml` says so in `form`.
+- A person's letter with a signature in a table is printed. "Plain words" is there for it.
+- The reading bar gets one button after "Forward", shown only when the table gives a switch: "Plain words" while the printed letter shows, "As printed" while its plain words show. V, by `event.code` (`KeyV`). The status line says "Shown as plain words." or "Shown as printed." No sound.
+- The choice lasts while the letter's body is in memory. It is not stored.
+- A printed letter is still marked read, kept, burned, answered and forwarded as any letter. A reply quotes the plain part when the letter has one, else the printed body's `innerText`.
+- `truncated` for the form that shows adds step 3a's sentence.
+- Pictures follow the form. In plain words: the picture parts under the text, as step 3c, and no remote offer. Printed: every picture at its place, and the offer.
+
+### The contract
+
+Changes to `src/shared/ipc.ts`:
+
+```ts
+export interface LetterBody {
+	ref: LetterRef;
+	/** Each part as the server sent it, or null when the letter has none. `html` must be sanitised before it touches the DOM. */
+	content: { text: string | null; html: string | null };
+	truncated: { text: boolean; html: boolean };
+	/* attachments, pictures, heading: as before */
+}
+```
+
+- `readBody` in `src/main/imap.ts` downloads the plain part and the HTML part, each with step 3a's `maxBytes` of 512 kB. A plain part that is only white space is `null`. Nothing else in main changes: main still knows nothing of looks.
+- This is one more download for a letter that has both parts. Bodies are kept for the session, as now. Not measured on a real server.
+- No style, no colour and no decision about the form crosses the bridge.
+
+### The sanitiser
+
+`src/sanitise.ts` keeps its one entry and returns more.
+
+```ts
+export interface FoundPicture { slot: number; source: PictureSource; alt: string; width: number | null; height: number | null;
+	/** The ground the sender set it on. A cut-out picture on a dark ground gets a plate of its own kind. */
+	on: 'paper' | 'dark';
+	/** The address of a link that held this picture and nothing else. */
+	link: string | null }
+export interface Sanitised {
+	form: 'printed' | 'written';
+	fragment: DocumentFragment;
+	pictures: FoundPicture[];
+	/** The sender's letter was light type on dark grounds, and is printed the other way round. */
+	reversed: boolean;
+	/** What the sender's body said, for the box the fragment goes in. */
+	dir: 'ltr' | 'rtl' | null;
+	lang: string | null;
+}
+export function sanitiseHtml(html: string, signal: AbortSignal): Promise<Sanitised>;
+```
+
+`tools/html-samples/print.js` is the reference, as `plate.js` is for step 3c. Its first half is pure and `src/print.ts` must give the same numbers. Its second half, `printLetter`, is the walk below, written for the sample sheet. The builder writes the app's own and does not import from `tools/`.
+
+**Pass 1, DOMPurify.** One call, as now, with these changes.
+
+- `ALLOWED_TAGS` gains `table`, `thead`, `tbody`, `tfoot`, `tr`, `td`, `th`, `caption`, `center`, `font`, `small`, `sub`, `sup`.
+- `ALLOWED_ATTR` gains `colspan` and `rowspan`. Add both to `ADD_URI_SAFE_ATTR`.
+- **The look is taken, never kept.** `uponSanitizeAttribute` sees `style`, `bgcolor`, `color`, `size`, `align`, `valign`, `width`, `height`, `cellpadding`, `cellspacing` and `border` on every element. It stores each value in a `WeakMap` and sets `keepAttr = false`. On `BODY` it stores them, with `text`, `dir` and `lang`, as the page's own. `background` is not on the list, and goes.
+- The fragment's nodes are copies of the inert ones. Carry each look across with a serial number in a `data-n` attribute that `afterSanitizeAttributes` sets, and take that attribute off again in pass 2. Measured: this is how the reference does it.
+- `src` on `img` is taken as step 3c takes it.
+
+**Pass 2, reading.** For each element, set the look's text on one detached `<span>` (`probe.style.cssText = text`), and read from `probe.style`. The browser's CSS parser does the parsing, shorthands included, and what it does not know it drops.
+
+- **Hidden things are removed here, with everything in them:** `display: none`, `visibility: hidden`, `opacity` under 0.1, a `font-size` of 1 px or less (a relative size is worked out against the size around it), `max-height: 0`, `height: 0` with `overflow: hidden`, and `mso-hide: all`.
+- A colour is turned into numbers by a 1 x 1 `OffscreenCanvas`: set `fillStyle`, read it back. That takes any CSS colour and gives `#rrggbb` or `rgba(...)`. A colour whose alpha is under 0.5 is no colour. `bgcolor="FFFFFF"` gets its `#`.
+- From here on a look is numbers and words from fixed lists. The sender's text is dropped.
+
+**Pass 3, the survey.** Which type stands on which ground: see "The sepia print". It decides `reversed`, and what each ground carries.
+
+**Pass 4, writing.** Only when the letter is laid out. Each property is written with `el.style.setProperty`, or its CSSOM name, from a number the app computed or a word from the lists below. Never `setAttribute('style', ...)`, never `cssText` on an element of the letter.
+
+**A written letter** skips pass 4, and its table tags are unwrapped to their words. It is step 3c's letter: words, links, picture slots, `dir`.
+
+### The look
+
+What is read, and what is written for it. `k` is 1.8. Lengths are read in `px` and `pt` (`pt` times 4/3). A length in any other unit is not a length, except where `%` is named.
+
+| Read | Written |
+|---|---|
+| `color`, `<font color>`, `<body text>` | `color`: an ink tone. See "The sepia print". |
+| `background-color`, `bgcolor`, the colour inside a `background` shorthand | `background-color`: an ink tone |
+| `font-size` in px or pt, a size word, `<font size>`, `em` or `%` against the size around it | `font-size` in px: 2.4 times, within 34 to 110 |
+| `line-height`, as a ratio or against the element's own size | `line-height`, a bare number within 1.15 to 3.2 |
+| `font-weight` | 700 for `bold`, `bolder` and 500 up. 500 for the rest. |
+| `font-style` | `italic` or `normal` |
+| `text-decoration` | `underline`, `line-through`. `none` only on a link that has a ground or stands in a cell that has one: a button. |
+| `text-transform` | `uppercase`, `lowercase`, `capitalize` |
+| `white-space` | `normal`, `nowrap`, `pre`, `pre-wrap`, `pre-line` |
+| `direction` | `ltr`, `rtl` |
+| `text-align` | `left`, `right`, `center`, `start`, `end`. `justify` becomes `start`. |
+| `align` on a cell or a block | `text-align: -webkit-left`, `-webkit-right` or `-webkit-center`, which moves blocks too, as the attribute does |
+| `align` on a table | `center`: both side margins `auto`. `left`, `right`: `float`. |
+| `vertical-align`, `valign` | `top`, `middle`, `bottom`, `baseline` |
+| `width`, as a property or an attribute | A percentage as it is. A length times `k`. A table 540 px wide or more: `100%`. |
+| `max-width` | A percentage as it is. A length under 540 px times `k`. |
+| `height` | Only up to 60 px, and only on `td`, `th`, `tr`, `div`, `table` and `hr`: a spacer or a rule. Times `k`. |
+| `padding`, each side; `cellpadding` on the table for cells that give none | Times `k`, 72 px at most |
+| `margin`, each side | Times `k`, 72 px at most. `auto` as it is. A negative one is 0. |
+| `border`, each side | Width times `k`, within 2 to 8 px. `solid`, `dashed`, `dotted` (`double` is `solid`). The colour: plate ink with alpha `0.25 + 0.6 x (1 - luma)`. |
+| `border-radius` | Times `k`, 60 px at most |
+| `border-collapse: collapse`; `cellspacing` | `border-collapse`; `border-spacing`, times `k`, 20 px at most. The default is 0. |
+| `display` | `block`, `inline`, `inline-block`. Every other value is not written. |
+| `float` | `left`, `right` |
+| `colspan`, `rowspan` | Kept as attributes |
+
+- **Everything else a sender can say is dropped by not being in this table:** `font-family`, `position` and its offsets, `z-index`, `overflow`, `transform`, `filter`, `opacity`, `background-image` and every gradient, `box-shadow`, `text-shadow`, `animation`, `transition`, `content`, `cursor`, `letter-spacing`, `min-height`, flex and grid, custom properties, and `!important`.
+- **Direction.** `dir` stays an attribute. A block gets `dir="auto"` only when it has text of its own, a direct text node that is not white space, and never when it only wraps other elements. The box gets the body's `dir`. Fix the same rule in the written form: it is a step 3a defect.
+- An `a` that lost its `href` is unwrapped to its text.
+
+**On the page.** The fragment goes into `<div class="body printed" dir="...">` in `#letter`. `tools/html-samples/print.css` is the reference for these rules, which go in `src/style.css` under `#letter .body.printed`:
+
+- `font-family: 'EB Garamond', 'Frank Ruhl Libre', serif; font-weight: 500; font-size: 40px; line-height: 1.3; color: #3a2210`.
+- `contain: content; overflow-x: hidden; overflow-wrap: anywhere`. Every element: `box-sizing: border-box; max-width: 100%`. Nothing in a printed letter can draw or lay out outside its box.
+- Tables: `border-spacing: 0`, cells with no padding of their own. `h1` 72 px, `h2` 58 px, `h3` 48 px, when the sender gave no size.
+- Links: the type's own colour, underlined 2 px.
+- Import `@fontsource/eb-garamond/500.css`, `700.css` and `500-italic.css`, and `@fontsource/frank-ruhl-libre/500.css` and `700.css`. Give Frank Ruhl Libre `size-adjust: 92%` in an `@font-face` override, as "Fonts" does for the Hebrew handwriting face. Judged in `out/desk-rtl.png`.
+
+### The sepia print
+
+**The owner said "sepia shader". It is two things.** Each colour in the letter is turned into an amount of plate ink when the letter is sanitised, once, on the CPU. Then the text layer is multiplied onto the parchment by the compositor, every frame, on the GPU. The second is the shader, and it is one line of CSS.
+
+All of it is in `PRINT` at the head of `tools/html-samples/print.js`. `luma` is step 3c's, 0 for black and 1 for white. `density(luma) = 0.86 x (1 - luma) ^ 1.1` is the plate's curve.
+
+**The survey.** Walk the letter once, carrying the ground and the colour each text node has.
+
+- The **page chain** is the body's own wrappers: from the top, each element that is the only thing in its parent, down to the first that holds more than one thing. Their grounds are the sender's idea of a page. The page here is the parchment, so a ground on the page chain is never printed. In `emails/newsletter.html` that is the grey round the card and the card's own white.
+- For each ground, count the letters of type that stand on it, light type (lighter than the ground) apart from dark.
+- **A reversed letter.** When more than half of all the letters are light type on a ground whose luma is under 0.4, the letter is a dark one. Every luma is then turned round, `1 - luma`, before anything below, and `reversed` is true. `emails/dark.html` is one: `out/sheet-dark.png`.
+
+**Grounds.** By what stands on the ground:
+
+| On the ground | Ink |
+|---|---|
+| Mostly dark type | `min(0.34, density(luma))`: a tint. Dark type stays readable on it. |
+| Mostly light type | `0.62 + 0.24 x (1 - luma)`: a dark ground, whatever the sender's colour was. Light type stays readable on it. |
+| No type | `density(luma)`: a band, a rule, a spacer. |
+
+- A ground with less than 0.012 of ink is not written.
+- The colour written is the tone, opaque: each channel `255 - ink x (255 - c)`, with `c` from the plate ink `#42260f`. With no ink it is white.
+
+**Type.**
+
+| The type stands on | Ink, from the writing ink `#3a2210` |
+|---|---|
+| Parchment, or a tint | `0.68 + 0.32 x (1 - luma) ^ 0.8`. Black is full ink, and nothing is fainter than 0.68. |
+| A dark ground | `0.08 x (1 - luma)`: paper, with a trace of ink in the greys. |
+
+- `color` is written on every element that gives a colour or a ground, so type never inherits a colour made for another ground.
+- White type on a white ground, a spammer's trick and a careless designer's, comes out at 0.68 of ink: `out/sheet-hostile.png`.
+- A brand's red and a brand's blue become the same brown. That is what one ink means. What survives is light against dark, and big against small.
+
+**The blend.** While a printed letter is on the page, the text layer has the class `printing`:
+
+```css
+.text-layer.printing { mix-blend-mode: multiply; }
+```
+
+- White in the layer is then bare parchment, a tint is ink on it, and the lamp's flicker and falloff reach all of it, as they reach the page. Light type on a dark ground is parchment showing through ink.
+- The class is on the layer, not on `#letter`. Measured: on an element inside the 3D tree the letter is not drawn at all.
+- The class is set when the printed body is put on the page and taken off when it leaves: for plain words, another letter, a list, the draft. The draft, the sheet and a written letter are drawn as they always were.
+- The letter's header, the offer, the file rows and step 3c's plates are multiplied with the rest. They are ink on nothing, and ink multiplied is still ink, a little deeper.
+- Measured: no frame cost was resolved, for the whole frame or for the text layer alone. See "Facts".
+- The quill's canvas is above the layer and is not touched.
+
+Tried and rejected, each in `tools/html-samples/out/`:
+
+- **Ink with alpha, no blend** (the third column of every sheet, and `real-no-blend.png`, git-ignored). Step 3c's way. It is right until something must be lighter than what is under it. Then it needs a paper colour, which matches the parchment at one lamp level only, and a white logo on a dark band cannot be drawn at all.
+- **A CSS filter over the sender's own colours** (`grayscale(1) sepia(0.85)`). It is cheap, and it cannot guard contrast, cannot reverse a dark letter, and makes an opaque cream page.
+- **The handwriting face** (the fourth column, and `desk-receipt-hand.png`, git-ignored). At the sizes a table needs it is slower to read, and a company's page in a hand looks like a forgery of a letter.
+
+### Type and scale
+
+- Lengths times 1.8, type times 2.4 and never under 34 px. On a 1080p screen that is: a mail's 14 px as 15.6 px, 16 px as 17.7 px, a 12 px footer as 15.6 px, a 28 px heading as 31 px.
+- Type is a third larger against its layout than the sender meant. Measured on the samples: a two-column row and a three-column row still hold, with a line more in each column (`out/sheet-newsletter.png`, `sheet-dark.png`). A four-column row of text will crowd. See "Open decisions".
+- A receipt's table fits the page with its three columns: `out/desk-receipt.png`.
+- The header of the letter (sender, address, date, subject) stays as step 3a made it, in the hand. So do the offer, the "Fetching" line, the file rows and every sentence of the app's.
+
+### Pictures in a printed letter
+
+Step 3c's rules stand: which pictures show, the limits, main's fetch, the worker, the original colours. These change, for a printed letter only.
+
+- **Place.** A plate stands where its `img` stood, at `min(room, (declared width, or else the natural width) x 1.8)`, with `room` the inner width of the element it is in and 1060 at most. It keeps the picture's own proportions. `plateSize` gets the declared width and the room as values.
+- **No figure and no caption.** The plate is the `<button class="plate-view">` of step 3c alone, `display: inline-block` or `block` as the `img` was. Its `aria-label` is "Picture: {alt}. Show it in its own colours.", or "Picture." with no `alt`.
+- **Before it is fetched,** the place is `<span class="picture-slot">` with the `alt` text in it, in italics at 30 px, inside a 2 px dashed line, at the declared size. `out/desk-newsletter-before.png`. Nothing the user reads moves when the plate comes.
+- **Small pictures stay.** Step 3c drops a picture under 48 px. In a printed letter only one under 8 px on a side is dropped: an icon is part of a layout, a spacer is not.
+- **A picture in a link.** A link that held a picture and nothing else is removed, and the plate remembers its address. The original-colours dialog then shows one more button before "Back to the letter": "Follow the link [host]". A link with words and a picture keeps the words as the link, and the plate stands after it, as step 3c.
+- **Remote pictures:** 40 different addresses in one letter, where step 3c allows 20. A shop's letter has that many. The two at once and the 60 a minute stand.
+- **Cut-out plates.** `FoundPicture.on` is `dark` when the sender's own ground under the picture has a luma under 0.4, or carries mostly light type. The worker tells a cut-out picture: more than a twentieth of its pixels have an alpha under 128. For a cut-out picture on a dark ground the picture is laid on black, not on white, and `tone` is its luma there:
+  - the letter is not reversed, so the ground is still dark: white, with alpha `min(1, 1.05 x tone)`. Under the blend that is parchment where the logo is light. `out/real-newsletter.png`.
+  - the letter is reversed, so the ground is bare: plate ink, with alpha `0.86 x tone ^ (1 / 1.1)` times the pixel's own alpha. The white logo is printed in ink. `out/sheet-dark.png`.
+  - No grain and no edge on either: a logo is line work.
+- Every other picture gets step 3c's plate, whatever it stands on.
+- `printCutOut` and `cutOut` in `tools/html-samples/print.js` are the reference. They go in `src/plate.ts`.
+
+### Performance in the 3D layer
+
+- **Printing never holds a key.** `sanitiseHtml` is asynchronous. DOMPurify's pass is one piece of work and cannot be cut. Passes 2 to 4 run in slices of 100 elements, and between slices the function yields (`scheduler.yield()`, or a zero timeout). The fragment goes on the page in one `append` when it is whole. The letter's header is on the page at once, as now, and the body's place says "Fetching the letter." until then.
+- If the user leafs away, the signal aborts and the work stops at the next slice.
+- A letter with more than 5,000 elements after pass 1 is not printed. It shows written, with one line first: "This letter is too large to show as it was laid out. Here are its words."
+- Measured: a 67 kB letter of 670 elements took 42 to 88 ms in one piece, which is three to five frames. Passes 2 to 4 cost 3 to 5 ms for each 100 elements at that rate. The slices themselves were not built in the prototype, so check 12 is their first measurement. DOMPurify's own 12 to 18 ms for 67 kB is step 3a's cost. A 512 kB letter was not measured, here or there.
+- The printed body is ordinary DOM in the letter's scrolling box, with `contain: content`. Measured with 670 elements and 82 plates on the page: the text layer alone scrolled at 2 to 4 ms a frame.
+- The blend is one more pass in the compositor over the window, only while a printed letter shows. Not measured on an Iris Xe or a UHD chip. If it costs frames there: keep the tones, drop the class, write light type as `#efdcb0`, and accept that a cut-out logo on a dark band is lost. That is the rejected "ink with alpha" way, and it is one flag in the reference (`blend: 'alpha'`).
+- Not measured: the hitch, if any, when the class goes on and the layer gets its own surface.
+
+### Security
+
+What step 8 changes at the app's edge, and what holds each change.
+
+- **A sender's style never reaches the page as text.** A look is parsed off the page, read as numbers and as words from fixed lists, and written back by the app. A `url(...)`, an `expression(...)`, a `var(...)`, an escape trick in a string: none has a road, because no string is copied.
+- **The policy does not change, and it still stops what the sanitiser would miss.** Measured: a `style` attribute that reached the page would do nothing under `style-src 'self'`, and a remote address in a style set by script is stopped by `img-src`. The request filter is the third layer, as before.
+- **Nothing a letter carries can leave its box or cover the app.** No `position`, no `z-index`, no `transform`, no negative margin, and `contain: content` on the box. Lengths are clamped. Measured: the hostile sample's fixed, 100,000 px overlay becomes a paragraph.
+- **The app's voice cannot be imitated.** Everything Scriptorium says on the page is in the hand. A printed letter cannot use the hand: `font-family` is never read. So "Fetch the pictures" in type is the sender's, and in the hand it is the app's. Measured: the hostile sample asks for `Caveat` and gets type.
+- **What the user sees is what the letter says.** Hidden text is removed, and type too faint to see is lifted. A reply quotes what was shown.
+- **Links.** `href` passes step 3a's expression: `https:`, `http:`, `mailto:`. A click goes to main's `openLink`, as before. The address shows in the status line on hover and focus. **The bracket after a link is narrower than step 3a's:** in a printed letter it is added only when the link's text is itself an address (it starts with `http://`, `https://` or `www.`, or is a host name) and that address does not begin with the real host. Measured: `https://bank.example/pay` over a link to `evil.example` reads "https://bank.example/pay [evil.example]". A button that says "Pay now" shows where it goes only on hover. A written letter keeps step 3a's rule. See "Open decisions".
+- **Pictures.** No `img` leaves the sanitiser with an address, as in step 3c. A 1 x 1 picture is never counted or fetched. Remote pictures are fetched by main, on request, for that letter.
+- **Cost.** 512 kB of HTML, 5,000 elements, and every length clamped. A table nested eight deep in the hostile sample prints as its words.
+- **Logs** hold the form, the element count and the time. Never a colour, an address or a word of a letter.
+
+### Fixtures and tests
+
+**The sample letters** are `tools/html-samples/emails/*.html`. `node tools/html-samples/generate.mjs` prints each one and writes `out/`: a sheet for each (the sender's page, the printed letter, and the two rejected ways), the letters on the desk render, and pictures from the real scene. It needs `chromium` on PATH (or `CHROMIUM=/path`). `--probe` prints the sanitiser facts, `--pace` the frame pace (real GPU), `--only=receipt,rtl` a subset. Seven pictures of `out/` are committed: `sheet-newsletter.png`, `sheet-dark.png`, `sheet-hostile.png`, `desk-receipt.png`, `desk-rtl.png`, `desk-newsletter-before.png` and `real-newsletter.png`. The rest are git-ignored, and one run makes them again.
+
+**The mail fixtures are built by `tools/mail-test/server.mjs` at seed time** from those files, as the picture letters are. In each, `https://img.northwind.example/` and its folders, and `https://cdn.volna.example/`, become `http://{{PICTURES}}/`. The picture server also serves `tools/html-samples/source/` (`logo-white.png`, `shield.png`, `volna-logo.png`, drawn by the generator and committed).
+
+| Letter | What it is | What must show |
+|---|---|---|
+| `html-newsletter` | `multipart/alternative`: a plain part, and `newsletter.html`. Four remote pictures, a hidden preheader, a 1 x 1 pixel on the canary. | Printed. The offer counts 4 pictures on 1 server. Four empty places with the sender's words. After the fetch: the logo as paper on the dark band, the lake, two pictures in two columns, a dark button with light type. No preheader. "Plain words" shows the plain part and no offer. |
+| `html-receipt` | `receipt.html` alone | Printed. A table of three columns with a tinted heading row, rules under the rows, the totals right-aligned and bold. Two columns of addresses. |
+| `html-notification` | `multipart/alternative` whose HTML is `multipart/related` with `shield.png` by `cid:` | Printed, the shield at once with no question, the code in large type inside a dashed box, a dark button. No hidden first line. |
+| `html-dark` | `dark.html` alone, in Russian | Printed and reversed: dark type on bare parchment, the logo in ink, the photograph a plain plate, three columns of numbers. |
+| `html-rtl` | `multipart/alternative`, in Hebrew, with `dir="rtl"` on the body and the tables | Printed. The title at the right and the date at the left. The table's first column at the right. Latin words and numbers in place inside Hebrew lines. |
+| `html-personal` | `multipart/alternative`: a plain part, and `personal.html`, a reply as Gmail writes one | Plain, in the hand, with no switch. |
+| `html-hostile-look` | `hostile.html` alone, with the canary in place of `{{CANARY}}` | Printed. What "Facts" says of it. The canary's count is 0 and `blocked` is 0. |
+| `html-long` | `newsletter.html` with its row of two columns 40 times over: 67 kB | Printed. The offer counts 4 pictures: 82 places and 4 addresses, each fetched once. Typing is never held while it prints. |
+
+- The inbox tests count the seeded letters. Eight more change those counts.
+
+`npm test` gains:
+
+- `src/main/print.test.ts` runs `src/print.ts`, which has no DOM. Against `tools/html-samples/print.js`: `density`, `groundDensity` for the three rows of its table, `textDensity` on both kinds of ground, `lineAlpha`, `ramp`, `fontPx` (14 gives 34, 16 gives 38, 28 gives 67, 300 gives 110), `lengthPx` with a limit, and `px` (`'12pt'` gives 16, `'2em'` gives null). A test may import the reference. App code may not.
+- `plate.test.ts`: `cutOut` for a picture that is one tenth clear and one that is opaque. `printCutOut` gives the reference's bytes for a white mark on nothing, both ways.
+- `imap.test.ts`: `readBody` gives both parts for `html-newsletter`, `html` alone for `html-receipt`, `text` alone for `plain-english`, and a `text` of `null` for a plain part of white space.
+
+The sanitiser runs in the renderer, so its cases are acceptance checks.
+
+**Dev hook.** `window.scriptorium.mail` gains `shown` (for the open letter: the form, `reversed`, the element count, the milliseconds of each pass, and the longest slice), `showAs('printed' | 'plain')`, and `looks()` (every property name written in the open letter, and how many elements still have a `style` attribute that holds `url(`).
+
+### Work order
+
+Suggested files. Renderer: `print.ts` (the pure half), and changes to `sanitise.ts`, `reading.ts`, `pictures.ts`, `plate.ts`, `plate.worker.ts`, `scene.ts` (the class on the layer), `mail.ts`, `main.ts`, `index.html` and `style.css`. Main: `imap.ts`. Shared: `ipc.ts`. Tools: `tools/mail-test/server.mjs`, `tools/licenses.mjs`.
+
+Each unit ends in something that can be run.
+
+1. Both parts from main, through the contract. The renderer shows what it showed before. Every test still passes.
+2. `print.ts` with its test.
+3. The sanitiser's four passes, in slices, and the `dir` fix. A printed letter shows with no blend, in the type face, with no pictures.
+4. The blend class, and the fonts.
+5. The fixtures. Pictures at their places, the empty places, the cut-out plates, the link button in the dialog.
+6. The switch in the reading bar.
+
+### Step 8 acceptance checks
+
+Run 2 to 19 in Electron with `SCRIPTORIUM_USER_DATA` and `SCRIPTORIUM_DOWNLOADS` each set to an empty temporary folder, `npm run mail:server` running, and `SCRIPTORIUM_PICTURE_TEST_ORIGIN=http://127.0.0.1:1981 npm run dev`. Sign in as `alice@scriptorium.test`.
+
+1. `npm run build` and `npm test` pass. Every test of steps 3a to 7a still passes. `node tools/html-samples/generate.mjs` runs and rewrites `out/`, and `--probe` prints 0 canary hits.
+2. `html-receipt` looks like `tools/html-samples/out/desk-receipt.png`: type, not handwriting, under a header in the hand. Three columns, the heading row tinted, the total bold. The parchment shows through every ground.
+3. `html-newsletter` before any click looks like `out/desk-newsletter-before.png`: the offer in the hand, a dark band, four dashed places with words in them. `remoteFetches` is 0, the picture server's count is 0, the canary's count is 0, `blocked` is 0.
+4. After "Fetch the pictures" it looks like `out/real-newsletter.png`: the logo reads on the dark band, the lake is a plate with no white rectangle, the button is dark with light type. The picture server counts 4 requests.
+5. A click on the lake opens it in its own colours, with "Follow the link [northwind.example]". Escape closes. Tab reaches every plate and every link in the letter.
+6. V on `html-newsletter` shows its plain words in the hand, with no offer and no plate, and "Shown as plain words." V again shows the printed letter with its plates and no new fetch. The blend class is on the text layer only while the printed letter shows.
+7. `html-notification` shows its shield with no question, and no hidden first line. `html-personal` is in the hand, with no "As printed" button.
+8. `html-dark` is dark type on bare parchment, like `out/sheet-dark.png`. Its logo reads. `scriptorium.mail.shown.reversed` is true.
+9. `html-rtl` looks like `out/desk-rtl.png`: the title right, the date left, the first column right. The Russian letter of step 3a and the mixed-direction letter still read as before.
+10. `html-hostile-look`: nothing covers the window, and the app's controls work. The first line is in type, not in the hand. "White on white" can be read. The disguised link reads "https://bank.example/pay [evil.example]". `scriptorium.mail.looks()` names only properties from "The look" and counts 0 `url(`. The `#letter` subtree has no `img` without a `blob:` address, no `style`, `script`, `form`, `iframe`, `svg` or `link` element and no `on...` attribute. The canary's count is 0 and `blocked` is 0.
+11. In DevTools, `document.querySelector('#letter .printed td').setAttribute('style', 'color: red')` changes nothing and logs a policy violation: the policy still holds.
+12. `html-long` prints. `scriptorium.mail.shown` gives no slice over 8 ms but DOMPurify's. A key typed in the draft while it prints (open it, then Escape and type) appears with no delay. Leafing away while it prints stops the work.
+13. Scrolling `html-long` from top to bottom after its pictures came holds 60 fps at 1920 x 1080 on the machine at hand. Say which GPU. Parallax over a printed letter shows no shimmer in its grounds.
+14. The lamp's flicker shows in the printed letter's grounds and in the bare parts of its plates as it does on the page beside them. No ground looks like a sticker laid on the page.
+15. Reply to `html-receipt` quotes its words in reading order. Reply to `html-newsletter` quotes its plain part. Forward carries what step 7a says.
+16. The draft, the letter of introduction, a written letter and step 3c's `pictures-attached` look as they did before this step: compare screenshots. The class `printing` is never on the layer for them.
+17. Step 3a's check 11 and step 3c's checks 4, 6, 7 and 8 still hold, read with this step's rules: `html-only-hostile` now has a `table` and is printed, and its disguised link still shows its host.
+18. The packed app (`npm run dist:dir`, with the two folders set) shows `html-receipt` in the type face: the two fonts are in `dist/`, and `tools/check-package.mjs` still passes.
+19. Frame time with a printed letter on the page, at rest and while the candle burns, is inside the budget. Say which GPU.
+20. **The owner's look, with real mail.** Nobody else can run it.
+    1. Open five letters from companies: a shop's newsletter, a receipt, a sign-in notice, one in Hebrew or Russian, and one that is dark in your usual mail program. For each, say whether it can be read and whether it still looks like the letter it is.
+    2. Say whether the type is right for print on this desk, or whether company mail should be in the hand after all.
+    3. Say whether the type is large enough, on your screen, for a receipt's small print.
+    4. Press "Fetch the pictures" in the newsletter. Say whether the logo and the buttons read, and whether anything looks like a sticker.
+    5. Find a letter that comes out wrong: columns that crowd, a missing colour, an empty page. It is probably one that keeps its looks in a `<style>` block. Send it to yourself at the test account, or say what it was.
+    6. Press V on a newsletter. Say whether you would rather have the plain words first.
+    7. Hover over a button in a letter and read the status line. Say whether that is enough to know where it goes, or whether you want the address on the page.
+
+Not checked in the prototypes, so check first:
+
+- Everything under "Not confirmed" in "Facts".
+- Whether the blend works with Electron's GPU path as it does in headless Chromium. The real-scene pictures were rendered with software GL, and the pace on the Arc 140V through ANGLE on Vulkan, both headless.
+- Whether turning the blend on and off hitches. If it does, leave the class on while any letter is open.
+- Whether the blend changes the look of a selection, the focus ring or the highlight that fades new ink, in the header of a printed letter. The editor is never on the page with it.
+- Whether `scheduler.yield()` is in Electron 45's Chromium. A zero timeout is the fallback.
+- Whether `-webkit-center` centres a table inside a cell in every case the `align` attribute did. It did in the six samples.
+- `float` from `align="left"` on tables: the old way to make columns that stack. No sample uses it.
+- Whether a plate button inside a table cell keeps step 3c's focus ring and its place in the Tab order.
+- EB Garamond at weight 500 and 34 px on a 1080p screen, at a slant, by a person's eye. The renders are stills.
+- The 5,000 element limit and the 34 px floor against real mail. Both are one number each in `src/print.ts`.
+
 ## Mail and accounts
 
 Must work with Gmail; should work with Yahoo, iCloud, Proton, Fastmail and any IMAP server. Outlook (Outlook.com and Microsoft 365) is deferred by the owner's decision of 2026-12-14: it cannot sign in until its OAuth is built, and the sheet says so. Provider facts below were checked on 2026-12-13 and they change: recheck before building step 3. The Google facts were rechecked on 2026-12-14: see "Facts about Google" in "Step 3b spec".
@@ -4080,6 +4483,7 @@ From the address the user types, in this order, stopping at the first hit:
    - 7a. Files with letters: a letter's attachments are saved to the Downloads folder with one click and opened with a second when their type is safe to open; the user encloses files by the system's chooser, a drop or a paste, 20 MB a letter at most; a forward carries the files. No desk object, no new sound. The built message of a waiting letter moves out of `papers.json` into a file. No Bcc. See "Step 7a spec".
    - 7b. The package: `electron-builder` makes a pacman package, an AppImage and a deb. The installed app keeps the profile `~/.config/Scriptorium`, and runs from the source get `~/.config/Scriptorium-dev`. The app icon is drawn by `tools/icon/` and is in `build/icons/`. See "Step 7b spec".
    - Microsoft OAuth stays deferred.
+8. HTML letters: a letter a company laid out shows with its tables, columns, buttons and pictures, set in a printing face and printed in sepia ink. Each colour becomes an amount of ink when the letter is sanitised, and the text layer is multiplied onto the parchment while a printed letter shows. A person's letter stays handwriting. "Plain words" (V) shows the plain part. Remote pictures still come only on request. Two fonts, no new model and no sound. Needs 3c. See "Step 8 spec".
 
 ## Open decisions
 
@@ -4136,3 +4540,13 @@ From the address the user types, in this order, stopping at the first hit:
 - A log file for the installed app. Started from the launcher, Scriptorium logs nowhere, and several owner's checks read the log. Recommendation: start it from a terminal (`scriptorium`) for those checks. If that is a nuisance, append the same lines to `~/.config/Scriptorium/log.txt`, cut at 1 MB.
 - The icon by eye. It was drawn by script and seen only by the agent that drew it. Recommendation: the owner looks at it in the launcher (step 7b check 13.2 and 13.8). A final artist replaces the eight files with the rest of the art.
 - `safeStorage`'s synchronous calls are deprecated in Electron 45 for their `Async` forms (measured: a warning in the log). Recommendation: change the calls in `src/main/handlers.ts` when Electron is next updated, not in step 7.
+- **The owner's call: printed first.** Step 8 shows a company's letter as it was laid out, also when it has a plain part, because the owner asked for HTML mail. The plain words are one key away (V). The other choice is plain first, with "As printed" as the key. Recommendation: keep printed first, and see step 8's check 20.6.
+- **The owner's call: type, not the hand, for printed letters.** A printed letter is set in EB Garamond and Frank Ruhl Libre. The hand was tried on the same letters and reads slower in a table (`tools/html-samples/out/sheet-newsletter.png`, the fourth column). It also lets the app's own words be told from a sender's. Recommendation: keep the type. If the owner wants the hand, it is one line of CSS, and the forgery guard in "Security" of step 8 goes with it.
+- **The owner's call: where a button leads.** In a printed letter the address of a link shows in the status line on hover and focus, and on the page only when the link's text is itself an address that names another place. Step 3a's bracket after every link is the safer rule and breaks every button and footer. Recommendation: keep the narrow rule, and see step 8's check 20.7. The stricter middle way is a bracket after every link whose text is not plain words.
+- The sender's `<style>` blocks. Step 8 reads inline looks only. A letter that keeps its looks in a stylesheet shows with its tables and no colours. Measured: a constructed stylesheet applies under the policy, so it can be built without `'unsafe-inline'`. It needs a CSS sanitiser of its own: selectors that cannot reach outside the letter, no `@import`, no `url()`, and every declaration through the table of "The look". Recommendation: wait for the owner's check 20.5 to say how much real mail needs it.
+- Colour in printed letters. One ink means a brand's red and blue are the same brown, and a "sale" banner is only darker. Recommendation: keep one ink. It is what the owner asked for, and the original colours of a picture are one click away.
+- A dark letter printed the other way round. Step 8 turns a dark-mode letter into dark type on bare parchment. The other choice is to print it as it is, a page soaked in ink with paper-coloured type. Recommendation: keep the reversal, because the parchment is the brightest area. It is one number, `negativeShare`: set it above 1 and no letter is reversed.
+- The size of type against the layout. Type is scaled 2.4 times and the layout 1.8, with a floor of 34 px, so small print can be read at the desk's slant. A row of four narrow columns will crowd. Recommendation: keep it until a real letter crowds, then lower the floor before the scale.
+- A flat view of a printed letter. The page shows a letter at about half size and at a slant. A long receipt may want to be read flat, above the scene, as a picture's original colours are. Recommendation: do not build it until the owner has read real mail on the page. If it is built, it is the same sanitised fragment in a dialog, with the sender's own tones.
+- The blend, on only for printed letters. The text layer is multiplied onto the parchment while a printed letter shows, and not for the draft or a written letter. Always on would be one rule less, and it changes how every ink on the page meets the lamp. Recommendation: keep it for printed letters until the owner has seen it, then decide whether the handwriting should have it too.
+- 40 remote pictures in a printed letter, where step 3c allows 20. Recommendation: keep 40. Each is still fetched only after the user asks.
