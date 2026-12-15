@@ -27,7 +27,7 @@ export interface FoundPicture {
 /** How long each pass took, for the dev hook: never a colour, an address or a word. */
 export interface PrintStats {
   elements: number;
-  ms: { purify: number; read: number; survey: number; write: number };
+  ms: { parse: number; purify: number; read: number; survey: number; write: number };
   longestSlice: number;
 }
 export interface Sanitised {
@@ -39,7 +39,7 @@ export interface Sanitised {
   /** What the sender's body said, for the box the fragment goes in. */
   dir: 'ltr' | 'rtl' | null;
   lang: string | null;
-  /** Laid out, but too large to print: shown written, with a line that says so. */
+  /** Too large to print, or too costly to parse: shown written, with a line that says so. */
   tooLarge: boolean;
   stats: PrintStats;
 }
@@ -65,6 +65,16 @@ const ADDRESS_LIKE = /^(?:https?:\/\/|www\.)\S+$|^[\w-]+(?:\.[\w-]+)+(?:\/\S*)?$
 const PIXEL_MAX = 2;
 /** More elements than this after pass 1: the letter is shown written. */
 const ELEMENTS_MAX = 5000;
+/**
+ * Parsing a letter costs more than this, or makes more elements than this: it is shown as its words, taken
+ * from the HTML without parsing it. A newsletter of 473 kB parses in 7.5 ms to 4,837 elements. Some shapes
+ * cost the parser time that grows with the square of their size: 60,000 unclosed `<b>` take 4.7 s.
+ */
+const PARSE_MS_MAX = 100;
+const PARSE_ELEMENTS_MAX = 10_000;
+/** The parser is fed this many characters at a time, and yields to the page after about PARSE_SLICE_MS. */
+const PARSE_PIECE = 2048;
+const PARSE_SLICE_MS = 4;
 /** Passes 2 to 4 yield to the page after this many elements. */
 const SLICE = 100;
 const WHITE: Rgb = [255, 255, 255];
@@ -281,8 +291,93 @@ interface Ground {
 }
 const under = (g: Ground): Under => (g.page ? 'dark' : g.light > g.dark ? 'light' : g.light + g.dark ? 'dark' : 'nothing');
 
+/**
+ * Parses the letter on an inert document, fed a piece at a time, yielding to the page between slices. The
+ * parser is Chromium's, as DOMPurify's own would be. Null when the letter costs more than PARSE_MS_MAX of
+ * parsing or makes more than PARSE_ELEMENTS_MAX elements: it is then shown as its words.
+ */
+async function parseInSlices(html: string, signal: AbortSignal, stats: PrintStats): Promise<HTMLElement | null> {
+  const doc = document.implementation.createHTMLDocument('');
+  doc.open();
+  const all = doc.getElementsByTagName('*');
+  for (let at = 0; at < html.length; ) {
+    const start = performance.now();
+    do {
+      doc.write(html.slice(at, at + PARSE_PIECE));
+      at += PARSE_PIECE;
+    } while (at < html.length && performance.now() - start < PARSE_SLICE_MS);
+    const ms = performance.now() - start;
+    stats.ms.parse += ms;
+    stats.longestSlice = Math.max(stats.longestSlice, ms);
+    if (stats.ms.parse > PARSE_MS_MAX || all.length > PARSE_ELEMENTS_MAX) return null;
+    await yieldToPage();
+    if (signal.aborted) throw new DOMException('The letter left the page.', 'AbortError');
+  }
+  doc.close();
+  const { body, documentElement: root } = doc;
+  // the hooks read these off the body: DOMPurify's own document is not the letter's
+  for (const name of ['dir', 'lang']) if (!body.hasAttribute(name) && root.hasAttribute(name)) body.setAttribute(name, root.getAttribute(name)!);
+  return body;
+}
+
+/** Elements whose start or end is a line break in a letter's words. */
+const BREAKS = new Set(['br', 'p', 'div', 'tr', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'blockquote', 'pre', 'hr', 'center', 'ul', 'ol', 'caption']);
+/** Elements whose content is not words. */
+const NOT_WORDS = new Set(['script', 'style', 'title', 'textarea', 'xmp', 'template', 'noscript', 'iframe', 'noembed', 'noframes', 'svg', 'math']);
+
+/**
+ * A letter's words, taken from its HTML without parsing it: tags become nothing or a line break. One pass
+ * with indexOf, so no shape of HTML costs more than its length. Entities are turned into characters by the
+ * parser on a string that holds no tag.
+ */
+function wordsOf(html: string): DocumentFragment {
+  const lower = html.toLowerCase();
+  let out = '';
+  for (let i = 0; i < html.length; ) {
+    const lt = html.indexOf('<', i);
+    if (lt < 0) {
+      out += html.slice(i);
+      break;
+    }
+    out += html.slice(i, lt);
+    if (html.startsWith('<!--', lt)) {
+      const end = html.indexOf('-->', lt + 4);
+      i = end < 0 ? html.length : end + 3;
+      continue;
+    }
+    const tag = /^<(\/?)([a-z][a-z0-9-]*)/.exec(lower.slice(lt, lt + 40));
+    const gt = html.indexOf('>', lt);
+    if (!tag || gt < 0) {
+      out += '<'; // a `<` that starts no tag is a character: it is escaped before the entities are read
+      i = lt + 1;
+      continue;
+    }
+    const name = tag[2]!;
+    if (BREAKS.has(name)) out += '\n';
+    else if (name === 'td' || name === 'th') out += ' ';
+    i = gt + 1;
+    if (!tag[1] && NOT_WORDS.has(name)) {
+      const end = lower.indexOf(`</${name}`, i);
+      i = end < 0 ? html.length : (lower.indexOf('>', end) + 1 || html.length);
+    }
+  }
+  const words = out.replace(/[ \t\r\f\v]+/g, ' ').replace(/ ?\n[\n ]*/g, (gap) => (gap.split('\n').length > 2 ? '\n\n' : '\n')).trim();
+  const decoder = document.implementation.createHTMLDocument('');
+  decoder.body.innerHTML = words.replaceAll('<', '&lt;'); // no tag can be in it: only entities are read
+  const box = document.createElement('div');
+  box.style.whiteSpace = 'pre-wrap';
+  box.style.unicodeBidi = 'plaintext';
+  box.style.textAlign = 'start';
+  box.append(plainText(decoder.body.textContent ?? ''));
+  const fragment = document.createDocumentFragment();
+  fragment.append(box);
+  return fragment;
+}
+
 export async function sanitiseHtml(html: string, signal: AbortSignal): Promise<Sanitised> {
-  const stats: PrintStats = { elements: 0, ms: { purify: 0, read: 0, survey: 0, write: 0 }, longestSlice: 0 };
+  const stats: PrintStats = { elements: 0, ms: { parse: 0, purify: 0, read: 0, survey: 0, write: 0 }, longestSlice: 0 };
+  const body = await parseInSlices(html, signal, stats);
+  if (!body) return { form: 'written', fragment: wordsOf(html), pictures: [], reversed: false, dir: null, lang: null, tooLarge: true, stats };
   let sliceStart = performance.now();
   /** Called once an element: every SLICE elements it yields, and stops when the letter left the page. */
   let count = 0;
@@ -301,7 +396,7 @@ export async function sanitiseHtml(html: string, signal: AbortSignal): Promise<S
   let fragment: DocumentFragment;
   try {
     fragment =
-      purify.sanitize(html, {
+      purify.sanitize(body, {
         RETURN_DOM_FRAGMENT: true,
         ALLOWED_TAGS,
         ALLOWED_ATTR,
@@ -316,7 +411,7 @@ export async function sanitiseHtml(html: string, signal: AbortSignal): Promise<S
     taking = null;
   }
   stats.ms.purify = performance.now() - t;
-  stats.longestSlice = stats.ms.purify;
+  stats.longestSlice = Math.max(stats.longestSlice, stats.ms.purify);
   sliceStart = performance.now();
   const page = took.page;
   const dir = page.dir === 'rtl' || page.dir === 'ltr' ? page.dir : null;
@@ -436,7 +531,7 @@ export async function sanitiseHtml(html: string, signal: AbortSignal): Promise<S
     });
     if (form === 'printed') printedLinks(fragment);
     else {
-      unwrapTables(fragment);
+      await unwrapTables(fragment, tick);
       writtenLinks(fragment);
     }
     stats.ms.write = performance.now() - t;
@@ -598,10 +693,11 @@ function writtenLinks(fragment: DocumentFragment) {
   }
 }
 
-/** A written letter is words: a row is a line, a cell is its words and a space. */
-function unwrapTables(fragment: DocumentFragment) {
+/** A written letter is words: a row is a line, a cell is its words and a space. In slices, like passes 2 to 4. */
+async function unwrapTables(fragment: DocumentFragment, tick: () => Promise<void>) {
   for (const el of [...fragment.querySelectorAll('*')].reverse()) {
     if (!TABLE_TAGS.has(el.tagName)) continue;
+    await tick();
     if (el.tagName === 'TR' || el.tagName === 'CAPTION') {
       const line = document.createElement('div');
       line.append(...el.childNodes);

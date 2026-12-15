@@ -262,7 +262,7 @@ export function mountReading(box: HTMLElement, bar: HTMLElement, host: ReadingHo
     const text = el('div', 'body');
     let found: FoundPicture[] = [];
     laid = { shown, place, letter };
-    lastShown = { form: shown.kind, reversed: shown.kind === 'printed' && !!sanitised?.reversed, ...(sanitised?.stats ?? { elements: 0, ms: { purify: 0, read: 0, survey: 0, write: 0 }, longestSlice: 0 }) };
+    lastShown = { form: shown.kind, reversed: shown.kind === 'printed' && !!sanitised?.reversed, ...(sanitised?.stats ?? { elements: 0, ms: { parse: 0, purify: 0, read: 0, survey: 0, write: 0 }, longestSlice: 0 }) };
     showForm();
     printing(shown.kind === 'printed');
     if (shown.kind === 'plain') {
