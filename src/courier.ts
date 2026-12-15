@@ -167,6 +167,11 @@ export function markAfter(mark: Delivered, delivered: readonly number[], stillWa
   return { ...mark, next, early };
 }
 
+/** What a letter shows as in the pile: an important sender's is ribboned, a newsletter a leaflet. */
+export type PileKind = 'letter' | 'ribboned' | 'leaflet';
+export const pileKind = (letter: LetterSummary, important: boolean): PileKind =>
+  important ? 'ribboned' : letter.sort === 'leaflet' ? 'leaflet' : 'letter';
+
 /** A letter's identity on the page: the same letter twice has the same key. */
 export const key = (ref: LetterRef) => `${ref.box}:${ref.uidValidity}:${ref.uid}`;
 

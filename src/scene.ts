@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { PileKind } from './courier';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS3DRenderer } from 'three/addons/renderers/CSS3DRenderer.js';
 import { ease } from './ease';
@@ -42,7 +43,8 @@ const LETTER_PILE = [
   [0.008, 0.01, -3],
   [-0.01, -0.004, 15],
 ] as const; // [dx, dz, rotY degrees]
-const DEMO_LETTERS = 3;
+const DEMO_PILE: readonly PileKind[] = ['letter', 'letter', 'letter'];
+const PILE_MODELS: Record<PileKind, string> = { letter: 'letter', ribboned: 'letter-ribboned', leaflet: 'leaflet' };
 
 export interface Stage {
   readonly camera: THREE.PerspectiveCamera;
@@ -54,10 +56,10 @@ export interface Stage {
   /** World point of the ink surface, where the nib dips and rests. */
   readonly dip: THREE.Vector3;
   readonly model: Readonly<Record<ModelName, THREE.Object3D>>;
-  /** The inbox pile, a group of letter.glb clones, bottom letter first. */
+  /** The inbox pile, bottom letter first. Each child's `userData.kind` is its `PileKind`. */
   readonly letters: THREE.Group;
-  /** Rebuilds the pile with this many letters, at most five. Nothing animates in. */
-  readonly setPile: (count: number) => void;
+  /** Rebuilds the pile with these kinds, bottom first, at most five. Nothing animates in. */
+  readonly setPile: (kinds: readonly PileKind[]) => void;
   /** A letter that is not in the pile, for one carried between the pile, the coffer and the brazier. */
   readonly newLetter: () => THREE.Object3D;
   /** Draws an object on the canvas above the text as well, as the quill is drawn, or stops. */
@@ -100,9 +102,10 @@ export async function loadStage(): Promise<Stage> {
   const loader = new GLTFLoader();
   const textures = new THREE.TextureLoader();
   const names = Object.keys(LAYOUT) as ModelName[];
-  const [gltfs, letterGltf, glowMap, roomMap] = await Promise.all([
+  const kinds = Object.keys(PILE_MODELS) as PileKind[];
+  const [gltfs, pileGltfs, glowMap, roomMap] = await Promise.all([
     Promise.all(names.map((n) => loader.loadAsync(`${base}models/${n}.glb`))),
-    loader.loadAsync(`${base}models/letter.glb`),
+    Promise.all(kinds.map((k) => loader.loadAsync(`${base}models/${PILE_MODELS[k]}.glb`))),
     textures.loadAsync(`${base}textures/lamp-glow.png`),
     textures.loadAsync(`${base}textures/room-env.png`),
   ]);
@@ -148,27 +151,34 @@ export async function loadStage(): Promise<Stage> {
   const letters = new THREE.Group();
   letters.name = 'letters';
   letters.position.fromArray(LETTERS_AT);
-  // the letter is opaque and lit: it casts and receives, as the rule below would set
-  letterGltf.scene.traverse((o) => {
-    o.castShadow = o.receiveShadow = o instanceof THREE.Mesh;
-  });
+  const [letterModel, ribbonedModel, leafletModel] = pileGltfs.map((g) => g.scene);
+  const pileModel: Record<PileKind, THREE.Object3D> = { letter: letterModel!, ribboned: ribbonedModel!, leaflet: leafletModel! };
+  // the letters are opaque and lit: they cast and receive, as the rule below would set
+  for (const model of Object.values(pileModel)) {
+    model.traverse((o) => {
+      o.castShadow = o.receiveShadow = o instanceof THREE.Mesh;
+    });
+  }
   const pileSlot = (k: number) => {
     const [dx, dz, rotY] = LETTER_PILE[Math.min(k, LETTER_PILE.length - 1)]!;
     return { position: new THREE.Vector3(dx, k * LETTER_RISE, dz), rotY: THREE.MathUtils.degToRad(rotY) };
   };
-  /** Adds or takes letters off the top only, so a letter that is swinging keeps swinging. */
-  const setPile = (count: number) => {
-    letters.remove(...letters.children.slice(count));
-    for (let k = letters.children.length; k < Math.min(count, LETTER_PILE.length); k++) {
+  /** Keeps the letters from the bottom up to the first that changes, so a letter that is swinging keeps swinging. */
+  const setPile = (wanted: readonly PileKind[]) => {
+    const want = wanted.slice(0, LETTER_PILE.length);
+    const same = letters.children.findIndex((l, k) => l.userData['kind'] !== want[k]);
+    if (same >= 0) letters.remove(...letters.children.slice(same));
+    for (let k = letters.children.length; k < want.length; k++) {
       const slot = pileSlot(k);
-      const letter = letterGltf.scene.clone();
+      const letter = pileModel[want[k]!].clone();
+      letter.userData['kind'] = want[k];
       letter.position.copy(slot.position);
       letter.rotation.y = slot.rotY;
       letters.add(letter);
     }
     letters.updateMatrixWorld(true);
   };
-  setPile(DEMO_LETTERS);
+  setPile(DEMO_PILE);
   scene.add(letters);
 
   // Blended glass and unlit flames neither cast nor receive; everything else does both.
@@ -319,7 +329,7 @@ export async function loadStage(): Promise<Stage> {
     dip: need(model.inkwell, 'dip').getWorldPosition(new THREE.Vector3()),
     doorLight,
     pileSlot,
-    newLetter: () => letterGltf.scene.clone(),
+    newLetter: () => pileModel.letter.clone(),
     aboveText: (object, on) => object.traverse((o) => (on ? o.layers.enable(QUILL_LAYER) : o.layers.disable(QUILL_LAYER))),
     ...createFlicker(light, lightAnchor, glow.material, flame),
     parallax: createParallax(camera, restPosition),

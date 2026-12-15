@@ -71,7 +71,8 @@ async function boot(): Promise<void> {
     play: sound.play,
     pilePan,
     setPile: stage.setPile,
-    pileCount: () => stage.letters.children.length,
+    pileKinds: () => stage.letters.children.map((l) => l.userData['kind']),
+    customs,
     ceremony,
     candle: () => objects.candle.pressed?.() ?? false,
     heading,
@@ -101,7 +102,8 @@ async function boot(): Promise<void> {
     quietEnded: mail.arrivals.quietEnded,
   });
   const desk = mountDesk(stage, objects, pageEl, group, say, page.home);
-  mountSettings(byId('settings'), { customs, home: page.home, courier: null });
+  const settings = mountSettings(byId('settings'), { customs, home: page.home, courier: mail.courier });
+  mail.arrivals.onChange(settings.refresh);
   mountSoundbar(byId('sound'), sound, page.home, say);
 
   // Animations only read state. Nothing here is awaited by, or delays, the editor.

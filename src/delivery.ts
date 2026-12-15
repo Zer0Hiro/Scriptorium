@@ -3,20 +3,23 @@
 // shows a delivery: the letters are in the inbox and the pile before it starts.
 import * as THREE from 'three';
 import type { Stage } from './scene';
+import type { Carrier } from './courier';
 import type { SoundName } from './sound';
 
-/** The two deliveries that move anything. `place` and `silent` rebuild the pile in place. */
-export type Ceremonial = 'knock' | 'slip';
+/** The deliveries that move anything. `place` and `silent` rebuild the pile in place. */
+export type Ceremonial = 'knock' | 'slip' | 'slide';
 
 const DOOR_PAN = -0.6;
 const DOOR_PEAK = 1.6;
 /** From the first rap: the door opens in the tail of the knock. */
 const DOOR_AT = 900;
 const LIGHT_RISE_MS = 350;
-const FIRST_FLIGHT_AT = { knock: 1150, slip: 0 } as const;
+const FIRST_FLIGHT_AT = { knock: 1150, slip: 0, slide: 0 } as const;
 /** The pat, once however many letters fly, after the first flight starts. */
 const LAY_AFTER_FLIGHT = 500;
 const FLIGHT_MS = 650;
+/** A leaflet slides in along the desk, under the door, and does not fly. */
+const SLIDE_MS = 800;
 const FLIGHT_GAP_MS = 180;
 const LIGHT_HOLD_AFTER_MS = 300;
 const LIGHT_FALL_MS = 900;
@@ -26,16 +29,20 @@ const LATE_MS = 250;
 const FLY_MAX = 3;
 const deg = THREE.MathUtils.degToRad;
 
+/** One letter of the pile on its way in: it flies, or a leaflet slides. `from`: ms after the start. */
+type Mover = { readonly letter: THREE.Object3D; readonly slides: boolean; readonly from: number };
 type Run = {
   readonly kind: 'running';
   readonly manner: Ceremonial;
+  readonly carrier: Carrier;
   readonly startedAt: number;
-  /** The letters of the pile that fly, bottom first. */
-  flying: readonly THREE.Object3D[];
+  /** The letters of the pile on their way in: letters first, then leaflets. */
+  movers: readonly Mover[];
   /** The light, the draught and the flight are reduced to their times. */
   readonly still: boolean;
   door: boolean;
   lay: boolean;
+  rustle: boolean;
 };
 type State =
   | { readonly kind: 'idle' }
@@ -45,10 +52,10 @@ type State =
 
 export interface Ceremony {
   /**
-   * Starts a delivery whose letters are already on the pile: the top `flying` letters fly in.
-   * A running ceremony ends at its end state first.
+   * Starts a delivery whose letters are already on the pile: of the top `flying` letters, three at
+   * most come in, letters before leaflets. A running ceremony ends at its end state first.
    */
-  readonly start: (manner: Ceremonial, flying: number, now: number) => void;
+  readonly start: (manner: Ceremonial, carrier: Carrier, flying: number, now: number) => void;
   /**
    * More letters, delivered while a knock has not yet sent its first letter in, join its flight:
    * the letters of one `mail:knock -- 3` reach the page in two announcements. False when nothing runs that can take them.
@@ -75,9 +82,18 @@ export function createCeremony({ stage, play, pilePan, reducedMotion }: Ceremony
   const { letters, doorLight } = stage;
   let state: State = { kind: 'idle' };
 
-  const flightStart = (run: Run, i: number) => FIRST_FLIGHT_AT[run.manner] + i * FLIGHT_GAP_MS;
-  /** When the last letter is home. With reduced motion every letter is home at the first flight's start. */
-  const homeAt = (run: Run) => (run.still ? FIRST_FLIGHT_AT[run.manner] : flightStart(run, run.flying.length - 1) + FLIGHT_MS);
+  const slides = (letter: THREE.Object3D) => letter.userData['kind'] === 'leaflet';
+  /** When each comes in: letters fly first, the leaflets slide after them, 180 ms apart. */
+  const schedule = (manner: Ceremonial, flying: readonly THREE.Object3D[]): Mover[] =>
+    [...flying.filter((l) => !slides(l)), ...flying.filter(slides)].map((letter, i) => ({
+      letter,
+      slides: slides(letter),
+      from: FIRST_FLIGHT_AT[manner] + i * FLIGHT_GAP_MS,
+    }));
+  const startOf = (run: Run, m: Mover) => (run.still ? FIRST_FLIGHT_AT[run.manner] : m.from);
+  /** When the last letter is home. With reduced motion every letter is home at the first one's start. */
+  const homeAt = (run: Run) =>
+    run.movers.reduce<number>((t, m) => Math.max(t, startOf(run, m) + (run.still ? 0 : m.slides ? SLIDE_MS : FLIGHT_MS)), FIRST_FLIGHT_AT[run.manner]);
   const lightAt = (run: Run, t: number) => {
     if (run.manner !== 'knock') return 0;
     const fallAt = homeAt(run) + LIGHT_HOLD_AFTER_MS;
@@ -86,51 +102,61 @@ export function createCeremony({ stage, play, pilePan, reducedMotion }: Ceremony
     return DOOR_PEAK * (1 - smooth(clamp01((t - fallAt) / LIGHT_FALL_MS)));
   };
   const endsAt = (run: Run) => homeAt(run) + (run.manner === 'knock' ? LIGHT_HOLD_AFTER_MS + LIGHT_FALL_MS : 0);
+  const flies = (run: Run) => run.movers.some((m) => !m.slides);
+  const firstSlide = (run: Run) => run.movers.find((m) => m.slides);
 
-  /** Puts letter k of the pile in its slot, or on its way there at `t` (0 to 1) of its flight. */
+  /** Puts letter k of the pile in its slot, or on its way there at `t` (0 to 1) of its flight or slide. */
   const place = (letter: THREE.Object3D, t: number) => {
     const k = letters.children.indexOf(letter);
     if (k < 0) return; // the pile was rebuilt under the flight
     const slot = stage.pileSlot(k);
     const e = 1 - (1 - t) ** 3;
+    if (slides(letter)) {
+      letter.position.set(slot.position.x - 0.3 * (1 - e), slot.position.y + 0.003 * (1 - t), slot.position.z + 0.05 * (1 - e));
+      letter.rotation.set(0, slot.rotY - deg(25) * (1 - e), 0);
+      return;
+    }
     letter.position.set(slot.position.x - 0.3 * (1 - e), slot.position.y + 0.05 * (1 - t) ** 2, slot.position.z + 0.03 * (1 - e));
     letter.rotation.set(0, slot.rotY - deg(40) * (1 - e), -deg(14) * (1 - e));
   };
 
   const land = (run: Run) => {
-    for (const letter of run.flying) {
+    for (const { letter } of run.movers) {
       letter.visible = true;
       place(letter, 1);
     }
     letters.updateMatrixWorld(true);
   };
 
-  /** The end state, from wherever the run is: the pat that has not sounded sounds, a door that has not is dropped. */
+  /** The end state, from wherever the run is: a landing not yet heard sounds, a door that has not is dropped. */
   const finish = (run: Run, fallMs: number) => {
     land(run);
     stage.calm();
-    if (!run.lay) play('letter-lay', pilePan());
+    if (!run.lay && flies(run)) play('letter-lay', pilePan());
+    if (!run.rustle && firstSlide(run)) play('leaflet', DOOR_PAN);
     state = doorLight.intensity > 0 ? { kind: 'fading', from: doorLight.intensity, startedAt: performance.now(), ms: fallMs } : { kind: 'idle' };
   };
 
-  /** The top `n` letters of the pile, hidden until their own start. */
+  /** Of the top `n` letters, three at most, letters before leaflets; hidden until their own start. */
   const takeOff = (n: number) => {
-    const flying = letters.children.slice(letters.children.length - Math.min(FLY_MAX, n, letters.children.length));
+    const top = letters.children.slice(letters.children.length - Math.min(n, letters.children.length)).reverse();
+    const flying = [...top.filter((l) => !slides(l)), ...top.filter(slides)].slice(0, FLY_MAX);
     for (const letter of flying) letter.visible = false;
     return flying;
   };
 
   return {
-    start: (manner, flying, now) => {
+    start: (manner, carrier, flying, now) => {
       if (state.kind === 'running') finish(state, SKIP_FALL_MS);
-      state = { kind: 'running', manner, startedAt: now, flying: takeOff(flying), still: reducedMotion(), door: false, lay: false };
-      if (manner === 'knock') play('knock', DOOR_PAN);
+      const movers = schedule(manner, takeOff(flying));
+      state = { kind: 'running', manner, carrier, startedAt: now, movers, still: reducedMotion(), door: false, lay: false, rustle: false };
+      if (manner === 'knock') play(carrier === 'messenger' ? 'knock-ring' : 'knock', DOOR_PAN);
     },
     join: (flying, now) => {
       if (state.kind !== 'running' || state.manner !== 'knock' || now - state.startedAt >= FIRST_FLIGHT_AT.knock) return false;
       // the pile was rebuilt with the new letters on top: those that fly are the top ones again
-      for (const letter of state.flying) letter.visible = true;
-      state.flying = takeOff(state.flying.length + flying);
+      for (const { letter } of state.movers) letter.visible = true;
+      state.movers = schedule(state.manner, takeOff(state.movers.length + flying));
       return true;
     },
     skip: () => {
@@ -157,16 +183,21 @@ export function createCeremony({ stage, play, pilePan, reducedMotion }: Ceremony
         if (!run.still) stage.draught(run.startedAt + DOOR_AT);
       }
       const layAt = FIRST_FLIGHT_AT[run.manner] + (run.still && run.manner === 'knock' ? 0 : LAY_AFTER_FLIGHT);
-      if (!run.lay && t >= layAt) {
+      if (!run.lay && flies(run) && t >= layAt) {
         run.lay = true;
         if (t - layAt < LATE_MS) play('letter-lay', pilePan());
       }
-      run.flying.forEach((letter, i) => {
-        const from = run.still ? FIRST_FLIGHT_AT[run.manner] : flightStart(run, i);
-        if (t < from) return;
-        letter.visible = true;
-        place(letter, run.still ? 1 : clamp01((t - from) / FLIGHT_MS));
-      });
+      const slide = firstSlide(run);
+      if (!run.rustle && slide && t >= startOf(run, slide)) {
+        run.rustle = true;
+        if (t - startOf(run, slide) < LATE_MS) play('leaflet', DOOR_PAN);
+      }
+      for (const m of run.movers) {
+        const from = startOf(run, m);
+        if (t < from) continue;
+        m.letter.visible = true;
+        place(m.letter, run.still ? 1 : clamp01((t - from) / (m.slides ? SLIDE_MS : FLIGHT_MS)));
+      }
       doorLight.intensity = lightAt(run, t);
       if (t >= endsAt(run)) {
         land(run);
@@ -176,11 +207,11 @@ export function createCeremony({ stage, play, pilePan, reducedMotion }: Ceremony
     },
     measure: (box) => {
       if (state.kind !== 'running') return box.setFromObject(letters);
-      const poses = state.flying.map((l) => [l.position.clone(), l.rotation.clone()] as const);
-      for (const letter of state.flying) place(letter, 1);
+      const poses = state.movers.map(({ letter: l }) => [l.position.clone(), l.rotation.clone()] as const);
+      for (const { letter } of state.movers) place(letter, 1);
       letters.updateMatrixWorld(true);
       box.setFromObject(letters);
-      state.flying.forEach((l, i) => {
+      state.movers.forEach(({ letter: l }, i) => {
         l.position.copy(poses[i]![0]);
         l.rotation.copy(poses[i]![1]);
       });

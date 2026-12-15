@@ -4,7 +4,8 @@ import { mountAccount } from './account';
 import { mountArrivals, type Arrivals, type ArrivalsEnv } from './arrivals';
 import type { Carry } from './carry';
 import { mountKeeping } from './keeping';
-import { key } from './courier';
+import { key, pileKind, type PileKind } from './courier';
+import { readDelivered, writeDelivered, type CustomsHolder } from './customs';
 import type { Ceremony } from './delivery';
 import type { Say } from './desk';
 import type { Heading } from './heading';
@@ -60,9 +61,11 @@ export interface MailEnv {
   readonly reducedMotion: () => boolean;
   /** Where the pile is across the screen, for panning its sound. */
   readonly pilePan: () => number;
-  readonly setPile: (letters: number) => void;
-  /** How many letters the pile shows now. */
-  readonly pileCount: () => number;
+  readonly setPile: (kinds: readonly PileKind[]) => void;
+  /** What the pile shows now, bottom first. */
+  readonly pileKinds: () => readonly PileKind[];
+  /** The user's settings: the rounds, the notification, the important senders. */
+  readonly customs: CustomsHolder;
   /** The delivery of new letters on the desk. */
   readonly ceremony: Ceremony;
   /** The candle burns: quiet time. */
@@ -84,9 +87,12 @@ export interface Mail {
   readonly addressLine: HTMLElement | null;
   /** New letters on their way from the door. */
   readonly arrivals: Arrivals;
+  /** For the settings panel, when there is a bridge: what waits, and calling the courier in. */
+  readonly courier: { readonly line: () => string; readonly call: () => void } | null;
   readonly dev: object;
 }
 
+const clock = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const newRequest = () => crypto.randomUUID() as RequestId;
 
@@ -106,15 +112,16 @@ function watchLine(host: string, state: WatchState, error: MailError | undefined
 }
 
 /** The courier and the ceremony on this desk; `inbox` is where delivered letters go besides the pile. */
-const arrivalsFor = (env: MailEnv, inbox: Pick<ArrivalsEnv, 'land' | 'holds' | 'announce' | 'ready'>) =>
+const arrivalsFor = (env: MailEnv, inbox: Pick<ArrivalsEnv, 'land' | 'holds' | 'announce' | 'ready' | 'mark'>) =>
   mountArrivals({
     ...inbox,
     ceremony: env.ceremony,
     candle: env.candle,
+    customs: env.customs,
     say: env.say,
     play: env.play,
     pilePan: env.pilePan,
-    grow: (n) => env.setPile(Math.min(PILE_MAX, env.pileCount() + n)),
+    grow: (kinds) => env.setPile([...env.pileKinds(), ...kinds].slice(-PILE_MAX)),
   });
 
 export function mountMail(env: MailEnv): Mail {
@@ -130,7 +137,7 @@ export function mountMail(env: MailEnv): Mail {
           : { kind: 'stamp', sentence: 'Sealed. Open Scriptorium as an app with a mail account to send.', warmUntil: null },
     };
     // no inbox: the dev hook's made-up letters change the pile alone
-    const arrivals = arrivalsFor(env, { land: () => undefined, holds: () => false, announce: () => undefined, ready: () => true });
+    const arrivals = arrivalsFor(env, { land: () => undefined, holds: () => false, announce: () => undefined, ready: () => true, mark: () => null });
     const stub = (label: string, said: string): BoxControl => ({ label: () => label, activate: () => ({ said, opened: true }) });
     return {
       pile: { label: () => 'Letters: open Scriptorium as an app to read mail', activate: () => sentence },
@@ -139,6 +146,7 @@ export function mountMail(env: MailEnv): Mail {
       papers: null,
       addressLine: null,
       arrivals,
+      courier: null,
       dev: { state: () => ({ bridge: false }) },
     };
   }
@@ -308,7 +316,7 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     },
     inbox: () => inbox,
     inboxChanged: () => {
-      env.setPile(pileSize());
+      env.setPile(pileKinds());
       reading.changed();
     },
     refresh: () => void refresh(false, true),
@@ -321,9 +329,13 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     stripButton: env.heldButton,
   });
 
-  const pileSize = () => {
-    if (!inbox || inbox.letters.length === 0) return 0;
-    return inbox.unseen > 0 ? Math.min(PILE_MAX, inbox.unseen) : 1; // one letter stays to click
+  /** The newest unread letters that are shown, newest on top, five at most; one plain letter when all are read. */
+  const pileKinds = (): PileKind[] => {
+    if (!inbox || inbox.letters.length === 0) return [];
+    if (inbox.unseen === 0) return ['letter']; // one letter stays to click
+    const top = inbox.letters.filter((l) => !l.seen).slice(0, PILE_MAX).map((l) => pileKind(l, arrivals.important(l)));
+    while (top.length < Math.min(PILE_MAX, inbox.unseen)) top.push('letter'); // unread beyond the letters loaded
+    return top.reverse();
   };
 
   function markRead(letter: LetterSummary) {
@@ -331,7 +343,7 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     letter.seen = true;
     if (letter.box === 'inbox' && inbox) {
       inbox.unseen = Math.max(0, inbox.unseen - 1);
-      env.setPile(pileSize());
+      env.setPile(pileKinds());
     }
     void mail.markSeen(account.id, letter).then((r) => {
       if (!r.ok) console.warn(`The server did not keep a letter as read: ${r.error.kind}`);
@@ -345,17 +357,23 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
       if (!inbox) return;
       const known = new Set(inbox.letters.map(key));
       const added = delivery.letters.filter((l) => !known.has(key(l)));
+      // the server's totals count the letters that still wait at the door: the desk does not
       inbox = {
         letters: [...added, ...inbox.letters],
-        total: totals?.total ?? inbox.total + added.length,
-        unseen: totals?.unseen ?? inbox.unseen + added.filter((l) => !l.seen).length,
+        total: totals ? Math.max(0, totals.total - arrivals.waitingCount()) : inbox.total + added.length,
+        unseen: totals ? Math.max(0, totals.unseen - arrivals.waitingUnread()) : inbox.unseen + added.filter((l) => !l.seen).length,
       };
       for (const l of added) env.contacts.add([l.from], Date.parse(l.date));
-      env.setPile(pileSize());
+      env.setPile(pileKinds());
       reading.changed();
     },
     holds: (ref) => inbox?.letters.some((l) => key(l) === key(ref)) ?? false,
     ready: () => inbox !== null,
+    mark: () => {
+      if (!account) return null;
+      const id = account.id;
+      return { read: () => readDelivered(localStorage, id), write: (mark) => writeDelivered(localStorage, id, mark) };
+    },
     announce: (letters) => {
       if (account) void mail.announce(account.id, letters.map(({ box, uidValidity, uid }) => ({ box, uidValidity, uid })));
     },
@@ -383,7 +401,8 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
           if (inbox) inbox.unseen = Math.max(0, inbox.unseen + (seen ? -1 : 1));
         }
         keeping.seen(event.letters);
-        env.setPile(pileSize());
+        arrivals.seen(told);
+        env.setPile(pileKinds());
         reading.changed();
         return;
       }
@@ -395,6 +414,8 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     }
   });
 
+  /** The first fetch of this launch has run: the courier is told it once. */
+  let launched = false;
   /** A quiet fetch asked for while another ran: it runs once that one ends. */
   let quietAgain = false;
   /**
@@ -426,19 +447,28 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
       }
       return;
     }
+    const launch = inbox === null && !launched;
+    launched = true;
     const known = new Set((inbox?.letters ?? []).map(key));
-    const arrived = result.value.letters.filter((l) => !known.has(key(l))).length;
     // a letter waiting at the coffer or the brazier is still in the server's inbox
-    const shown = keeping.without(result.value.letters);
-    inbox = { ...result.value, letters: shown, total: result.value.total - (result.value.letters.length - shown.length) };
+    const here = keeping.without(result.value.letters);
+    // and a letter the courier has not brought is not on the desk yet
+    const shown = arrivals.fetched(here);
+    const arrived = shown.filter((l) => !known.has(key(l))).length;
+    inbox = {
+      ...result.value,
+      letters: shown,
+      total: Math.max(0, result.value.total - (result.value.letters.length - here.length) - arrivals.waitingCount()),
+      unseen: Math.max(0, result.value.unseen - arrivals.waitingUnread()),
+    };
     inboxOlder = result.value.total > result.value.letters.length;
     totals = null;
     fetch = { kind: 'fetched' };
-    arrivals.fetched(inbox.letters);
     for (const l of inbox.letters) env.contacts.add([l.from], Date.parse(l.date));
     if (!outgoing) void askOutgoing();
-    env.setPile(pileSize());
+    env.setPile(pileKinds());
     reading.changed();
+    const delivered = arrivals.think({ asked, launch });
     // the folders are read with the inbox: the coffer and the brazier learn whether they must ask
     const id = account.id;
     void mail.accounts().then((state) => {
@@ -449,9 +479,9 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
       quietAgain = false;
       void refresh(false, true);
     }
-    if (quiet) return;
+    if (quiet || (delivered && delivered.manner !== 'silent')) return; // the courier said what came
     if (arrived > 0) {
-      env.play('letter-lay', env.pilePan());
+      if (!launch) env.play('letter-lay', env.pilePan());
       env.say(`${plural(inbox.total, 'letter', 'letters')}, ${inbox.unseen} unread.`);
     } else if (asked) env.say('No new letters.');
   }
@@ -472,7 +502,7 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
       return;
     }
     const known = new Set(inbox.letters.map(key));
-    inbox.letters.push(...keeping.without(result.value.letters).filter((l) => !known.has(key(l))));
+    inbox.letters.push(...arrivals.fetched(keeping.without(result.value.letters)).filter((l) => !known.has(key(l))));
     inboxOlder = result.value.older;
     reading.changed();
   }
@@ -496,11 +526,12 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     papers.forgetAccount();
     env.contacts.forget();
     arrivals.forget();
+    writeDelivered(localStorage, id, null);
     keeping.forget();
     inbox = null;
     fetch = { kind: 'idle' };
     reading.forget();
-    env.setPile(0);
+    env.setPile([]);
     accountControl.show(null);
     const removed = await mail.removeAccount(id);
     if (how === 'google' && removed.ok) {
@@ -522,7 +553,9 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
       if (fetch.kind === 'fetching') return 'Letters: looking for letters';
       if (fetch.kind === 'failed') return 'Letters: could not reach the server';
       if (!inbox) return 'Letters: looking for letters';
-      return inbox.unseen > 0 ? `Letters: ${inbox.unseen} unread` : 'Letters: nothing new';
+      const next = arrivals.nextRoundAt();
+      const round = next === null ? '' : `. The courier comes at ${clock.format(next)}.`;
+      return (inbox.unseen > 0 ? `Letters: ${inbox.unseen} unread` : 'Letters: nothing new') + round;
     },
     activate: () => {
       if (!account || account.needsSignIn) {
@@ -557,7 +590,7 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
   );
 
   // at launch: the stored account, or the sheet
-  env.setPile(0);
+  env.setPile([]);
   void mail.accounts().then((state) => {
     keyring = state.keyring;
     account = state.accounts[0] ?? null;
@@ -585,6 +618,7 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     papers,
     addressLine: sheet.addressLine,
     arrivals,
+    courier: { line: arrivals.line, call: () => void refresh(true) },
     dev: {
       state: () => {
         const r = reading.state();
