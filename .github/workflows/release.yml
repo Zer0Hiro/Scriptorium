@@ -1,0 +1,108 @@
+# Builds Scriptorium for Windows (x64, x86) and Linux (.deb, .rpm, Arch, AppImage, tarball) and
+# publishes them on a GitHub release. Runs when a version tag is pushed; tags with a "-"
+# (v0.9.0-beta.1) become pre-releases. Run by hand from the Actions tab, it builds and uploads the
+# files as workflow artifacts without making a release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    name: Linux packages
+    # The oldest supported runner, so the AppImage and the tarball run on older glibc too.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+      - name: Packagers
+        run: sudo apt-get update && sudo apt-get install -y rpm libarchive-tools
+      - run: npm ci
+      - name: Test
+        run: npm test
+      - name: Build
+        run: npm run build && node tools/licenses.mjs
+      - name: Package
+        run: npx electron-builder --linux --x64 --publish never
+      - name: Check
+        run: node tools/check-package.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            release/*.deb
+            release/*.rpm
+            release/*.pacman
+            release/*.AppImage
+            release/*.tar.gz
+
+  windows:
+    name: Windows ${{ matrix.arch }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, ia32]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - name: Build
+        run: npm run build && node tools/licenses.mjs
+      - name: Package
+        run: npx electron-builder --win --${{ matrix.arch }} --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}
+          path: |
+            release/*.exe
+            release/*.zip
+
+  release:
+    name: Publish
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Names
+        # Arch's pacman wants the usual ending, and "ia32" reads as x86 on the page.
+        run: |
+          cd dist
+          for f in *.pacman; do mv "$f" "${f%.pacman}-x86_64.pkg.tar.zst"; done
+          for f in *-ia32*; do mv "$f" "${f/-ia32/-x86}"; done
+          sha256sum * > SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: dist/*
+          body: |
+            **Beta build: expect rough edges.** The Windows files are not signed, so Windows SmartScreen asks before the first start: choose "More info", then "Run anyway".
+
+            | System | Download | Install |
+            | --- | --- | --- |
+            | Windows 64-bit | `Scriptorium-*-windows-x64-setup.exe` | run it |
+            | Windows 64-bit, no installer | `Scriptorium-*-windows-x64.zip` | unzip, run `Scriptorium.exe` |
+            | Windows 32-bit | `Scriptorium-*-windows-x86-setup.exe` | run it |
+            | Windows 32-bit, no installer | `Scriptorium-*-windows-x86.zip` | unzip, run `Scriptorium.exe` |
+            | Debian, Ubuntu, Mint | `scriptorium_*_amd64.deb` | `sudo apt install ./scriptorium_*_amd64.deb` |
+            | Fedora, openSUSE, RHEL | `scriptorium-*.x86_64.rpm` | `sudo dnf install ./scriptorium-*.x86_64.rpm` (openSUSE: `sudo zypper install ./scriptorium-*.rpm`) |
+            | Arch, Manjaro, EndeavourOS, Omarchy | `scriptorium-*-x86_64.pkg.tar.zst` | `sudo pacman -U ./scriptorium-*.pkg.tar.zst` |
+            | Other Linux | `Scriptorium-*.AppImage` | `chmod +x`, then run it. It needs libfuse2. |
+            | Other Linux, no AppImage | `scriptorium-*.tar.gz` | unpack, run `./scriptorium` |
+
+            Checksums are in `SHA256SUMS.txt`.

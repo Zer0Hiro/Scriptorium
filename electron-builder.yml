@@ -1,4 +1,6 @@
-# The Linux packages: `npm run dist` makes all three in release/, `npm run dist:dir` the unpacked app.
+# The packages. GitHub Actions builds every target in .github/workflows/release.yml when a v* tag is pushed.
+# Locally `npm run dist` makes the pacman package, the AppImage and the deb in release/, and
+# `npm run dist:dir` the unpacked app; both take Electron from node_modules (electronDist on the command line).
 # The maintainer and the metadata in package.json are placeholders that name no person. The owner
 # puts in real values, and a real appId, before a package goes to anyone else.
 appId: app.scriptorium.Scriptorium
@@ -13,12 +15,11 @@ files:
 extraResources:
   - from: build/THIRD-PARTY-LICENSES.txt
     to: THIRD-PARTY-LICENSES.txt
-electronDist: node_modules/electron/dist
 asar: true
 npmRebuild: false
 publish: null
 linux:
-  target: [pacman, AppImage, deb]
+  target: [pacman, AppImage, deb, rpm, tar.gz]
   icon: build/icons
   executableName: scriptorium
   syncDesktopName: true
@@ -26,12 +27,22 @@ linux:
   synopsis: A slow, focused email ritual at a medieval writing desk
   description: An email client staged as a medieval writing desk.
   maintainer: Scriptorium <noreply@scriptorium.invalid>
+rpm:
+  depends: [gtk3, nss, alsa-lib, libXScrnSaver, libXtst, libnotify, at-spi2-core, libsecret, libuuid, xdg-utils]
 pacman:
   # electron-builder's own list names http-parser and libappindicator-gtk3, which Arch no longer has
   depends: [gtk3, nss, alsa-lib, libxss, libxtst, libnotify, at-spi2-core, libsecret, util-linux-libs]
   # electron-builder passes fpm the synopsis and the description on two lines, and pkgdesc must be one;
   # fpm takes the last --description it is given
   fpm: ['--description', 'A slow, focused email ritual at a medieval writing desk']
+win:
+  target: [nsis, zip]
+  icon: build/icons/256x256.png
+  artifactName: Scriptorium-${version}-windows-${arch}.${ext}
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  artifactName: Scriptorium-${version}-windows-${arch}-setup.${ext}
 electronFuses:
   runAsNode: false
   enableNodeOptionsEnvironmentVariable: false

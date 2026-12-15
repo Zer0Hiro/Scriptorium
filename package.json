@@ -2,7 +2,7 @@
   "name": "scriptorium",
   "productName": "Scriptorium",
   "private": true,
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "An email client staged as a medieval writing desk.",
   "author": "Scriptorium",
   "homepage": "https://scriptorium.invalid/",
@@ -24,8 +24,8 @@
     "icon": "node tools/icon/generate.mjs",
     "audio": "node tools/audio/generate.mjs",
     "audio:check": "node tools/audio/check-browser.mjs",
-    "dist": "npm run build && node tools/licenses.mjs && electron-builder --linux --publish never && node tools/check-package.mjs",
-    "dist:dir": "npm run build && node tools/licenses.mjs && electron-builder --linux dir --publish never"
+    "dist": "npm run build && node tools/licenses.mjs && electron-builder --linux pacman AppImage deb -c.electronDist=node_modules/electron/dist --publish never && node tools/check-package.mjs",
+    "dist:dir": "npm run build && node tools/licenses.mjs && electron-builder --linux dir -c.electronDist=node_modules/electron/dist --publish never"
   },
   "dependencies": {
     "fast-xml-parser": "^5.12.1",
