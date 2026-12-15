@@ -1,6 +1,6 @@
 // Between "main says letters arrived" and the desk: the courier's wait list, the moment of each
 // delivery, and how it is shown (the ceremony, a pat, silence, or a desktop notification).
-import { cameWhile, dropHeld, key, plan, sentence, type Arrival, type Delivery, type Manner } from './courier';
+import { cameWhileHidden, key, plan, sentence, type Arrival, type Delivery, type Manner } from './courier';
 import type { Ceremony } from './delivery';
 import type { LetterRef, LetterSummary, WatchState } from './shared/ipc';
 import type { SoundName } from './sound';
@@ -67,7 +67,7 @@ export function mountArrivals(env: ArrivalsEnv): Arrivals {
     if (real.length > 0) env.land({ ...delivery, letters: real });
     if (real.length < delivery.letters.length) env.grow(delivery.letters.length - real.length);
     last = { manner: delivery.manner, letters: delivery.letters, at: now };
-    const said = sentence(delivery);
+    const said = sentence(delivery, false);
     switch (delivery.manner) {
       case 'away':
         if (env.candle()) quiet += delivery.letters.length;
@@ -89,7 +89,7 @@ export function mountArrivals(env: ArrivalsEnv): Arrivals {
           // the door is still opening: these letters come in with the knock, and its sentence counts them
           knocking = { ...knocking, letters: [...delivery.letters, ...knocking.letters] };
           last = { manner: 'knock', letters: knocking.letters, at: now };
-          env.say(sentence(knocking)!);
+          env.say(sentence(knocking, false)!);
           return;
         }
         knocking = delivery.manner === 'knock' ? delivery : null;
@@ -106,7 +106,9 @@ export function mountArrivals(env: ArrivalsEnv): Arrivals {
     clearTimeout(timer);
     if (!env.ready()) return;
     const now = Date.now();
-    const { deliver: delivery, again } = plan(waiting, { hidden: document.hidden, candle: env.candle(), lastKey, lastKnock }, now);
+    const dueSince = waiting.length > 0 ? Math.min(...waiting.map((a) => a.at)) : null;
+    const desk = { hidden: document.hidden, candle: env.candle(), lastKey, lastKnock, rounds: null, roundDone: 0, asked: false, launch: false, dueSince };
+    const { deliver: delivery, again } = plan(waiting, desk, now);
     if (delivery) {
       waiting = [];
       deliver(delivery, now);
@@ -117,7 +119,7 @@ export function mountArrivals(env: ArrivalsEnv): Arrivals {
   addEventListener('keydown', () => void (lastKey = Date.now()), true);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && away.length > 0) {
-      const said = cameWhile(away.length, 'hidden');
+      const said = cameWhileHidden(away.length);
       away = [];
       env.announce([]);
       if (said) env.say(said);
@@ -132,12 +134,13 @@ export function mountArrivals(env: ArrivalsEnv): Arrivals {
       for (const letter of letters) {
         if (known.has(key(letter)) || env.holds(letter)) continue;
         known.add(key(letter));
-        waiting.push({ letter, fresh, at });
+        waiting.push({ letter, important: false, fresh, at });
       }
       consider();
     },
     fetched: (held) => {
-      waiting = dropHeld(waiting, held);
+      const keys = new Set(held.map(key));
+      waiting = waiting.filter((a) => !keys.has(key(a.letter)));
       consider();
     },
     forget: () => {
@@ -147,7 +150,7 @@ export function mountArrivals(env: ArrivalsEnv): Arrivals {
       quiet = 0;
     },
     quietEnded: () => {
-      const said = cameWhile(quiet, 'quiet');
+      const said = quiet === 0 ? null : `${quiet === 1 ? 'A letter' : `${quiet} letters`} came during the quiet time.`;
       quiet = 0;
       return said;
     },
@@ -180,7 +183,7 @@ export function mountArrivals(env: ArrivalsEnv): Arrivals {
             sort: 'letter',
             to: null,
           };
-          waiting.push({ letter, fresh, at });
+          waiting.push({ letter, important: false, fresh, at });
         }
         consider();
       },
