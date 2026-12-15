@@ -12,6 +12,7 @@ const letter = (uid: number, name: string): LetterSummary => ({
   date: '2026-12-14T10:00:00.000Z',
   seen: false,
   attachments: 0,
+  sort: 'letter',
   to: null,
 });
 

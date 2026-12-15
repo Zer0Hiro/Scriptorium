@@ -53,19 +53,26 @@ describe('the inbox', () => {
     inbox = await using(createSession(t.settings(), { kind: 'password', password: USER.password }), (s) => s.run(readInbox));
   });
 
-  it('holds the newest 30 of 57, newest first, with the totals', () => {
+  it('holds the newest 30 of 60, newest first, with the totals', () => {
     assert.equal(inbox.letters.length, 30);
-    assert.equal(inbox.total, 57);
-    assert.equal(inbox.unseen, 56);
+    assert.equal(inbox.total, 60);
+    assert.equal(inbox.unseen, 59);
     assert.equal(inbox.letters[0]!.subject, 'You have read this one');
     const uids = inbox.letters.map((l) => l.uid);
     assert.deepEqual(uids, [...uids].sort((a, b) => b - a));
-    assert.equal(inbox.letters.at(-1)!.subject, 'Short note 28');
+    assert.equal(inbox.letters.at(-1)!.subject, 'Short note 31');
   });
 
   it('gives the watch a mark one above its highest UID', () => {
     const highest = Math.max(...inbox.letters.map((l) => l.uid));
     assert.deepEqual(inbox.mark, { uidValidity: inbox.letters[0]!.uidValidity, next: highest + 1 });
+  });
+
+  it('sorts newsletters from letters by their list headers', () => {
+    assert.equal(bySubject(inbox, 'The Paper Mill: winter issue').sort, 'leaflet');
+    assert.equal(bySubject(inbox, 'Guild bulletin for December').sort, 'leaflet');
+    assert.equal(bySubject(inbox, 'Your order 2291 has shipped').sort, 'letter');
+    assert.equal(bySubject(inbox, 'Friday supper').sort, 'letter');
   });
 
   it('decodes Russian and Hebrew subjects and names', () => {

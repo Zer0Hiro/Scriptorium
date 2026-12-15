@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { connect, createServer, type Socket } from 'node:net';
 import { test, type TestContext } from 'node:test';
@@ -107,6 +108,17 @@ test('a letter delivered while the watch idles is announced once, as news', asyn
   assert.equal(w.arrived()[0]!.fresh, true);
   assert.equal(w.arrived()[0]!.letters[0]!.from.name, 'Miriam Cohen');
   assert.equal(w.arrived()[0]!.total, w.server.imap.getMailbox('INBOX').messages.length);
+});
+
+test('the watch gives each letter its sort', async (t) => {
+  const w = await watching(t);
+  w.watch.start(w.mark);
+  await w.ready();
+  const fixture = (name: string) => readFileSync(new URL(`../../tools/mail-test/fixtures/${name}.eml`, import.meta.url), 'latin1');
+  const sent = ['leaflet', 'bulk', 'receipt'].map((name) => w.server.deliver(fixture(name)).message.uid);
+  await until('the arrivals', () => w.uids().length === 3);
+  const sorts = new Map(w.arrived().flatMap((e) => e.letters.map((l) => [l.uid, l.sort] as const)));
+  assert.deepEqual(sent.map((uid) => sorts.get(uid)), ['leaflet', 'leaflet', 'letter']);
 });
 
 test('three letters in the same tick come in one or two events and never twice', async (t) => {

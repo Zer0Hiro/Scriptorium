@@ -1,0 +1,28 @@
+From: The Paper Mill <news@papermill.example>
+To: alice@scriptorium.test
+Subject: The Paper Mill: winter issue
+Date: Mon, 07 Dec 2026 08:00:00 +0000
+Message-ID: <winter-issue@papermill.example>
+List-Id: The Paper Mill news <news.papermill.example>
+List-Unsubscribe: <https://papermill.example/unsubscribe?id=4411>, <mailto:leave@papermill.example>
+List-Unsubscribe-Post: List-Unsubscribe=One-Click
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="leaflet-boundary"
+
+--leaflet-boundary
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 7bit
+
+The winter issue is here.
+
+New rag papers, a visit to the vat room, and a recipe for oak gall ink.
+
+To stop these letters, follow the link at the foot of our page.
+
+--leaflet-boundary
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: 7bit
+
+<html><body><h1>The winter issue is here</h1><p>New rag papers, a visit to the vat room, and a recipe for oak gall ink.</p><p><a href="https://papermill.example/unsubscribe?id=4411">Unsubscribe</a></p></body></html>
+
+--leaflet-boundary--

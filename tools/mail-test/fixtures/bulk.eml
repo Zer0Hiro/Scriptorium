@@ -1,0 +1,12 @@
+From: Guild Bulletin <bulletin@guild.example>
+To: alice@scriptorium.test
+Subject: Guild bulletin for December
+Date: Mon, 07 Dec 2026 08:30:00 +0000
+Message-ID: <december@guild.example>
+PRECEDENCE:
+ bulk
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 7bit
+
+The guild meets on the second Tuesday.

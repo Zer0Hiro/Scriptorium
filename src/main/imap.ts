@@ -1,11 +1,12 @@
 // IMAP in the main process. No electron imports, so node --test runs it against a local server.
-import { ImapFlow, type FetchMessageObject, type MessageStructureObject } from 'imapflow';
+import { ImapFlow, type FetchMessageObject, type FetchQueryObject, type MessageStructureObject } from 'imapflow';
 import type { Attachment, Box, Correspondent, Inbox, LetterBody, LetterHeading, LetterRef, LetterSummary, Page, Picture, PicturePart, ServerSettings } from '../shared/ipc.ts';
 import { MESSAGE_ID } from './compose.ts';
 import { isLoopback, MailFailure } from './errors.ts';
 import { isPicturePart, PART_BYTES_MAX, PictureFailure, pictureName, toPicture } from './pictures.ts';
 import type { TokenSource } from './oauth.ts';
 import type { Mark } from './watch.ts';
+import { sortOf } from './sort.ts';
 
 export const INBOX_SIZE = 30;
 const BODY_MAX = 512 * 1024;
@@ -121,7 +122,14 @@ function countAttachments(node: MessageStructureObject | undefined): number {
 }
 
 /** The fields a letter's summary is made from, for the inbox and for the watch. */
-export const SUMMARY_FIELDS = { uid: true, envelope: true, flags: true, internalDate: true, bodyStructure: true } as const;
+export const SUMMARY_FIELDS: FetchQueryObject = {
+  uid: true,
+  envelope: true,
+  flags: true,
+  internalDate: true,
+  bodyStructure: true,
+  headers: ['list-unsubscribe', 'list-id', 'precedence'],
+};
 
 /** One letter as the page lists it, and when it arrived (0 when the server did not say). */
 export function summarise(m: FetchMessageObject, box: Box, uidValidity: string): LetterSummary & { arrived: number } {
@@ -137,6 +145,7 @@ export function summarise(m: FetchMessageObject, box: Box, uidValidity: string):
     seen: m.flags?.has('\\Seen') ?? false,
     attachments: countAttachments(m.bodyStructure),
     to: to ? correspondent(to) : null,
+    sort: sortOf(m.headers),
     arrived,
   };
 }

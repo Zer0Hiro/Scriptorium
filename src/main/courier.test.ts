@@ -12,6 +12,7 @@ const letter = (uid: number, seen = false, name = `Sender ${uid}`): LetterSummar
   date: '2026-12-14T10:00:00.000Z',
   seen,
   attachments: 0,
+  sort: 'letter',
   to: null,
 });
 const NOW = 1_000_000;

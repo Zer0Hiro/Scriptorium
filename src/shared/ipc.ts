@@ -91,6 +91,8 @@ export interface Correspondent {
   name: string;
   address: string;
 }
+/** What kind of mail a letter is, by its list headers. */
+export type Sort = 'letter' | 'leaflet';
 export interface LetterSummary extends LetterRef {
   from: Correspondent;
   subject: string;
@@ -99,6 +101,7 @@ export interface LetterSummary extends LetterRef {
   attachments: number;
   /** The first recipient, for a row whose sender is the account itself. */
   to: Correspondent | null;
+  sort: Sort;
 }
 /** Thirty letters of a box, newest first. `older`: the box holds letters before these. */
 export interface Page {

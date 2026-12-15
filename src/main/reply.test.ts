@@ -14,6 +14,7 @@ const letter: LetterSummary = {
   date: new Date(2026, 11, 14, 10, 2).toISOString(),
   seen: true,
   attachments: 0,
+  sort: 'letter',
   to: null,
 };
 const body: LetterBody = {

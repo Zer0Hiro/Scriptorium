@@ -1,0 +1,11 @@
+From: Ink and Quill Shop <orders@inkshop.example>
+To: alice@scriptorium.test
+Subject: Your order 2291 has shipped
+Date: Mon, 07 Dec 2026 09:00:00 +0000
+Message-ID: <order-2291@inkshop.example>
+Auto-Submitted: auto-generated
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 7bit
+
+Your order of two bottles of iron gall ink has shipped.

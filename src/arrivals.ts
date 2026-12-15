@@ -177,6 +177,7 @@ export function mountArrivals(env: ArrivalsEnv): Arrivals {
             date: new Date(at).toISOString(),
             seen: false,
             attachments: 0,
+            sort: 'letter',
             to: null,
           };
           waiting.push({ letter, fresh, at });

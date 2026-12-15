@@ -13,6 +13,7 @@ const letter = (uid: number): LetterSummary => ({
   date: new Date(0).toISOString(),
   seen: false,
   attachments: 0,
+  sort: 'letter',
 });
 
 test('a press holds the letter for the wait, and nothing is sent yet', () => {

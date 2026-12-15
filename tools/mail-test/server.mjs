@@ -32,6 +32,9 @@ export { OAUTH_USER, USER };
 /** Oldest first. `seen` letters go in with \Seen. */
 const FIXTURES = [
   'thread', // first: the newest letters stay as steps 3a to 3c knew them
+  'leaflet',
+  'bulk',
+  'receipt',
   'plain-english',
   'russian-koi8r',
   'hebrew-1255',
