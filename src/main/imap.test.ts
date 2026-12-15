@@ -2,9 +2,13 @@ import assert from 'node:assert/strict';
 import type { ImapFlow } from 'imapflow';
 import { after, before, describe, it } from 'node:test';
 import type { Inbox, LetterRef, LetterSummary, ServerSettings } from '../shared/ipc.ts';
-import { elsewhere, startTestServer, USER } from '../../tools/mail-test/server.mjs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { BIG_FILE_BYTES, elsewhere, seededBytes, startTestServer, USER } from '../../tools/mail-test/server.mjs';
 import { folderPath, folderState } from './folders.ts';
-import { createSession, makeFolder, markSeen, moveLetter, readBody, readFolders, readInbox, readPage, readPicture, type Session } from './imap.ts';
+import { createSession, makeFolder, markSeen, moveLetter, readBody, readFolders, readInbox, readPage, readPicture, savePart, type Session } from './imap.ts';
 
 type TestServer = Awaited<ReturnType<typeof startTestServer>>;
 
@@ -53,14 +57,14 @@ describe('the inbox', () => {
     inbox = await using(createSession(t.settings(), { kind: 'password', password: USER.password }), (s) => s.run(readInbox));
   });
 
-  it('holds the newest 30 of 60, newest first, with the totals', () => {
+  it('holds the newest 30 of 65, newest first, with the totals', () => {
     assert.equal(inbox.letters.length, 30);
-    assert.equal(inbox.total, 60);
-    assert.equal(inbox.unseen, 59);
+    assert.equal(inbox.total, 65);
+    assert.equal(inbox.unseen, 64);
     assert.equal(inbox.letters[0]!.subject, 'You have read this one');
     const uids = inbox.letters.map((l) => l.uid);
     assert.deepEqual(uids, [...uids].sort((a, b) => b - a));
-    assert.equal(inbox.letters.at(-1)!.subject, 'Short note 31');
+    assert.equal(inbox.letters.at(-1)!.subject, 'Short note 36');
   });
 
   it('gives the watch a mark one above its highest UID', () => {
@@ -145,7 +149,7 @@ describe('letter bodies', () => {
 
   it('names an attachment without downloading it', async () => {
     const report = await body('The quarterly report');
-    assert.deepEqual(report.attachments, [{ name: 'report.pdf', type: 'application/pdf', bytes: 3078 }]);
+    assert.deepEqual(report.attachments, [{ part: '2', name: 'report.pdf', type: 'application/pdf', bytes: 3078 }]);
     assert.match(report.content.kind === 'text' ? report.content.text : '', /The report is enclosed/);
   });
 
@@ -153,6 +157,91 @@ describe('letter bodies', () => {
     const ref = { box: 'inbox' as const, uidValidity: inbox.letters[0]!.uidValidity, uid: 9999 };
     await assert.rejects(session.run((c) => readBody(c, 'INBOX', ref)), { kind: 'letter-gone' });
     await assert.rejects(session.run((c) => readBody(c, 'INBOX', { ...ref, uid: inbox.letters[0]!.uid, uidValidity: '777' })), { kind: 'letter-gone' });
+  });
+});
+
+describe('files with letters', () => {
+  const t = withServer();
+  let session: Session;
+  let inbox: Inbox;
+  before(async () => {
+    session = createSession(t.settings(), { kind: 'password', password: USER.password });
+    inbox = await session.run(readInbox);
+  });
+  after(() => session.close());
+  const files = async (subject: string) => {
+    const b = await session.run((c) => readBody(c, 'INBOX', bySubject(inbox, subject)));
+    return { names: b.attachments.map((a) => a.name), pictures: b.pictures.map((p) => p.name), body: b.content.kind === 'text' ? b.content.text : '', b };
+  };
+  const fixture = (name: string) => readFileSync(path.join(import.meta.dirname, '../../tools/mail-test/fixtures/files', name));
+  const save = (subject: string, part: string, dir: string) =>
+    session.run((c) => savePart(c, 'INBOX', bySubject(inbox, subject), part, dir, new AbortController().signal));
+
+  it('files-plain: five files and one picture, and the row counts six', async () => {
+    const f = await files('The papers for Friday');
+    assert.deepEqual(f.names, ['report.pdf', 'notes.txt', 'table.csv', 'sheet.docx', 'archive.zip']);
+    assert.deepEqual(f.pictures, ['landscape.jpg']);
+    assert.equal(bySubject(inbox, 'The papers for Friday').attachments, 6);
+  });
+
+  it('files-names: every name comes cleaned', async () => {
+    const f = await files('Names from a stranger');
+    assert.deepEqual(f.names.slice(0, 5), ['חשבונית דצמבר.pdf', 'отчёт.docx', 'bashrc', 'evil.exe', 'a Bcc_ evil@x.test .txt']);
+    assert.equal(f.names[5]!.length, 120);
+    assert.ok(f.names[5]!.endsWith('.pdf'));
+    assert.deepEqual(f.names.slice(6), ['invoicefdp.exe', 'attachment']);
+    assert.equal(bySubject(inbox, 'Names from a stranger').attachments, 8);
+  });
+
+  it('files-odd: inline and nameless parts are files, and an attached letter is one file', async () => {
+    const f = await files('Files sent in odd ways');
+    assert.deepEqual(f.names, ['inline.pdf', 'typeonly.pdf', 'attachment', 'invite.ics', 'חשבון.pdf', 'letter.eml']);
+    assert.match(f.body, /OUTER WORDS/);
+    assert.doesNotMatch(f.body, /INNER WORDS/);
+    assert.equal(bySubject(inbox, 'Files sent in odd ways').attachments, 6);
+  });
+
+  it('files-hostile: six files, none of them a picture', async () => {
+    const f = await files('Files that are not what they say');
+    assert.deepEqual(f.names, ['invoice.pdf', 'run.desktop', 'page.html', 'script.sh', 'macro.docm', 'photo.jpg']);
+    assert.deepEqual(f.pictures, []);
+  });
+
+  it('counts the pictures a letter shows in its words as no file', () => {
+    assert.equal(bySubject(inbox, 'Pictures between the words').attachments, 1);
+    assert.equal(bySubject(inbox, 'The valley and the chart').attachments, 3);
+  });
+
+  it('saves a part with the bytes the sender sent, 0600, under the walker name', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'saved-'));
+    const report = await save('The papers for Friday', '2', dir);
+    assert.equal(report.name, 'report.pdf');
+    assert.deepEqual(readFileSync(report.path), fixture('report.pdf'));
+    assert.equal(statSync(report.path).mode & 0o777, 0o600);
+    const again = await save('The papers for Friday', '2', dir);
+    assert.equal(again.name, 'report (2).pdf');
+    const sneaky = await save('Names from a stranger', '4', dir);
+    assert.equal(sneaky.path, path.join(dir, 'bashrc'));
+    const letter = await save('Files sent in odd ways', '7', dir);
+    assert.equal(letter.name, 'letter.eml');
+    assert.match(readFileSync(letter.path, 'utf8'), /^From: David Levy/);
+    assert.deepEqual(readdirSync(dir).sort(), ['bashrc', 'letter.eml', 'report (2).pdf', 'report.pdf']);
+  });
+
+  it('saves the 24 MB file byte for byte', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'saved-'));
+    const big = await save('A very large file', '2', dir);
+    assert.equal(big.bytes, BIG_FILE_BYTES);
+    const hash = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+    assert.equal(hash(readFileSync(big.path)), hash(seededBytes(BIG_FILE_BYTES)));
+  });
+
+  it('refuses a part the letter does not have, and the body part', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'saved-'));
+    await assert.rejects(save('The papers for Friday', '9', dir), { kind: 'letter-gone' });
+    await assert.rejects(save('The papers for Friday', '1', dir), { kind: 'letter-gone' });
+    await assert.rejects(save('Files sent in odd ways', '7.2', dir), { kind: 'letter-gone' });
+    assert.deepEqual(readdirSync(dir), []);
   });
 });
 
@@ -325,19 +414,22 @@ describe('a box a page at a time', () => {
   });
   after(() => session.close());
 
-  it('pages through the inbox: 30, then the 27 before them with no older', async () => {
+  it('pages through the inbox: 30, 30, then the 5 before them with no older', async () => {
     const inbox = await session.run(readInbox);
     const first = await session.run((c) => readPage(c, 'INBOX', 'inbox', null));
     assert.deepEqual(first.letters.map((l) => l.uid), inbox.letters.map((l) => l.uid));
     assert.equal(first.older, true);
     assert.equal(first.total, inbox.total);
     const second = await session.run((c) => readPage(c, 'INBOX', 'inbox', first.letters.at(-1)!));
-    assert.equal(second.letters.length, inbox.total - 30);
-    assert.equal(second.older, false);
-    const seen = new Set([...first.letters, ...second.letters].map((l) => l.uid));
+    assert.equal(second.letters.length, 30);
+    assert.equal(second.older, true);
+    const third = await session.run((c) => readPage(c, 'INBOX', 'inbox', second.letters.at(-1)!));
+    assert.equal(third.letters.length, inbox.total - 60);
+    assert.equal(third.older, false);
+    const seen = new Set([...first.letters, ...second.letters, ...third.letters].map((l) => l.uid));
     assert.equal(seen.size, inbox.total, 'no letter twice');
     assert.ok(Math.max(...second.letters.map((l) => l.uid)) < Math.min(...first.letters.map((l) => l.uid)));
-    const past = await session.run((c) => readPage(c, 'INBOX', 'inbox', second.letters.at(-1)!));
+    const past = await session.run((c) => readPage(c, 'INBOX', 'inbox', third.letters.at(-1)!));
     assert.deepEqual({ letters: past.letters, older: past.older }, { letters: [], older: false });
   });
 
@@ -346,7 +438,7 @@ describe('a box a page at a time', () => {
     const oldest = first.letters.at(-1)!;
     await t.server().removeElsewhere(oldest.uid);
     const next = await session.run((c) => readPage(c, 'INBOX', 'inbox', oldest));
-    assert.equal(next.letters.length, first.total - 30);
+    assert.equal(next.letters.length, 30);
     assert.ok(next.letters.every((l) => l.uid < oldest.uid));
   });
 

@@ -115,7 +115,9 @@ export interface Inbox {
   total: number;
   unseen: number;
 }
+/** A file that came with a letter. `part` is its IMAP part number. */
 export interface Attachment {
+  part: string;
   name: string;
   type: string;
   bytes: number;

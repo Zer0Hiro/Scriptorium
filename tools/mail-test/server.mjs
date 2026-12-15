@@ -179,6 +179,103 @@ async function pictureLetters({ canary, pictures }) {
 }
 export const PICTURE_LETTERS = 6;
 
+// ---- the file letters of step 7a, built at seed time from fixtures/files
+
+const fileFixture = (name) => readFile(path.join(HERE, 'fixtures', 'files', name));
+/** RFC 2231: any name, percent-encoded in UTF-8, as mail clients write names that are not plain ASCII. */
+const encodedName = (name) => `utf-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`;
+/** One part with a file in base64. Any of the headers may be left out, as senders do. */
+function filePart({ type, body, name = null, star = false, disposition = 'attachment' }) {
+  const param = (key) => (name === null ? '' : star ? `; ${key}*=${encodedName(name)}` : `; ${key}="${name}"`);
+  return [
+    `Content-Type: ${type}${disposition === null ? param('name') : ''}`,
+    ...(disposition ? [`Content-Disposition: ${disposition}${param('filename')}`] : []),
+    'Content-Transfer-Encoding: base64',
+    '',
+    base64(body),
+  ].join('\r\n');
+}
+/** The same random bytes on every run. */
+export function seededBytes(length, seed = 7) {
+  const bytes = Buffer.alloc(length);
+  let a = seed >>> 0;
+  for (let i = 0; i < length; i += 4) {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    bytes.writeUInt32LE((t ^ (t >>> 14)) >>> 0, i);
+  }
+  return bytes;
+}
+export const BIG_FILE_BYTES = 24_000_000;
+let big = null;
+
+/** The five file letters of "Testing" in step 7a, oldest first. */
+async function fileLetters() {
+  const [pdf, notes, table, docx, program, desktop, page, script, landscape] = await Promise.all([
+    ...['report.pdf', 'notes.txt', 'table.csv', 'sheet.docx', 'program.bin', 'run.desktop', 'page.html', 'script.sh'].map(fileFixture),
+    sample('landscape.jpg'),
+  ]);
+  big ??= seededBytes(BIG_FILE_BYTES);
+  const from = 'Ruth Abrams <ruth@scriptorium.test>';
+  const inner = [
+    'From: David Levy <david@scriptorium.test>',
+    `To: ${from}`,
+    'Subject: The inner letter',
+    'Message-ID: <files-inner@scriptorium.test>',
+    'MIME-Version: 1.0',
+    multipart('mixed', [leaf({ type: 'text/plain', body: 'INNER WORDS: the inner letter carries a PDF of its own.\r\n' }), filePart({ type: 'application/pdf', name: 'inner.pdf', body: pdf })]),
+  ].join('\r\n');
+  // a Hebrew name in an encoded word, in Windows-1255
+  const hebrew1255 = `=?windows-1255?B?${Buffer.from([0xe7, 0xf9, 0xe1, 0xe5, 0xef, 0x2e, 0x70, 0x64, 0x66]).toString('base64')}?=`;
+  return {
+    'files-plain': letter('files-plain', from, 'The papers for Friday', multipart('mixed', [
+      leaf({ type: 'text/plain', body: 'Here are the papers for Friday, and the valley from the ridge.\r\n' }),
+      filePart({ type: 'application/pdf', name: 'report.pdf', body: pdf }),
+      filePart({ type: 'text/plain', name: 'notes.txt', body: notes }),
+      filePart({ type: 'text/csv', name: 'table.csv', body: table }),
+      filePart({ type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', name: 'sheet.docx', body: docx }),
+      filePart({ type: 'application/zip', name: 'archive.zip', body: docx }),
+      filePart({ type: 'image/jpeg', name: 'landscape.jpg', body: landscape }),
+    ])),
+    'files-names': letter('files-names', from, 'Names from a stranger', multipart('mixed', [
+      leaf({ type: 'text/plain', body: 'Eight files whose names try things.\r\n' }),
+      filePart({ type: 'application/pdf', name: 'חשבונית דצמבר.pdf', star: true, body: pdf }),
+      filePart({ type: 'application/octet-stream', name: 'отчёт.docx', star: true, body: docx }),
+      filePart({ type: 'text/plain', name: '../../.bashrc', star: true, body: notes }),
+      filePart({ type: 'application/octet-stream', name: 'C:\\Users\\x\\evil.exe', star: true, body: program }),
+      filePart({ type: 'text/plain', name: 'a\r\nBcc: evil@x.test\r\n.txt', star: true, body: notes }),
+      filePart({ type: 'application/pdf', name: `${'long-name-'.repeat(24)}end.pdf`, star: true, body: pdf }),
+      filePart({ type: 'application/octet-stream', name: 'invoice\u202efdp.exe', star: true, body: program }),
+      filePart({ type: 'application/octet-stream', body: notes }),
+    ])),
+    'files-odd': letter('files-odd', from, 'Files sent in odd ways', multipart('mixed', [
+      leaf({ type: 'text/plain', body: 'OUTER WORDS: files the way other mail programs send them.\r\n' }),
+      filePart({ type: 'application/pdf', name: 'inline.pdf', disposition: 'inline', body: pdf }),
+      filePart({ type: 'application/pdf', name: 'typeonly.pdf', disposition: null, body: pdf }),
+      filePart({ type: 'application/octet-stream', disposition: null, body: notes }),
+      filePart({ type: 'text/calendar; method=REQUEST', disposition: null, body: Buffer.from('BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n') }),
+      ['Content-Type: application/pdf', `Content-Disposition: attachment; filename="${hebrew1255}"`, 'Content-Transfer-Encoding: base64', '', base64(pdf)].join('\r\n'),
+      ['Content-Type: message/rfc822', 'Content-Disposition: inline', '', inner].join('\r\n'),
+    ])),
+    'files-hostile': letter('files-hostile', from, 'Files that are not what they say', multipart('mixed', [
+      leaf({ type: 'text/plain', body: 'Six files that pretend.\r\n' }),
+      filePart({ type: 'application/pdf', name: 'invoice.pdf', body: program }),
+      filePart({ type: 'application/x-desktop', name: 'run.desktop', body: desktop }),
+      filePart({ type: 'text/html', name: 'page.html', body: page }),
+      filePart({ type: 'application/x-sh', name: 'script.sh', body: script }),
+      filePart({ type: 'application/vnd.ms-word.document.macroEnabled.12', name: 'macro.docm', body: docx }),
+      // declared a web page, so it is a file and not a picture part; the name says JPEG
+      filePart({ type: 'text/html', name: 'photo.jpg', body: page }),
+    ])),
+    'files-big': letter('files-big', from, 'A very large file', multipart('mixed', [
+      leaf({ type: 'text/plain', body: 'One file of 24 MB.\r\n' }),
+      filePart({ type: 'application/octet-stream', name: 'big.dat', body: big }),
+    ])),
+  };
+}
+export const FILE_LETTERS = 5;
+
 /** Appends the seeded inbox, oldest first, to any IMAP server over TLS on the loopback. */
 export async function seed({ port, canary, pictures = 1981, host = HOST, username = USER.username, password = USER.password }) {
   const client = new ImapFlow({
@@ -195,6 +292,9 @@ export async function seed({ port, canary, pictures = 1981, host = HOST, usernam
     for (let i = 0; i < FILLERS; i++) await client.append('INBOX', filler(i), [], new Date(Date.UTC(2026, 10, 1, 12, i)));
     let minute = 0;
     for (const raw of Object.values(await pictureLetters({ canary, pictures }))) {
+      await client.append('INBOX', Buffer.from(raw), [], new Date(Date.UTC(2026, 11, 6, 10, minute++)));
+    }
+    for (const raw of Object.values(await fileLetters())) {
       await client.append('INBOX', Buffer.from(raw), [], new Date(Date.UTC(2026, 11, 6, 10, minute++)));
     }
     minute = 0;
@@ -374,7 +474,7 @@ const runDirectly = process.argv[1] && path.resolve(process.argv[1]) === fileURL
 if (runDirectly && process.argv[2] === '--seed') {
   const port = Number(process.argv[3]);
   await seed({ port, canary: 1980, pictures: 1981 });
-  console.log(`Seeded ${FIXTURES.length + FILLERS + PICTURE_LETTERS} letters into ${HOST} port ${port} as ${USER.username}.`);
+  console.log(`Seeded ${FIXTURES.length + FILLERS + PICTURE_LETTERS + FILE_LETTERS} letters into ${HOST} port ${port} as ${USER.username}.`);
 } else if (runDirectly) {
   const filesSent = process.argv.includes('--files-sent');
   const idle = !process.argv.includes('--no-idle');

@@ -1,9 +1,12 @@
 // IMAP in the main process. No electron imports, so node --test runs it against a local server.
+import { unlink } from 'node:fs/promises';
+import type { Readable } from 'node:stream';
 import { ImapFlow, type FetchMessageObject, type FetchQueryObject, type MessageStructureObject } from 'imapflow';
 import type { Attachment, Box, Correspondent, Inbox, LetterBody, LetterHeading, LetterRef, LetterSummary, Page, Picture, PicturePart, ServerSettings } from '../shared/ipc.ts';
 import { MESSAGE_ID } from './compose.ts';
 import { isLoopback, MailFailure } from './errors.ts';
-import { isPicturePart, PART_BYTES_MAX, PictureFailure, pictureName, toPicture } from './pictures.ts';
+import { fileName, saveStream } from './files.ts';
+import { isPicturePart, PART_BYTES_MAX, PictureFailure, toPicture } from './pictures.ts';
 import type { TokenSource } from './oauth.ts';
 import type { Mark } from './watch.ts';
 import { sortOf } from './sort.ts';
@@ -109,16 +112,16 @@ async function withBox<T>(client: ImapFlow, path: string, work: () => Promise<T>
   }
 }
 
-const isAttachment = (node: MessageStructureObject) => node.disposition === 'attachment';
-
 function correspondent(from: { name?: string; address?: string } | undefined): Correspondent {
   const address = from?.address ?? '';
   return { name: from?.name?.trim() || address, address };
 }
 
-function countAttachments(node: MessageStructureObject | undefined): number {
+/** What a list row counts as files: the attachments, and the pictures the letter does not show in its words. */
+function countFiles(node: MessageStructureObject | undefined): number {
   if (!node) return 0;
-  return (isAttachment(node) ? 1 : 0) + (node.childNodes ?? []).reduce((n, child) => n + countAttachments(child), 0);
+  const parts = walk(node);
+  return parts.attachments.length + parts.pictures.filter((p) => !p.cid).length;
 }
 
 /** The fields a letter's summary is made from, for the inbox and for the watch. */
@@ -143,7 +146,7 @@ export function summarise(m: FetchMessageObject, box: Box, uidValidity: string):
     subject: m.envelope?.subject?.trim() || '(no subject)',
     date: new Date(m.envelope?.date ?? arrived).toISOString(),
     seen: m.flags?.has('\\Seen') ?? false,
-    attachments: countAttachments(m.bodyStructure),
+    attachments: countFiles(m.bodyStructure),
     to: to ? correspondent(to) : null,
     sort: sortOf(m.headers),
     arrived,
@@ -177,35 +180,48 @@ export async function readInbox(client: ImapFlow): Promise<Inbox & { mark: Mark 
   });
 }
 
-interface TextParts {
+interface Parts {
   plain: string | null;
   html: string | null;
   attachments: Attachment[];
   pictures: PicturePart[];
 }
 
+const BODY_TYPES = new Set(['text/plain', 'text/html']);
+/** The name a part has when its sender gave none. */
+const unnamed = (type: string) => (type === 'message/rfc822' ? 'letter.eml' : type === 'text/calendar' ? 'invite.ics' : 'attachment');
+
 /**
- * Depth first: the first text/plain and text/html that are not attachments, the picture parts
- * whatever their disposition, and the other attachments.
+ * One reading of a letter's parts, for the body, the list row and the save. Depth first: the picture
+ * parts whatever their disposition; the first text/plain and text/html with no file name and no
+ * attachment disposition as the body; every other leaf with a name, that disposition or another type
+ * as an attachment. An attached letter is one file: its own parts are never read. Inside an
+ * alternative, a part with no name is another form of the body and is not listed.
  */
-function textParts(node: MessageStructureObject, parts: TextParts = { plain: null, html: null, attachments: [], pictures: [] }): TextParts {
+function walk(node: MessageStructureObject, parts: Parts = { plain: null, html: null, attachments: [], pictures: [] }, alternative = false): Parts {
   const part = node.part ?? '1'; // a single-part message has no part number on its root
-  const fileName = node.dispositionParameters?.['filename'] ?? node.parameters?.['name'] ?? null;
+  const type = (node.type ?? 'application/octet-stream').toLowerCase();
+  if (type.startsWith('multipart/')) {
+    for (const child of node.childNodes ?? []) walk(child, parts, type === 'multipart/alternative');
+    return parts;
+  }
+  const raw = node.dispositionParameters?.['filename'] ?? node.parameters?.['name'] ?? null;
   // the server gives the encoded size; base64 is 4 bytes for every 3
   const bytes = node.encoding?.toLowerCase() === 'base64' ? Math.floor(((node.size ?? 0) * 3) / 4) : (node.size ?? 0);
-  const type = node.type ?? 'application/octet-stream';
-  if (isPicturePart({ type, name: fileName, size: node.size ?? 0, encoding: node.encoding ?? null })) {
+  if (type !== 'message/rfc822' && isPicturePart({ type, name: raw, size: node.size ?? 0, encoding: node.encoding ?? null })) {
     const cid = node.id ? node.id.trim().replace(/^<|>$/g, '') : null;
-    parts.pictures.push({ part, name: pictureName(fileName), bytes, cid: cid || null });
+    parts.pictures.push({ part, name: fileName(raw, 'picture'), bytes, cid: cid || null });
     return parts;
   }
-  if (isAttachment(node)) {
-    parts.attachments.push({ name: fileName ?? 'unnamed', type, bytes });
+  const named = raw !== null && raw.trim() !== '';
+  const body = BODY_TYPES.has(type) && !named && node.disposition !== 'attachment';
+  if (body) {
+    if (type === 'text/plain' && parts.plain === null) parts.plain = part;
+    else if (type === 'text/html' && parts.html === null) parts.html = part;
     return parts;
   }
-  if (node.type === 'text/plain' && parts.plain === null) parts.plain = part;
-  else if (node.type === 'text/html' && parts.html === null) parts.html = part;
-  for (const child of node.childNodes ?? []) textParts(child, parts);
+  if (alternative && !named) return parts;
+  parts.attachments.push({ part, name: fileName(raw, unnamed(type)), type, bytes });
   return parts;
 }
 
@@ -320,7 +336,7 @@ export async function readBody(client: ImapFlow, path: string, ref: LetterRef): 
     if (String(client.mailbox && client.mailbox.uidValidity) !== ref.uidValidity) throw new MailFailure('letter-gone');
     const message = await client.fetchOne(String(ref.uid), { uid: true, bodyStructure: true, envelope: true, headers: ['references'] }, { uid: true });
     if (!message || !message.bodyStructure) throw new MailFailure('letter-gone');
-    const parts = textParts(message.bodyStructure);
+    const parts = walk(message.bodyStructure);
     const base = { ref, attachments: parts.attachments, pictures: parts.pictures, heading: headingOf(message.envelope, message.headers) };
     if (parts.plain !== null) {
       const plain = await downloadText(client, ref.uid, parts.plain);
@@ -345,6 +361,51 @@ export async function readPicture(client: ImapFlow, path: string, ref: LetterRef
     const bytes = Buffer.concat(chunks);
     if (bytes.length > PART_BYTES_MAX) throw new PictureFailure('picture-too-large');
     return toPicture(bytes);
+  });
+}
+
+/** The largest file Scriptorium saves from a letter. */
+export const SAVE_BYTES_MAX = 100_000_000;
+
+/** One file of a letter, as the walker read it, and its bytes as a stream. */
+export interface PartStream {
+  readonly name: string;
+  /** What the server's structure says, decoded: 0 for an empty part. */
+  readonly expected: number;
+  readonly content: Readable;
+}
+
+/**
+ * Runs `use` on one attachment or picture part of a letter, under the folder's lock. The name is the
+ * walker's own. A part the letter does not have is a letter that is gone: the page never names a part
+ * main did not list. More than `maxBytes` may arrive: imapflow stops at `maxBytes` and the reader counts.
+ */
+export async function withPart<T>(client: ImapFlow, path: string, ref: LetterRef, part: string, maxBytes: number, use: (file: PartStream) => Promise<T>): Promise<T> {
+  return withBox(client, path, async () => {
+    if (String(client.mailbox && client.mailbox.uidValidity) !== ref.uidValidity) throw new MailFailure('letter-gone');
+    const message = await client.fetchOne(String(ref.uid), { uid: true, bodyStructure: true }, { uid: true });
+    if (!message || !message.bodyStructure) throw new MailFailure('letter-gone');
+    const parts = walk(message.bodyStructure);
+    const file = [...parts.attachments, ...parts.pictures].find((p) => p.part === part);
+    if (!file) throw new MailFailure('letter-gone');
+    const { content } = await client.download(String(ref.uid), part, { uid: true, maxBytes });
+    if (!content) throw new MailFailure('letter-gone');
+    return use({ name: file.name, expected: file.bytes, content });
+  });
+}
+
+/**
+ * Saves one file of a letter into `dir` under the walker's cleaned name. Nothing arriving for a part
+ * that is not empty means the server no longer has it: the empty file goes again.
+ */
+export async function savePart(client: ImapFlow, path: string, ref: LetterRef, part: string, dir: string, signal: AbortSignal) {
+  return withPart(client, path, ref, part, SAVE_BYTES_MAX + 1, async (file) => {
+    const saved = await saveStream(dir, file.name, file.content, SAVE_BYTES_MAX, signal);
+    if (saved.bytes === 0 && file.expected > 0) {
+      await unlink(saved.path).catch(() => undefined);
+      throw new MailFailure('letter-gone');
+    }
+    return saved;
   });
 }
 

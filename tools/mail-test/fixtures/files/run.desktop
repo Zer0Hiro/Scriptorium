@@ -1,0 +1,4 @@
+[Desktop Entry]
+Type=Application
+Name=Invoice
+Exec=sh -c "echo owned"

@@ -16,7 +16,6 @@ const REMOTE_MS = 15_000;
 const REDIRECTS_MAX = 3;
 const PIXELS_MAX = 40_000_000;
 const SIDE_MAX = 16_384;
-const NAME_MAX = 120;
 
 export class PictureFailure extends Error {
   readonly kind: 'not-a-picture' | 'picture-too-large' | 'picture-unreachable';
@@ -112,12 +111,6 @@ export function isPicturePart(part: { type: string; name: string | null; size: n
   const looks = PICTURE_TYPES.has(type) || (type === 'application/octet-stream' && PICTURE_NAME.test(part.name ?? ''));
   const within = part.encoding?.toLowerCase() === 'base64' ? part.size <= PART_ENCODED_MAX : part.size <= PART_BYTES_MAX;
   return looks && within;
-}
-
-/** A file name safe to show: no control characters or path separators, at most 120 characters. */
-export function pictureName(raw: string | null | undefined): string {
-  const name = (raw ?? '').replace(/[\u0000-\u001f\u007f-\u009f/\\]/g, '').trim().slice(0, NAME_MAX);
-  return name || 'picture';
 }
 
 // ---- remote pictures
