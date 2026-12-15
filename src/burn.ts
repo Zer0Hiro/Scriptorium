@@ -266,7 +266,7 @@ export function createBurnLetter(letter: THREE.Object3D, renderer: THREE.WebGLRe
           velocity: [rand(-0.05, 0.05), rand(0.14, 0.34), rand(-0.05, 0.05)],
           born: at + (reached + rand(0, 0.3)) * 1000,
           life: rand(0.6, 1.2),
-          size: [rand(0.0022, 0.0034), 0.0012],
+          size: [rand(0.004, 0.006), 0.002],
           color: SPARK.from,
           colorEnd: SPARK.to,
           alpha: 1,

@@ -14,6 +14,7 @@ import { createQuill } from './quill';
 import { createDeskObjects } from './objects';
 import { createCeremony } from './delivery';
 import { createCarry } from './carry';
+import { createMotes } from './motes';
 import { createParticles } from './particles';
 import { createStatus, mountDesk } from './desk';
 import { createSound } from './sound';
@@ -113,6 +114,7 @@ async function boot(): Promise<void> {
     quietEnded: mail.arrivals.quietEnded,
   });
   const desk = mountDesk(stage, objects, pageEl, group, say, page.home);
+  const motes = createMotes({ stage, particles, reducedMotion: () => reduced.matches, candleLit: () => objects.candle.pressed?.() ?? false });
   const settings = mountSettings(byId('settings'), { customs, home: page.home, courier: mail.courier });
   mail.arrivals.onChange(settings.refresh);
   mountSoundbar(byId('sound'), sound, page.home, say);
@@ -171,6 +173,7 @@ async function boot(): Promise<void> {
     stage.parallax.update(dt, now);
     quill.update(dt, now, editor.caret);
     desk.update(dt, now);
+    motes.update(dt, now, desk.hot());
     particles.update(now);
     stage.render();
     editor.afterRender(now);
