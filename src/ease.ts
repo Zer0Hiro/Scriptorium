@@ -1,3 +1,6 @@
+/** The quill's per-frame factor while its nib follows the caret. The ink is written at the same pace. */
+export const QUILL_FOLLOW = 0.25;
+
 /** Fraction of the remaining distance to cover this frame, for a per-frame factor `k` tuned at 60 fps. */
 export function ease(k: number, dt: number): number {
   return 1 - (1 - k) ** (dt * 60);

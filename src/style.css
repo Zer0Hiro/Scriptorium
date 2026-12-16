@@ -404,12 +404,6 @@ body.pointing {
 }
 
 
-::highlight(ink0) { color: rgb(58 34 16 / 0.1); }
-::highlight(ink1) { color: rgb(58 34 16 / 0.3); }
-::highlight(ink2) { color: rgb(58 34 16 / 0.5); }
-::highlight(ink3) { color: rgb(58 34 16 / 0.7); }
-::highlight(ink4) { color: rgb(58 34 16 / 0.85); }
-
 .boot-error {
   position: fixed;
   inset: 0;

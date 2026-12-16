@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ease } from './ease';
+import { ease, QUILL_FOLLOW } from './ease';
 import type { Caret } from './editor';
 
 const IDLE_MS = 2000;
@@ -24,7 +24,7 @@ type Mode =
   | { readonly kind: 'dip'; readonly arrivedAt: number | null }
   | { readonly kind: 'rest' };
 
-const EASE: Record<Mode['kind'], number> = { follow: 0.25, dip: 0.2, rest: 0.08 };
+const EASE: Record<Mode['kind'], number> = { follow: QUILL_FOLLOW, dip: 0.2, rest: 0.08 };
 
 export interface Quill {
   /** An input landed in the editor: `chars` characters were written. */

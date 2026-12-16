@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CSS3DObject } from 'three/addons/renderers/CSS3DRenderer.js';
+import { veilClip, veilOver, type Run } from './ink';
 
 /** Metres per CSS px of the text layer. */
 const PX = 0.00025;
@@ -8,8 +9,6 @@ const HEIGHT_PX = 1440;
 const LINE_PX = 80 * 1.4;
 /** From the middle of a line down to its baseline. */
 const BASELINE_DROP_PX = 0.28 * LINE_PX;
-const FADE_STEP_MS = 30; // five steps, 150 ms
-const INK_STEPS = 5;
 
 const RTL_CHAR = /[֐-ࣿיִ-﷿ﹰ-ﻼ]/u;
 const STRONG_CHAR = /\p{L}/u;
@@ -27,8 +26,10 @@ export interface Editor {
   readonly caret: Caret;
   /** Re-read the caret after the next render, once the text layer has its new transform. */
   readonly refreshAfterRender: () => void;
-  /** Call after each render: advances the ink fade and runs a pending caret refresh. */
+  /** Call after each render: draws the new ink on and runs a pending caret refresh. */
   readonly afterRender: (now: number) => void;
+  /** Dev only: hold the ink being written at this age in ms, for a still of it. Null lets it go. */
+  readonly holdInk: (age: number | null) => void;
 }
 
 interface Hooks {
@@ -36,8 +37,10 @@ interface Hooks {
   readonly stroke: (chars: number, now: number) => void;
 }
 
-interface Fade {
-  readonly range: Range;
+/** The run being written: one at a time, the newest. Whatever came before it is on the page. */
+interface Inking {
+  readonly field: HTMLElement;
+  readonly run: Run;
   readonly born: number;
 }
 
@@ -121,6 +124,17 @@ export function mountEditor(
     return range;
   };
 
+  /** Top left corner of `el` on the page, in layer px. */
+  const cornerOf = (el: HTMLElement): { left: number; top: number } => {
+    let left = 0;
+    let top = 0;
+    for (let at: HTMLElement | null = el; at && at !== page; at = at.offsetParent as HTMLElement | null) {
+      left += at.offsetLeft;
+      top += at.offsetTop;
+    }
+    return { left, top };
+  };
+
   /**
    * Middle of the caret's line, in layer px. A collapsed range on an empty line has no rectangle,
    * and a plaintext-only editor has no <br> to measure: use the line break before the caret, one
@@ -139,9 +153,7 @@ export function mountEditor(
       return toLayer(new DOMRect(box.left, box.top, 0, box.height));
     }
     // the body's first line: the heading may sit above it on the page
-    let top = 0;
-    for (let at: HTMLElement | null = el; at && at !== page; at = at.offsetParent as HTMLElement | null) top += at.offsetTop;
-    return new THREE.Vector3(-WIDTH_PX / 2, HEIGHT_PX / 2 - top - LINE_PX / 2 + el.scrollTop, 0);
+    return new THREE.Vector3(-WIDTH_PX / 2, HEIGHT_PX / 2 - cornerOf(el).top - LINE_PX / 2 + el.scrollTop, 0);
   };
 
   /** Direction of the last strong character before the caret; null when there is none. */
@@ -169,13 +181,51 @@ export function mountEditor(
     caret.rtl = rtlBefore(at.field, at.range) ?? caret.rtl;
   };
 
-  // ink fade: each typed run moves through the five ink highlights, then drops out
-  const highlights = Array.from({ length: INK_STEPS }, (_, i) => {
-    const h = new Highlight();
-    CSS.highlights.set(`ink${i}`, h);
-    return h;
-  });
-  let fades: Fade[] = [];
+  /**
+   * Where the typed `range` lies in its field. Null when it is not one piece of one line: such a
+   * run is on the page at once.
+   */
+  const runOf = (field: HTMLElement, range: Range, text: string): Run | null => {
+    const rects = range.getClientRects();
+    const rect = rects[0];
+    if (rects.length !== 1 || !rect || rect.width === 0) return null;
+    // the two ends of the run at mid height: under perspective only points map exactly
+    const start = toLayer(new DOMRect(rect.left, rect.top, 0, rect.height));
+    const end = toLayer(new DOMRect(rect.right, rect.top, 0, rect.height));
+    if (!start || !end) return null;
+    const style = getComputedStyle(field);
+    const em = parseFloat(style.fontSize);
+    const height = parseFloat(style.lineHeight) || 1.4 * em;
+    const corner = cornerOf(field);
+    const strong = [...text].find((c) => STRONG_CHAR.test(c));
+    return {
+      x: start.x + WIDTH_PX / 2 - corner.left,
+      y: HEIGHT_PX / 2 - (start.y + end.y) / 2 - corner.top - height / 2,
+      width: end.x - start.x,
+      height,
+      em,
+      rtl: strong ? RTL_CHAR.test(strong) : caret.rtl,
+    };
+  };
+
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let inking: Inking | null = null;
+  let held: number | null = null;
+
+  /** All the ink is on the page. */
+  const dry = () => {
+    inking?.field.style.removeProperty('clip-path');
+    inking = null;
+  };
+
+  /** Lays the veil for this moment over the run being written, or ends the writing. */
+  const drawInk = (now: number) => {
+    if (!inking) return;
+    const veil = veilOver(inking.run, held ?? now - inking.born);
+    if (!veil) return dry();
+    // through the CSSOM: the content security policy stops a style attribute, and this is no edit of the text
+    inking.field.style.setProperty('clip-path', veilClip(veil));
+  };
 
   const inField = (target: EventTarget | null) => target instanceof Node && fields.some((f) => f.contains(target));
   page.addEventListener('input', (e) => {
@@ -186,15 +236,23 @@ export function mountEditor(
     const data = typed ? (ev.data ?? '') : '';
     const sel = getSelection();
     const node = sel?.focusNode;
-    if (sel && data && node instanceof Text && sel.focusOffset >= data.length) {
+    const field = fields.find((f) => f.contains(e.target as Node));
+    dry(); // one run is written at a time: the one before is on the page now
+    caret.movedAt = now;
+    refresh(now);
+    // Only a typed character is a stroke of the nib. An input method rewrites its whole run with
+    // each key, and with reduced motion nothing sweeps: both are on the page at once.
+    const stroke = ev.inputType === 'insertText' && !reducedMotion.matches;
+    if (stroke && field && sel && data && node instanceof Text && sel.focusOffset >= data.length) {
       const range = document.createRange();
       range.setStart(node, sel.focusOffset - data.length);
       range.setEnd(node, sel.focusOffset);
-      fades.push({ range, born: now });
-      highlights[0]!.add(range); // transparent from its first frame, not after one
+      const run = runOf(field, range, data);
+      if (run) {
+        inking = { field, run, born: now };
+        drawInk(now); // veiled from its first frame, not after one
+      }
     }
-    caret.movedAt = now;
-    refresh(now);
     hooks.stroke(ev.inputType === 'insertText' ? data.length : 0, now);
   });
   page.addEventListener('compositionend', (e) => {
@@ -205,7 +263,12 @@ export function mountEditor(
     if (!inField(e.target)) caret.point = null;
   });
   document.addEventListener('selectionchange', () => refresh(performance.now()));
-  for (const field of fields) field.addEventListener('scroll', () => refresh(performance.now()));
+  for (const field of fields) {
+    field.addEventListener('scroll', () => {
+      dry(); // the run moved under its veil
+      refresh(performance.now());
+    });
+  }
   document.fonts.addEventListener('loadingdone', () => refresh(performance.now()));
   void document.fonts.ready.then(() => refresh(performance.now()));
   // the Hebrew and Cyrillic faces load on first use; fetch them now so the first letter does not reflow
@@ -219,19 +282,15 @@ export function mountEditor(
     refreshAfterRender: () => {
       pending = true;
     },
+    holdInk: (age) => {
+      held = age;
+    },
     afterRender: (now) => {
       if (pending) {
         pending = false;
         refresh(now);
       }
-      if (fades.length === 0) return;
-      for (const h of highlights) h.clear();
-      fades = fades.filter((f) => {
-        const step = Math.max(0, Math.floor((now - f.born) / FADE_STEP_MS)); // rAF time can predate the input
-        if (step >= INK_STEPS) return false;
-        highlights[step]!.add(f.range);
-        return true;
-      });
+      drawInk(now);
     },
   };
 }
