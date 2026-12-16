@@ -19,6 +19,7 @@ Positioning: a slow, focused email ritual, not a full Gmail replacement. Every a
 - **Batched delivery:** a courier arrives a few times a day rather than on every email.
 - **Sender types:** important contacts get a distinct messenger; newsletters arrive as leaflets under the door.
 - **Objects replace menus:** wax seal = send, chest = archive, fireplace = delete, candle = focus timer. A pile of letters is the inbox.
+- **A cup of herb tea stands on the desk, and it can be spilt.** Spilling it over the page throws away the letter being written and leaves a fresh sheet. It never touches mail on the server. See "Step 9 spec".
 - **The chest and the fireplace are desk-sized.** The chest is a letter coffer and the fireplace is a small brazier, both on the desk. See "Desk objects" for why.
 - **Reading is fast:** one click opens a letter, no forced animation.
 
@@ -62,7 +63,7 @@ No single handwriting font covers all three scripts, so the stack is per script:
 - Fill: `HemisphereLight(#ffc890, #2a1408, 0.3)`, so shadows keep detail.
 - Environment: `public/textures/room-env.png`, an equirectangular painting of the room (dark beams, the hearth low behind the writer's left shoulder, a cold window to the right). Load it with `EquirectangularReflectionMapping` and sRGB, run it through `PMREMGenerator.fromEquirectangular`, `environmentIntensity` 1.8. It replaces `RoomEnvironment`, whose white studio boxes made every metal grey. The off-screen fireplace lives on here: brass reflects it.
 - Tone mapping `ACESFilmicToneMapping`, exposure 1.1. Page background and clear colour `#050302`.
-- Flames: unlit, `toneMapped = false`. Around the lamp flame, an additive `Sprite` with `public/textures/lamp-glow.png`, 0.34 m across, opacity 0.6, `depthWrite: false`, `toneMapped: false`.
+- Flames: unlit, `toneMapped = false`. Around the lamp flame, an additive glow with `public/textures/lamp-glow.png`, 0.34 m across, opacity 0.6, `depthWrite: false`, `toneMapped: false`. From step 9 the three glows (lamp, candle, embers) are one mesh and one draw call, `src/glows.ts`: a quad for each, turned to the camera in the vertex shader. A glow at opacity 0 has no size. Where this document says "glow sprite", it is a glow in that mesh.
 - Flicker: every 60 to 140 ms pick a new level in 0.8..1 and ease toward it. Drive light intensity, glow opacity and flame scale (about 6% in Y) from it, and move the light up to 1.5 mm from its anchor so the shadows sway.
 - **Three more lights, none casts shadows.** They are always in the scene, at intensity 0 when unused, so the shader never recompiles.
   - Candle: `PointLight(#ffb870, 0.3, 0.9, 1.4)` (colour, intensity, distance, decay) at the candle's `light` anchor while the candle burns, with its own flicker, plus a glow sprite 0.2 m across, opacity 0.5.
@@ -95,8 +96,8 @@ No single handwriting font covers all three scripts, so the stack is per script:
 - **Moving parts** are their own nodes with the pivot where the motion needs it (`seal_stamp`, `coffer_lid`, `candle_wax`, `candle_top`). Everything that never moves is merged into one mesh per material, coloured by vertex colour (`COLOR_0`), to save draw calls.
 - **Cut-out edges** use `alphaMode: MASK` (three's `alphaTest` 0.5) with the outline in the base colour's alpha: parchment, quill vane, mat, papers. Their shadows follow the cut.
 - **Budget per asset:** see "Performance budget".
-- **Placeholders (now):** built procedurally in `tools/placeholder-art/` (three.js geometry, canvas-painted textures, seeded, original): `lib.js` (noise, brushes, geometry helpers), `models.js` (writing set), `props.js` (interactive objects), `clutter.js`, `layout.js` (positions, shared with the preview). `npm run art` rebuilds every file and re-renders `preview.png` (the desk at rest), `preview-active.png` (every interactive object active, the seal hovered) `preview-knock.png` (the door light at its peak and a letter on its way in, for step 5), `preview-sorts.png` (letters, leaflets and a ribboned letter in the pile, for step 6b) and `preview-keep.png` (a letter in the open coffer and one leaning on the brazier, for step 6a). Each run prints draw calls, triangles, texture memory and how close each interactive object comes to the frame edge. It needs `chromium` on PATH (or `CHROMIUM=/path`).
-  - `node tools/placeholder-art/generate.mjs --only=lamp,desk` rebuilds a subset. `--no-build` only renders. `--shot=name:query:WxH` renders `preview-name.png` with a preview query (`bare`, `ltr`, `state=hover`, `cam=1,-1`, `li=`, `fill=`, `env=`, `exp=`, for step 5 `door=1.6` and `arrive=0.45`, and for step 6 `pile=lflfr` (the kinds in the pile, bottom to top: `l` letter, `r` ribboned letter, `f` leaflet), `keep` and `burn`).
+- **Placeholders (now):** built procedurally in `tools/placeholder-art/` (three.js geometry, canvas-painted textures, seeded, original): `lib.js` (noise, brushes, geometry helpers), `models.js` (writing set), `props.js` (interactive objects), `clutter.js`, `layout.js` (positions, shared with the preview). `npm run art` rebuilds every file and re-renders `preview.png` (the desk at rest), `preview-active.png` (every interactive object active, the seal hovered) `preview-knock.png` (the door light at its peak and a letter on its way in, for step 5), `preview-sorts.png` (letters, leaflets and a ribboned letter in the pile, for step 6b), `preview-keep.png` (a letter in the open coffer and one leaning on the brazier, for step 6a) and `preview-spill.png` (the cup on its side and the tea over the page, for step 9). Each run prints draw calls, triangles, texture memory and how close each interactive object comes to the frame edge. It needs `chromium` on PATH (or `CHROMIUM=/path`).
+  - `node tools/placeholder-art/generate.mjs --only=lamp,desk` rebuilds a subset. `--no-build` only renders. `--shot=name:query:WxH` renders `preview-name.png` with a preview query (`bare`, `ltr`, `state=hover`, `cam=1,-1`, `li=`, `fill=`, `env=`, `exp=`, for step 5 `door=1.6` and `arrive=0.45`, and for step 6 `pile=lflfr` (the kinds in the pile, bottom to top: `l` letter, `r` ribboned letter, `f` leaflet), `keep` and `burn`, and for step 9 `spill` or `spill=0.5` (how far the tea has run)).
   - `--gpu --shot=bench:bench=200` times 200 whole frames on the machine's real GPU.
 - **Final art (later):** modelled in Blender, exported under the same file names with the same origin, axes, anchor names and rough size. Then replacing the file is the whole swap. Blender sources go in `art-src/`, outside `public/`. When the final files land, delete `tools/placeholder-art/`.
 
@@ -122,7 +123,8 @@ Interactive objects:
 | `seal-impression.glb` | radius 0.015, 0.003 thick | centre of its underside | `seal_impression_wax`: the pressed disc of red wax. The app puts it on the parchment's `seal_spot`. |
 | `coffer.glb` | 0.15 x 0.095, 0.088 tall closed | centre of the base, on the desk; front faces +Z | `coffer_body` (open box, letters inside), `coffer_lid` (arched, iron-strapped). The lid's origin is the hinge line at the back: `rotation.x = -angle` opens it. |
 | `brazier.glb` | radius 0.056 (0.072 with handles), 0.052 tall | centre, on the desk | `brazier_bowl`, `brazier_embers` (base colour plus emissive map; raise `emissiveIntensity` to flare). Anchor `embers`. |
-| `candle.glb` | pan radius 0.047, 0.13 to the flame tip | centre of the pan, on the desk | `candle_holder`; `candle_wax` (origin at its own base, `userData.height` 0.088); group `candle_top` holding `candle_wick`, `candle_flame` and anchor `light`. |
+| `candle.glb` | pan radius 0.047, 0.13 to the flame tip | centre of the pan, on the desk | `candle_holder`; `candle_wax` (origin at its own base, `userData.height` 0.088); group `candle_top` holding `candle_flame` and anchor `light`. The wick is part of `candle_wax` from step 9, to save a draw call. |
+| `cup.glb` | belly radius 0.032, 0.0605 tall | centre of the foot, on the desk | A handleless stoneware beaker in honey glaze over a bare clay foot. Group `cup_vessel` holds `cup_body`, `cup_tea` (the surface of the tea, 0.05 up) and anchor `steam`. The group's origin is the point of the belly's rim that the cup rolls over: `rotation.x = angle` tips it toward its own +Z, and 90 degrees lays it on its side. Anchor `spill` on the root. 81 kB, 1,472 triangles, texture 256 x 256. See "Step 9 spec". |
 | `letter.glb` | 0.115 x 0.078, 0.004 thick | centre of its underside | `letter_paper`: one folded, sealed letter. The app clones it for the pile. |
 | `letter-ribboned.glb` | as `letter.glb` | centre of its underside | `letter_ribboned_paper`: the same packet tied crosswise with a blue-green silk ribbon under its seal. An important sender's letter. It takes a letter's place in the pile. 29 kB, 164 triangles. See "Step 6b spec". |
 | `leaflet.glb` | 0.075 x 0.11, 0.002 thick | centre of its underside; top of the print toward -Z | `leaflet_sheet`: a printed handbill with a heading, a small woodcut, two columns of print and one fold across the middle. No seal. A newsletter. 35 kB, 12 triangles, texture 300 x 440. See "Step 6b spec". |
@@ -154,6 +156,8 @@ Anchors (positions in the object's own space):
 | `dip` | inkwell | (0, 0.04, 0) | Centre of the ink surface: where the nib goes to take ink and where the quill rests. |
 | `embers` | brazier | (0, 0.05, 0) | Top of the coals: the glow sprite, and later where a burning letter goes. |
 | `light` | candle (inside `candle_top`) | 0.019 above `candle_top` | Where the candle's light and glow go. It moves down as the candle burns. |
+| `steam` | cup (inside `cup_vessel`) | (0, 0.05, 0) from the cup's axis | Centre of the tea's surface: where the steam rises. |
+| `spill` | cup | (0, 0, 0.092) | The point on the desk under the mouth of the cup when it lies on its side: where the tea starts to run. |
 
 ### Scene layout
 
@@ -170,6 +174,7 @@ World position of each object's origin, and its turn about Y in degrees. No scal
 | coffer | (0.3, 0, -0.05) | -8 |
 | brazier | (-0.262, 0, -0.225) | 0 |
 | candle | (0.335, 0, 0.068) | 0 |
+| cup | (0.212, 0, -0.215) | -90 |
 | letters (group of `letter` clones) | (-0.315, 0.004, 0.155) | per letter |
 | mat | (-0.365, 0, 0.205) | 7 |
 | books | (-0.05, 0, -0.335) | 4 |
@@ -187,11 +192,12 @@ Why things stand where they do:
 - **The inkwell moved** from (0.26, -0.04) to the far right corner. A quill resting in the inkwell leans away from the camera, and the quill is drawn over everything. At the old place its feather lay across the whole upper right of the desk and hid whatever stood there. In the corner the feather runs out of the frame. The quill's travel to the ink is longer, which costs nothing: its easing does not depend on distance.
 - **Right of the page, the writer's tools:** inkwell, coffer, candle, seal, far to near. **Left, the mail:** the brazier beyond the lamp, the letters on the mat in front of it. The brazier is the one destructive object and stands alone in the far left corner, as far from the coffer as the desk allows, so a slip of the hand cannot burn what was meant to be kept.
 - The lamp's font is narrow and its burner sits tight under the flame on purpose: anything wider or higher there throws its shadow across the parchment.
+- **The cup stands beyond the page's far right corner,** between the scroll and the inkwell, and falls toward -X, along the top margin of the page. Left of the page the lamp throws its shadow across the text. In the right column it leans out of the frame (reach over 0.97). Straight above the page, falling toward the viewer, it would lie on the To line. Where it is, the cup on its side rests over the margin and the corner weight, and the tea runs from there down across the page. Reach 0.887 standing and 0.845 lying.
 - The top edge of the frame cuts the books and the scroll. That is wanted: the desk goes on beyond the view.
 
 ## Desk objects
 
-Five objects on the desk do what a mail client's toolbar does. Everything else on the desk is clutter and does nothing.
+Five objects on the desk do what a mail client's toolbar does. A sixth, the cup of step 9, does what no toolbar does: it throws away the letter being written. Everything else on the desk is clutter and does nothing.
 
 | Id | Object | Stands for | Model |
 |---|---|---|---|
@@ -200,6 +206,7 @@ Five objects on the desk do what a mail client's toolbar does. Everything else o
 | `candle` | tallow candle in a chamberstick | focus timer | `candle.glb` |
 | `coffer` | iron-strapped letter coffer | archive (the chest) | `coffer.glb` |
 | `brazier` | iron fire-pan of coals | delete (the fireplace) | `brazier.glb` |
+| `cup` | stoneware beaker of herb tea | throw away the letter being written (step 9) | `cup.glb` |
 
 ### Why a coffer and a brazier, and no camera move
 
@@ -220,7 +227,7 @@ The inbox is a pile of letters on the desk, left of the page, on the mat. Step 3
 - The cursor becomes `pointer`.
 - A label appears under the object: its name and what it does. Plain legible type, not the handwriting font.
 
-**Motes** (`src/motes.ts`). The lamp always has a few warm specks going up its chimney from the flame (2.5 a second) and dust turning in its light (1.5 a second). A hot object gives off something of its own, a small burst and then a drift: red and gold glints at the seal, dust off the letters and the coffer, sparks from the brazier, a smoke wisp and a spark or two from a lit candle, gold glints on an unlit one. With `prefers-reduced-motion` no speck is emitted anywhere.
+**Motes** (`src/motes.ts`). The lamp always has a few warm specks going up its chimney from the flame (2.5 a second) and dust turning in its light (1.5 a second). From step 9 a few faint curls of steam rise from the cup while there is tea in it (3 a second). A hot object gives off something of its own, a small burst and then a drift: red and gold glints at the seal, more steam and a glint on the glaze at the cup, dust off the letters and the coffer, sparks from the brazier, a smoke wisp and a spark or two from a lit candle, gold glints on an unlit one. With `prefers-reduced-motion` no speck is emitted anywhere.
 
 **Picking.** One `Raycaster` against the five objects' meshes, never against clutter. Walk up from the hit mesh to the root that is in the registry. Listen for `pointermove` on `window`, keep only the last position, and cast at most once a frame, and only if the pointer or the camera moved. A pointer event whose target is inside `#editor` means no object is hot: the page wins. The quill is drawn on a canvas above everything with `pointer-events: none` and never blocks a pick.
 
@@ -228,7 +235,7 @@ The inbox is a pile of letters on the desk, left of the page, on the mat. Step 3
 
 **Keyboard and assistive technology.** Each object has a real `<button>` in the DOM. That is what makes it focusable, announced and operable without a pointer.
 
-- The buttons live in `<div id="desk" role="group" aria-label="Desk">` after the editor, in this order, which is the Tab order: seal, letters, candle, coffer, brazier. Most used first, the destructive one last.
+- The buttons live in `<div id="desk" role="group" aria-label="Desk">` after the editor, in this order, which is the Tab order: seal, letters, candle, coffer, brazier. Most used first, the destructive one last. From step 9 the cup stands between the coffer and the brazier: the two that destroy come last, and the brazier, which alone changes the server, last of all.
 - A button's text is the object's label, so the visible label and the accessible name are the same. The candle button carries `aria-pressed`.
 - Each frame in which the camera or the object moved, set the button's box to the object's projected screen bounds (its eight bounding-box corners). Screen magnifiers and focus-following tools then find it where the object is.
 - The buttons are transparent, with `pointer-events: none`: the pointer goes through to the canvas and is picked by the raycaster. `:focus-visible` draws a 2 px outline in `#ffd9a0` with a 4 px offset. The label is shown when the button has `:focus-visible` or the class `hot`.
@@ -298,7 +305,7 @@ Must work correctly with Hebrew, Russian, and English: typing, paste, selection,
 
 Target: 60 fps at 1920x1080 on an integrated GPU (Intel UHD / Iris Xe class), in Chromium on Linux.
 
-- Whole scene under 60k triangles and 40 draw calls in the main pass. The budget stands after step 2's art. Measured in the preview (`renderer.info`): 35.5k triangles and 33 draw calls at rest with three letters; 36.3k and 36 with the candle lit and the seal pressed; two more calls with five letters. With a pile of five mixed kinds (two letters, two leaflets, a ribboned letter): 35.6k and 35 at rest. With a letter in the open coffer and one leaning on the brazier, over two letters on the pile: 35.7k and 34. The fullest desk step 6 allows is five on the pile, the candle lit, the seal pressed and one travelling letter: 39 calls, counted from these and not measured. Next savings if a later step needs room: draw the letters as one `InstancedMesh`, then merge the brass clutter. With the particle pool, measured: 34 calls and 35.5k triangles at rest, 35 and 40.1k while a letter is carried or burns. The fullest desk (five on the pile, the candle lit, the seal pressed, a letter burning) is 40 calls and 40.9k triangles. That is on the limit, with no call to spare. The next saving is to draw the three glow sprites (lamp, candle, embers) as one mesh, which gives back two calls. A carried letter adds 18k triangles to the shadow pass while it waits. Frame time with and without a burn on the Arc 140V at pixel ratio 1: 4.3 ms and 4.2 ms median for a whole frame, inside each other's range.
+- Whole scene under 60k triangles and 40 draw calls in the main pass. The budget stands after step 2's art. Measured in the preview (`renderer.info`): 35.5k triangles and 33 draw calls at rest with three letters; 36.3k and 36 with the candle lit and the seal pressed; two more calls with five letters. With a pile of five mixed kinds (two letters, two leaflets, a ribboned letter): 35.6k and 35 at rest. With a letter in the open coffer and one leaning on the brazier, over two letters on the pile: 35.7k and 34. The fullest desk step 6 allows is five on the pile, the candle lit, the seal pressed and one travelling letter: 39 calls, counted from these and not measured. Next savings if a later step needs room: draw the letters as one `InstancedMesh`, then merge the brass clutter. With the particle pool, measured: 34 calls and 35.5k triangles at rest, 35 and 40.1k while a letter is carried or burns. The fullest desk (five on the pile, the candle lit, the seal pressed, a letter burning) is 40 calls and 40.9k triangles. That is on the limit, with no call to spare. The next saving is to draw the three glow sprites (lamp, candle, embers) as one mesh, which gives back two calls. A carried letter adds 18k triangles to the shadow pass while it waits. Frame time with and without a burn on the Arc 140V at pixel ratio 1: 4.3 ms and 4.2 ms median for a whole frame, inside each other's range. **Step 9 took the saving and spent most of it.** The three glows are one mesh (one call less at rest, two less with the candle lit), the candle's wick is part of its wax (one less), and the cup costs two (body and tea; the tea is not drawn while the cup lies on its side). The stain is painted by the parchment's own material and costs none. Measured in the preview, which draws no particle pool: 33 calls and 37.0k triangles at rest, as many calls as before the cup; 35 and 37.8k with every object active; 32 and 36.8k with the cup spilt. The fullest desk is now 39 calls, or 38 with the cup spilt, counted from these and not measured. The next saving is the letters as one `InstancedMesh`.
 - The shadow pass adds about 58 draw calls and 97k triangles a frame on top (measured: 91 calls and 133k triangles for a whole frame).
 - Frame time, measured with `--gpu --shot=bench:bench=200`: 9.7 ms median, 11.8 ms at the 95th percentile, three runs within 0.2 ms, at 1920x1080 on an Intel Arc 140V (Lunar Lake, Mesa, ANGLE on Vulkan). At 2880x1620, the 1.5 pixel-ratio case, 12.2 ms. Each frame is what the app draws: quill pass, copy to the 2D canvas, shadow pass, main pass. The Arc 140V is faster than the Iris Xe and UHD chips the target names. Nothing here was measured on those.
 - One shadow-casting light. Its cube shadow map costs six more passes over the scene, which is why the scene stays small. Map size 1024; drop to 512 if frame time slips.
@@ -322,7 +329,7 @@ The desk has sound effects for every object the user can act on, and one piece o
 - `npm run audio:check` decodes every file in headless Chromium, the engine the app runs on. It prints each decoded length, plays the music loop across its seam in an `OfflineAudioContext`, and compares the step at the seam with the steps around it. It needs `chromium` on PATH (or `CHROMIUM=/path`).
 - Files: `lib.js` (noise, filters, reverb, the BS.1770 loudness meter, WAV writer), `effects.js` (one function and one loudness per effect), `music.js` (the score, the instruments, the mix), `generate.mjs`, `check-browser.mjs`.
 - **Format: Ogg Opus, 48 kHz, for everything.** Chromium decodes it without a plugin, and `decodeAudioData` drops the encoder's padding, so a decoded file has exactly the samples that went in (checked for all 27 files, in ffmpeg and in Chromium). That exact length is what makes the music loop. MP3 pads both ends and cannot loop cleanly. WAV would make the music 82 MB. Effects are mono at 64 kbit/s, the music is stereo at 80 kbit/s, both variable bitrate.
-- **Layout:** `public/audio/sfx/<name>.ogg` and `public/audio/music/<name>.ogg`, kebab-case. All of it is 3.0 MB on disk: the music 2.7 MB, the 26 effects 0.3 MB (332 kB with the pigeon).
+- **Layout:** `public/audio/sfx/<name>.ogg` and `public/audio/music/<name>.ogg`, kebab-case. All of it is 3.0 MB on disk: the music 2.7 MB, the 29 effects 0.3 MB (312 kB).
 - **Loudness.** The mix is in the files. The app plays every effect at the same gain, and the number in `effects.js` decides how loud each one is.
   - Effects are measured by their loudest 400 ms (BS.1770 momentary), because most are too short for an integrated reading. Targets run from -21 LUFS (seal, knock) down to -38 LUFS (quill scratch). No effect peaks above -1.5 dBFS.
   - Music: -23 LUFS integrated, loudness range 4.8 LU, true peak -5.5 dBFS (ffmpeg `ebur128`, which agrees with the generator's own meter).
@@ -358,6 +365,9 @@ Measured on the decoded files. "Loudest" is the loudest 400 ms in LUFS, "peak" i
 | `leaflet.ogg` | 1.80 | 12.1 | -30.0 | -16.0 | A printed leaf pushed under the door: it scrapes the sill, slides and stops 0.8 s in. For step 6b. |
 | `candle-end.ogg` | 4.34 | 36.8 | -27.0 | -15.4 | The quiet time is over: two strokes of a small bell, A and then D a fifth below, 0.62 s apart, ringing out over 3.5 s. For step 6b. |
 | `pigeon.ogg` | 3.30 | 26.5 | -26.0 | -5.6 | A carrier pigeon leaves by the window with the letter. A soft two-note coo in the first 0.45 s, around 340 to 400 Hz. From 0.5 s the wings: the first five strokes carry a clap, 0.11 s apart. Then wingbeats that slow from 10 a second to 7, lose their top and go into the distance. 30 dB down by 2.4 s. For step 4's leaving. Built by `pigeon` in `effects.js`, seed 89. |
+| `cup-spill.ogg` | 1.97 | 12.5 | -24.0 | -6.6 | The cup goes over: the tea leaves it in one slosh from 0.16 s, the cup lands on its side 0.37 s in and rocks once, and the tea runs out in a trickle of bubbles that thins over 1.5 s. For step 9. Seed 91. |
+| `cup-set.ogg` | 1.60 | 9.5 | -27.1 | -8.0 | The cup is stood up again, empty, 0.3 s in, and filled from 0.52 s: a pour whose pitch climbs as the cup fills, then the last drops. For step 9. Seed 92. |
+| `cup-rock.ogg` | 0.85 | 6.6 | -31.0 | -11.4 | The cup rocks on its foot and comes down twice, and the tea laps once. A spill that was refused. For step 9. Seed 93. |
 
 There is no lamp sound. The lamp is not an object the user acts on, and a constant flame hiss tires the ear. There is no hover sound for the same reason.
 
@@ -378,7 +388,8 @@ Name the data first. A suggested shape, in `src/sound.ts`:
 type SoundName =
   | 'seal-stamp' | 'seal-rock' | 'letter-pick' | 'letter-lay' | 'letter-open' | 'letter-close'
   | 'candle-light' | 'candle-out' | 'coffer-open' | 'coffer-close' | 'brazier-flare' | 'brazier-burn'
-  | 'quill-dip' | 'quill-scratch' | 'sheet' | 'bell' | 'thud' | 'knock' | 'door' | 'knock-ring' | 'leaflet' | 'candle-end' | 'pigeon';
+  | 'quill-dip' | 'quill-scratch' | 'sheet' | 'bell' | 'thud' | 'knock' | 'door' | 'knock-ring' | 'leaflet' | 'candle-end' | 'pigeon'
+  | 'cup-spill' | 'cup-set' | 'cup-rock';
 interface SoundSettings { muted: boolean; master: number; music: number; effects: number; scratch: boolean } // volumes are slider positions, 0 to 1
 interface Sound {
   /** Plays at once or not at all. Never throws, never returns a promise. `pan` is -1 (left) to 1 (right). */
@@ -392,7 +403,7 @@ interface Sound {
 
 **Nothing sounds before the first gesture.** Chromium does not let a page start audio before the user acts, and the app should not want to. Create the context in the first `pointerdown` or `keydown` on `window`, not before. Do not switch the rule off in Electron with `autoplay-policy`: the browser and the shell must behave the same.
 
-**Loading.** After the first frame is drawn, fetch the 26 effect files as `ArrayBuffer`s (0.3 MB). On the first gesture, create the context and decode them. Fetch and decode the music only when it will be heard (not muted, music volume above 0): decoded, it is 82 MB of memory. A sound that is asked for before it is decoded does not play. Never queue it for later: a late sound is worse than none.
+**Loading.** After the first frame is drawn, fetch the effect files as `ArrayBuffer`s (29 of them from step 9, 0.3 MB). On the first gesture, create the context and decode them. Fetch and decode the music only when it will be heard (not muted, music volume above 0): decoded, it is 82 MB of memory. A sound that is asked for before it is decoded does not play. Never queue it for later: a late sound is worse than none.
 
 **Music.** Play the decoded buffer through an `AudioBufferSourceNode` with `loop = true`. Do not use an `<audio loop>` element: it leaves a gap at the loop point. Start the music 1.5 s after it is decoded, with a 3 s fade in. When the window is hidden (`visibilitychange`), fade the master gain out over 1 s and call `context.suspend()`. When the window shows again, call `resume()` and fade in over 1 s. A window that is visible but not focused keeps playing.
 
@@ -423,6 +434,7 @@ interface Sound {
 | A letter is kept, burned, taken back or put back (step 6a) | By the rows in "The coffer and the brazier on the desk" in "Step 6a spec". They replace the two rows above for the coffer and the brazier when a letter is open. `brazier-burn` plays when a letter burns. |
 | A messenger, leaflets, the candle's end (step 6b) | `knock-ring`, `leaflet` and `candle-end`, by the rows in "The delivery on the desk" in "Step 6b spec". Until step 6b is built, nothing plays them. |
 | A sealed letter leaves the page (step 4) | `letter-close` at once, `sheet` 350 ms later, `pigeon` 600 ms after the leaving, panned 0.5. With reduced motion, `letter-close` at once and `pigeon` at 600 ms, with no `sheet`. |
+| The cup is spilt, set right, or refuses (step 9) | `cup-spill`, `cup-set` and `cup-rock`, by the rows in "Sound" in "Step 9 spec". |
 
 Each object's animation state machine fires its sounds on its transitions. A sound that has started is never cut off, also when its animation is skipped.
 
@@ -457,7 +469,7 @@ Each object's animation state machine fires its sounds on its transitions. A sou
 
 ### Sound acceptance checks
 
-1. `npm run build` passes. `npm run audio:check` prints 27 files, each with a length, and exits 0.
+1. `npm run build` passes. `npm run audio:check` prints 27 files, each with a length, and exits 0. From step 9 it prints 30, here and wherever a later step says 27.
 2. A fresh load makes no `AudioContext` and no sound until the first key or click. The console shows no autoplay warning.
 3. After the first gesture the music fades in within 5 s. Left running for 8 minutes, it passes its loop point twice with no click and no gap. The owner checks this by ear.
 4. Each row of the table above plays its sound at its moment. Check with the dev hook's `played` list and by ear.
@@ -478,6 +490,7 @@ What nobody can vouch for until the owner listens:
 - Whether each effect is recognisable as what it stands for. The paper, fire and creak sounds are filtered noise, and that kind can sound like static.
 - Whether the three sounds of step 6b do what they are for. `knock-ring.ogg` is the knock's wood with four ringing partials over it, faint beside the wood in its spectrogram: whether the ring is heard at all, and whether it tells the messenger from the courier, is open. `leaflet.ogg` is the paper noise of the other effects, longer and further away: it may be static. `candle-end.ogg` is the hand bell's model struck twice, a fourth lower and then an octave lower: whether it is a pleasant end to a quiet hour or a clock is open. Each is one function in `effects.js`.
 - Whether `pigeon.ogg` is a bird. The wingbeats are short bursts of filtered noise, 10 a second, and that kind can sound like a flag in the wind or like static. The claps are dry slaps of noise and may read as paper. The coo is three sines with an 18 Hz roll and a little breath noise: it may sound like an owl, a dove or a synthesiser. Seen in its spectrogram and waveform: the coo's two notes with harmonics at 340, 700 and 1050 Hz, peak -19.9 dBFS. Five claps from 0.49 s, peak -5.6 dBFS at 0.60 s. Separate strokes to about 1.7 s, then a wash that falls to -27.5 dBFS by 2.5 s. Each part is a few lines in `pigeon` in `effects.js`. If the coo is wrong, set its gain (0.11) to 0 and the wings stand alone. If the owner hears it on every letter and tires of it, lower its number in the table from -26.
+- Whether the three cup sounds are liquid and clay. The trickle and the pour are clouds of short sines that rise in pitch, 8 to 110 a second, over a little filtered noise. That is how bubbles in water are usually modelled, and it can also sound like a toy or like birds. The cup itself is the desk's wood knock under four clay partials from 1.8 to 6.9 kHz that ring 10 to 45 ms: it may read as wood alone, or as a glass. Seen in the spectrogram of `cup-spill.ogg`: the slosh from 0.16 s, the landing as the brightest column at 0.37 s, separate rising chirps to 1.0 s and a few drops after. Whether the pour of `cup-set.ogg` reads as a cup being filled, and whether a cup that fills by itself needs a sound at all, is open: if not, cut `cupSet` to its first knock. Each part is a few lines in `effects.js`.
 - Whether 600 ms after the fold is the right moment, and whether three sounds for one leaving are too many. If they are, drop `sheet` from the leaving before the pigeon: the owner asked for the bird.
 - Whether `door.ogg` sounds like a door. It was added for step 5 and is the coffer's hinge model slowed to 20 to 44 pulses a second behind the knock's low-pass filter and reverb. Seen in its spectrogram: the latch in the first 120 ms, at -24.4 dBFS, then 15 to 20 separate pulses up to 0.74 s, at -32.8 dBFS. If the owner rejects it, remove its row from the step 5 timeline: the light and the letter stand without it.
 - Whether the music is pleasant. The notes follow modal practice on paper. Whether the tunes hold up, whether the synthetic recorder is sweet or shrill, and whether the lute sounds like a lute are open.
@@ -4437,6 +4450,148 @@ Not checked in the prototypes, so check first:
 - EB Garamond at weight 500 and 34 px on a 1080p screen, at a slant, by a person's eye. The renders are stills.
 - The 5,000 element limit and the 34 px floor against real mail. Both are one number each in `src/print.ts`.
 
+## Step 9 spec (the cup)
+
+Built. This section is the record of what it is and of what was measured.
+
+Goal: a cup of herb tea stands on the desk, and the user can knock it over. The tea runs across the parchment, the letter being written is thrown away, and a fresh sheet lies ready. For a few seconds the letter can be taken back exactly as it was. Then the cup is set right and filled again. Read "Desk objects", "The seal" in "Step 4 spec" and "Drafts and the Unsent list" first.
+
+The owner's words on 2026-12-16: "add cup of tea or coffee what fits more to the environment, and you can spill it, that will reset the mail, also add sfx for it".
+
+Facts marked "measured" were settled on the owner's machine on 2026-12-16: the art numbers by `npm run art`, the behaviour by driving the app through the DevTools protocol in headless Chromium on the Arc 140V (`npm run dev:web`) and in headless Electron 45.7.0 against `npm run mail:server`, on a throwaway profile.
+
+Step 9 adds no dependency. It adds one model and three sounds.
+
+### Decisions in one place
+
+| Question | Decision | Why |
+|---|---|---|
+| Tea or coffee | Herb tea, an infusion of garden herbs. The app says "tea". | Coffee reached Europe in the 17th century and the tea plant's leaf no sooner. A hot drink of sage, mint or camomile is what a monk at a writing desk could have had. The owner's word "tea" stays, because "tisane" needs explaining. |
+| The vessel | A handleless stoneware beaker, honey glaze over a bare clay foot | A cup with a handle and a saucer is an 18th century thing. The beaker is a lathe form, like the inkwell, and its glaze is the one warm, shiny thing on the right of the desk besides brass. |
+| What "reset the mail" means | The letter on the page: To, Cc, Subject, the body and its enclosed files. Nothing else. | It is the only mail the tea can reach. The inbox, the kept and burned letters, the Unsent list and everything on the server are never touched. |
+| Undo | The letter is off the page at once. Main is asked to throw the paper away only 8 seconds later. Escape, Z or "Take it back" returns it before that. | The seal's and the coffer's pattern. It fails safe: if Scriptorium closes in those seconds, the letter is still in `papers.json` and on the page at the next start (measured). |
+| Skipping the wait | The cup pressed again, 600 ms or more after the first press, throws the sheet away at once | As the coffer and the brazier. Sooner than that it is a double click. |
+| An empty page | The cup still spills. Nothing is lost, there is nothing to take back, and the cup is set right after 2.5 s. | The owner asked for a cup that can be spilt. It is also the safe way to see what it does. |
+| A letter, a list or the sheet on the page | The cup rocks and stays full | The tea would run over a letter from someone else, and that letter is not thrown away by it. The brazier is for that. |
+| How the stain is drawn | In the parchment's own material, by a few lines added to its shader | No draw call, no texture, and the lamp lights a wet page as it lights a dry one. The text layer is above the canvas, so ink is never covered: a stain cannot make a word unreadable. |
+| Does the stain stay | No. It fades over 1.4 s when the cup is set right, because the sheet is a new one. | The parchment is the brightest area, and a brown page would dim every later letter. |
+| Where it is in the Tab order | After the coffer, before the brazier | See "Interaction model". |
+| A confirmation | None | The 8 seconds and the strip are the confirmation, as for the brazier. A dialog before a spill is not a spill. |
+
+### The cup on the desk
+
+`cup.glb`, its anchors and its place are in "Assets" and "Scene layout". The cup's own +Z points along world -X, so `cup_vessel.rotation.x` tips it along the top margin of the page, and the `spill` anchor is at world (0.120, 0, -0.215), on the page's top right margin. The tea runs from there toward the centre of the text area.
+
+**The state** is `src/spill.ts`, pure, with `src/main/spill.test.ts`:
+
+```ts
+export type PageState = 'away' | 'blank' | 'written'; // something else on the page, an empty draft, a letter
+export type Cup =
+	| { kind: 'full' }
+	| { kind: 'spilt'; lost: boolean; until: number; pressedAt: number }; // lost: a letter is under the tea
+export function press(cup: Cup, page: PageState, now: number, waitMs?: number): { next: Cup; effect: 'rock' | 'spill' | 'settle' | 'ignore' };
+export function expire(cup: Cup, now: number): { next: Cup; effect: 'settle' | 'ignore' };
+export function takeBack(cup: Cup): { next: Cup; restored: boolean };
+```
+
+`WAIT_MS` 8,000, `EMPTY_MS` 2,500, `DOUBLE_CLICK_MS` 600. The wait runs on the clock (`Date.now()`) with a `setTimeout` for its end, so it ends on time in a hidden window.
+
+**What a press does.** Everything in a row happens inside the click or key handler.
+
+| The page and the cup | Label | On activation | Status text |
+|---|---|---|---|
+| The draft has words or files, the cup is full | "Cup: spill the tea" | A warm seal is broken first, and nothing is sent. The letter is saved and taken off the page, and the four fields are empty. The strip `#spilt` shows "Take it back". `cup-spill`. | "Tea all over your letter. The wet sheet is thrown away in 8 seconds. Escape takes it back.", held for the wait |
+| The draft is empty, the cup is full | "Cup: spill the tea" | The cup spills. No strip. | "Tea runs over the empty page. Nothing was lost." |
+| A letter, a list or the sheet is on the page | "Cup: spill the tea" | The cup rocks 9 degrees twice (450 ms) and stays full. `cup-rock`. | "The cup rocks and settles. Tea spills only over what you write." |
+| A letter is under the tea | "Cup: throw the wet sheet away" | 600 ms or more after the first press: the paper is thrown away now and the cup is set right. `cup-set`. | "The wet sheet is thrown away. A fresh one lies ready." |
+| The cup is spilt over an empty page | "Cup: set it right" | The cup is set right. `cup-set`. | "The cup is set right." |
+
+- **The end of the wait** does what the fourth row does, by itself, with the same sentence. Over an empty page it says nothing.
+- **Taking it back:** Escape while the focus is in the draft, on `body`, on the cup's button or on the seal's; Z while the focus is in no field; Ctrl+Z in the draft while the fresh sheet is still empty, where the editor's own undo has nothing to undo; or the strip's button. The letter is on the page again with every field and file as it was, under its own paper id, and the caret is in the body. The cup is set right with `cup-set`. "The tea is blotted up. Your letter is as it was."
+- **A warm seal comes first.** Escape with a letter sealed and a cup spilt breaks the seal. A second Escape takes the letter back from the tea.
+- **Writing during the wait** is writing a new letter on the fresh sheet. It is saved as its own paper. Taking the old letter back then sets the new one aside under Unsent, as opening any paper from Unsent does (measured).
+- The strip `#spilt` is plain DOM at the bottom centre, one row above `#held`, so the coffer's strip and the cup's never cover each other.
+- The wet paper is not listed under Unsent during the wait.
+- With no bridge (`npm run dev:web`) the letter under the tea is kept in memory, and the rest is the same.
+
+**In `src/papers.ts`** the page's sheet is an object, `{ id: PaperId | null }`, in place of an id and a counter. A save that ends late writes its id into the sheet it began on, also when that sheet has left the page. That is what lets `spill()` take a letter off the page in the same instant as a key that changed it: the save of those last words still lands on the wet sheet, and `restore()` puts that sheet back (measured: a word typed just before the spill came back).
+
+```ts
+/** src/spilling.ts */
+export interface Taken { restore(): void; discard(): void }
+/** On `Papers`: saves the page, takes the letter off it, and leaves main's copy alone until `discard`. */
+spill(): Taken;
+```
+
+Removing the account during the wait forgets the wet sheet with every other paper.
+
+**Motion**, in `createCup` in `src/objects.ts`, one discriminated union: `upright`, `rocking`, `tipping`, `lying`, `rising`.
+
+| At | What happens |
+|---|---|
+| 0 ms | `cup-spill`. The cup starts to fall, faster and faster: `rotation.x = 90 degrees x (t / 380 ms)^2`. |
+| about 200 ms | The cup is 25 degrees over: the tea's surface is no longer drawn. The tea starts to run: the stain's `run` goes from 0 to 1 over 1.7 s, fast first (`1 - (1 - t)^3`). A breath of steam rises off the page. |
+| 380 ms | The cup lands on its side and rocks once on its belly, 7 degrees, over 260 ms. The sound's knock is 0.37 s in. |
+| 1.9 s | The tea has stopped. The cup lies until the wait ends. |
+| set right | `cup-set`. The cup stands up in 320 ms. The stain fades over 1.4 s. From 550 ms the tea's surface rises 3 cm to its level over 700 ms, as the sound's pour does. Then steam again. |
+
+- Any key in the editor, Escape, or another press ends the running animation at its end state, by the rule of "Desk objects". It does not end the wait.
+- With `prefers-reduced-motion`: the cup lies at once with the whole stain, and stands full at once when it is set right. The stain still fades: a tone changing is not motion. No steam, as no speck is emitted anywhere. The sounds and the sentences are the same (measured).
+- Steam is `glow` specks from the particle pool: pale, 7% opaque, growing from about 1 cm to 3 cm as they rise 5 to 10 cm over 1.6 to 2.6 s. None while the cup is empty.
+
+**The stain.** `src/stain.glsl` is one function, `teaStain()`, shared by the app (`src/stain.ts`) and the preview. It gives how wet the page is at a point, and how close that point is to the stain's rim.
+
+- Two uniforms: `uStain` (where the tea starts, and its unit direction, in world x and z) and `uStainNow` (`run`, `wet`). The page's colour is multiplied toward `(0.66, 0.46, 0.24)` by up to 72% in the pool and 100% at the rim, where tea dries darker, and its roughness falls to 0.22, so the lamp glints in the wet.
+- The shape is a pool that grows to 0.34 m along the run, a narrow neck back to the mouth of the cup, and noise on the edge. It is cut by the sheet's own outline, since only the sheet's material draws it. The desk beside the page stays dry.
+- `tools/placeholder-art/preview-spill.png` shows the end state. Seen in the app at 1600 x 900 with the cup lying: the stain covers the right two thirds of the upper half of the page, and the heading's tags read through it.
+
+### Sound
+
+Three files, in "Sound effects". These rows belong to the table in "Sound in the app":
+
+| Moment | Sound |
+|---|---|
+| The cup is spilt | `cup-spill`, at once |
+| The cup is set right: the wait ended, the sheet was thrown away by a second press, or the letter was taken back | `cup-set` |
+| The cup refuses | `cup-rock`, at once |
+
+All are panned by the cup's place, as every object's sound is. The candle's quiet time does not silence them: they are the sounds of the user's own action.
+
+### Security and what cannot be lost
+
+- A spill calls `discardPaper` for one draft, the one on the page, 8 seconds later. It calls no IMAP and no SMTP method. A letter that is waiting or sending is never on the page, so it cannot be spilt on.
+- A warm seal is taken back before the spill, so a letter cannot be sent and thrown away by one gesture.
+- Enclosed files go with the paper when main discards it, as for any discarded paper, and come back with it when the letter is taken back.
+
+### Testing
+
+- `npm test` gains `src/main/spill.test.ts`: the whole wait can be taken back; its end leaves nothing to take back; an empty page loses nothing and ends sooner; a page that is away only rocks; a second press inside 600 ms does nothing and a later one ends the wait; the wait's length can be set.
+- **Dev hook.** `window.scriptorium.cup`: `state()` and `wait(ms)`, the length of the wait for this session.
+
+### Step 9 acceptance checks
+
+Checks 2 to 9 were run on 2026-12-16 as "Facts" says, and passed, except where a check says "by eye" or "by ear".
+
+1. `npm run build` and `npm test` pass. `npm run audio:check` prints 30 files. `npm run art` prints every reach under 0.97 but the flying letter's in `preview-knock.png`, as before.
+2. The desk has six buttons, the cup's between the coffer's and the brazier's, and Tab visits them in that order. The cup rises, lights and steams more when hot.
+3. With a subject and a body written, a press on the cup empties the page at once, shows the strip and the sentence, and main still holds the paper. Escape returns every field. So does Z with the focus outside the fields, Ctrl+Z in the empty draft, and the strip's button, which leaves the focus in the body.
+4. A word typed in the same second as the spill is in the letter that comes back.
+5. With the wait at 1.2 s through the dev hook: after it the paper is gone from `scriptorium.papers.list()`, the page is empty and the cup stands full again.
+6. Words written on the fresh sheet during the wait are a paper of their own. Taking the old letter back puts it on the page and the new words under Unsent.
+7. A sealed letter, still warm: the spill breaks the seal, the paper is a draft again, and the SMTP server's record does not grow.
+8. Quit during the wait: at the next start the letter is in `papers.json` and on the page.
+9. With a letter open for reading the cup rocks and nothing changes. With an empty draft it spills, says that nothing was lost, and stands again after 2.5 s. With `prefers-reduced-motion` the cup lies and stands at once, and the sounds and sentences are the same.
+10. By eye, in motion: the fall, the run of the tea, the refill. Only stills were looked at.
+11. **The owner's check.** Spill the cup over a letter you can lose, and take it back. Spill it again and let the sheet go. Say whether 8 seconds is right, whether the stain looks like tea, whether the cup reads as a cup of tea at a glance, and whether the three sounds are liquid and clay. See "What was not judged by ear".
+
+Not checked, so check first:
+
+- The motion by a person's eye, and whether a cup that rights and fills itself is charming or odd. The other choice is a cup that stays down until it is pressed.
+- The sounds by ear.
+- Frame time with the stain on an Iris Xe or UHD chip. The stain's noise is three octaves for each pixel of the parchment, drawn only while `wet` is above 0. In headless Chromium on the Arc 140V the frame stayed at 16.7 ms, the display's pace, with the stain shown.
+- Ctrl+Z in the draft while the wet sheet waits and the fresh one is empty: Chromium's own undo may also act on the emptied fields. `preventDefault()` is called, and the letter came back whole in the check.
+- A click on the cup by hand. The checks pressed it through the dev hook and the keyboard.
+
 ## Mail and accounts
 
 Must work with Gmail; should work with Yahoo, iCloud, Proton, Fastmail and any IMAP server. Outlook (Outlook.com and Microsoft 365) is deferred by the owner's decision of 2026-12-14: it cannot sign in until its OAuth is built, and the sheet says so. Provider facts below were checked on 2026-12-13 and they change: recheck before building step 3. The Google facts were rechecked on 2026-12-14: see "Facts about Google" in "Step 3b spec".
@@ -4516,6 +4671,7 @@ From the address the user types, in this order, stopping at the first hit:
    - 7b. The package: `electron-builder` makes a pacman package, an AppImage and a deb. The installed app keeps the profile `~/.config/Scriptorium`, and runs from the source get `~/.config/Scriptorium-dev`. The app icon is drawn by `tools/icon/` and is in `build/icons/`. See "Step 7b spec".
    - Microsoft OAuth stays deferred.
 8. HTML letters: a letter a company laid out shows with its tables, columns, buttons and pictures, set in a printing face and printed in sepia ink. Each colour becomes an amount of ink when the letter is sanitised, and the text layer is multiplied onto the parchment while a printed letter shows. A person's letter stays handwriting. "Plain words" (V) shows the plain part. Remote pictures still come only on request. Two fonts, no new model and no sound. Needs 3c. See "Step 8 spec".
+9. The cup: a beaker of herb tea on the desk, a sixth desk object. Spilling it throws away the letter being written, with 8 seconds to take it back, and never touches the server. The three glows become one mesh to pay for it. One model and three sounds. See "Step 9 spec".
 
 ## Open decisions
 
@@ -4583,3 +4739,7 @@ From the address the user types, in this order, stopping at the first hit:
 - A flat view of a printed letter. The page shows a letter at about half size and at a slant. A long receipt may want to be read flat, above the scene, as a picture's original colours are. Recommendation: do not build it until the owner has read real mail on the page. If it is built, it is the same sanitised fragment in a dialog, with the sender's own tones.
 - The blend, on only for printed letters. The text layer is multiplied onto the parchment while a printed letter shows, and not for the draft or a written letter. Always on would be one rule less, and it changes how every ink on the page meets the lamp. Recommendation: keep it for printed letters until the owner has seen it, then decide whether the handwriting should have it too.
 - 40 remote pictures in a printed letter, where step 3c allows 20. Recommendation: keep 40. Each is still fetched only after the user asks.
+- **The owner's call: the length of the cup's wait.** A spilt letter can be taken back for 8 seconds, between the seal's 10 and the coffer's 5. Recommendation: keep it until the owner has spilt a few. It is `WAIT_MS` in `src/spill.ts`.
+- **The owner's call: a cup that refills itself.** After the wait the cup stands up and fills by itself, so it is always ready, like the coals. Recommendation: keep it. The other choice, a cup that lies until it is pressed, leaves a control on the desk that does nothing until it is reset.
+- Tea or coffee. Step 9 chose herb tea and says why. If the owner wants coffee after all, it is a darker `TEA` colour in `tools/placeholder-art/props.js` and in `src/stain.ts`, and the word in five sentences.
+- A stain that stays. The tea fades with the wet sheet. A faint ring left on the desk where the cup stood, or a page that keeps a pale mark, would be more of a memory and would dim the parchment. Recommendation: leave it clean.
