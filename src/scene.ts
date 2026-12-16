@@ -4,10 +4,18 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS3DRenderer } from 'three/addons/renderers/CSS3DRenderer.js';
 import { ease } from './ease';
 import { createGlows, type Glow } from './glows';
+import grade from './grade.glsl?raw';
 
 const BACKGROUND = 0x050302;
 const QUILL_LAYER = 1;
 const LAMP_INTENSITY = 1.9;
+const LAMP_GLOW = 0.65;
+
+// The colour grade is the tone mapping itself, in every lit material: no pass. See src/grade.glsl.
+THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace(
+  'vec3 CustomToneMapping( vec3 color ) { return color; }',
+  grade,
+);
 
 /** World position of each file's origin and its turn about Y in degrees. See CLAUDE.md, "Scene layout". */
 const LAYOUT = {
@@ -120,7 +128,7 @@ export async function loadStage(): Promise<Stage> {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap; // PCFSoftShadowMap was removed in r18x; PCF with shadow.radius is soft
   renderer.shadowMap.autoUpdate = false;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMapping = THREE.CustomToneMapping;
   renderer.toneMappingExposure = 1.1;
   const background = new THREE.Color(BACKGROUND);
   renderer.setClearColor(background, 1);
@@ -131,7 +139,7 @@ export async function loadStage(): Promise<Stage> {
   const pmrem = new THREE.PMREMGenerator(renderer);
   // a painting of the room: the off-screen hearth and window, for the brass to reflect
   scene.environment = pmrem.fromEquirectangular(roomMap).texture;
-  scene.environmentIntensity = 1.8;
+  scene.environmentIntensity = 2.2;
   pmrem.dispose();
   roomMap.dispose();
 
@@ -227,13 +235,14 @@ export async function loadStage(): Promise<Stage> {
   light.shadow.camera.far = 3;
   light.shadow.bias = -0.0015;
   light.shadow.normalBias = 0.0015;
-  light.shadow.radius = 3;
+  light.shadow.radius = 8; // wide and soft: a flame behind glass is not a point
+  light.shadow.intensity = 0.85; // and some of its light always gets round
   light.layers.enableAll();
   scene.add(light);
-  const fill = new THREE.HemisphereLight(0xffc890, 0x2a1408, 0.3);
+  const fill = new THREE.HemisphereLight(0xffc890, 0x5a3418, 0.5); // from below, the lit desk and page throw warm light back
   fill.layers.enableAll();
   scene.add(fill);
-  const lampGlow = glow(lightAnchor, 0.34, 0.6, 0xffffff);
+  const lampGlow = glow(lightAnchor, 0.55, LAMP_GLOW, 0xffffff);
 
   const candleLight = softLight(0xffb870, 0.9, 1.4);
   const candleGlow = glow(candleLight.position, 0.2, 0, 0xffffff);
@@ -269,6 +278,10 @@ export async function loadStage(): Promise<Stage> {
   css.domElement.after(quillCanvas);
   const quillCtx = quillCanvas.getContext('2d');
   if (!quillCtx) throw new Error('No 2D canvas context for the quill layer');
+  // the corners of the window fall away into the dark room: above the scene, below every control
+  const vignette = document.createElement('div');
+  vignette.className = 'vignette';
+  quillCanvas.after(vignette);
 
   const resize = () => {
     const w = innerWidth;
@@ -391,7 +404,7 @@ function createFlicker(
       light.intensity = LAMP_INTENSITY * level;
       light.position.copy(anchor).add(flame.offset);
       light.position.x += DRAUGHT_PUSH * gust;
-      glow.opacity = 0.6 * level;
+      glow.opacity = LAMP_GLOW * level;
       flameMesh.scale.y = 1 + 0.3 * (level - 0.9); // 0.97..1.03
       flameMesh.rotation.z = -DRAUGHT_LEAN * gust;
     },

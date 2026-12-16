@@ -52,6 +52,14 @@ canvas,
   pointer-events: none;
 }
 
+/* The gradient is clear over the whole parchment at every window shape, so it never lies on the text. */
+.vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse farthest-corner, transparent 64%, rgba(5, 3, 2, 0.55) 100%);
+}
+
 /* The text layer on the parchment: the draft, the letter of introduction or a letter, one box. */
 #page {
   width: 1080px;

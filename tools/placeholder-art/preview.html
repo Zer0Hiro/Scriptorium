@@ -7,7 +7,7 @@
   by CSS3DRenderer and the quill posed at the caret. generate.mjs screenshots this page.
   Query: w, h (frame size) · state=active (candle lit, coffer open, seal pressed, brazier flaring,
   seal hovered) · state=hover (seal hovered only) · bench=N (time N frames; run with --gpu)
-  · exp, li, fill, env (try other light numbers) · spill[=s] (step 9: the cup on its side and the tea run s of the way over the page) · door, arrive (step 5: the door light and letters on their way in) · pile, keep, burn (step 6: kinds in the pile, a letter in the coffer, a letter on the coals) · ltr (caret after the English line) · bare (no text, quill at rest)
+  · exp, li, lc, fill, sky, gnd, env, sr, si, glow=size,opacity (try other light numbers) · grade=0 (plain ACES) · vig=0 (no vignette) · spill[=s] (step 9: the cup on its side and the tea run s of the way over the page) · door, arrive (step 5: the door light and letters on their way in) · pile, keep, burn (step 6: kinds in the pile, a letter in the coffer, a letter on the coals) · ltr (caret after the English line) · bare (no text, quill at rest)
   · cam=x,y (parallax offset, each -1..1).
 -->
 <link rel="stylesheet" href="/node_modules/@fontsource/caveat/500.css">
@@ -19,6 +19,8 @@
   html, body { margin: 0; height: 100%; overflow: hidden; background: #050302; }
   canvas, #css { position: absolute; left: 0; top: 0; }
   #over { pointer-events: none; }
+  /* the corners fall away into the dark room; clear over the whole page, as in the app (src/style.css) */
+  #vignette { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse farthest-corner, transparent 64%, rgba(5, 3, 2, 0.55) 100%); }
   #text { width: 1080px; height: 1440px; font: 500 80px/1.4 "Caveat", "Gveret Levin", cursive; color: #3a2210;
           caret-color: transparent; outline: none; }
   #text div { unicode-bidi: plaintext; text-align: start; }
@@ -28,6 +30,7 @@
 </script>
 <div id="text" contenteditable spellcheck="false"><div>Dear friend, the lamp burns low</div><div>Дорогой друг, лампа догорает</div><div>חבר יקר, המנורה הולכת וכבה</div></div>
 <canvas id="over"></canvas>
+<div id="vignette"></div>
 <img src="/hold" hidden>
 <script type="module">
 import * as THREE from 'three';
@@ -47,7 +50,12 @@ const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserv
 renderer.setSize(W, H);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
+// the grade lives in the tone mapping, as in the app (src/grade.glsl); grade=0 is plain ACES
+const GRADE = q.get('grade') !== '0';
+if (q.get('vig') === '0') document.getElementById('vignette').remove();
+if (GRADE) THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment
+  .replace('vec3 CustomToneMapping( vec3 color ) { return color; }', await (await fetch('/src/grade.glsl')).text());
+renderer.toneMapping = GRADE ? THREE.CustomToneMapping : THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = +(q.get('exp') || 1.1);
 document.body.prepend(renderer.domElement);
 
@@ -58,7 +66,7 @@ const room = await textures.loadAsync('/public/textures/room-env.png');
 room.mapping = THREE.EquirectangularReflectionMapping;
 room.colorSpace = THREE.SRGBColorSpace;
 scene.environment = new THREE.PMREMGenerator(renderer).fromEquirectangular(room).texture;
-scene.environmentIntensity = +(q.get('env') || 1.8);
+scene.environmentIntensity = +(q.get('env') || 2.2);
 
 const verticalFov = (aspect) => Math.max(34, THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(deg(28.5)) / aspect)));
 const camera = new THREE.PerspectiveCamera(verticalFov(W / H), W / H, 0.05, 5);
@@ -126,7 +134,7 @@ function glowMesh() {
   const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({
     uniforms: { map: { value: glowMap } },
     vertexShader: `attribute vec2 aCorner; attribute vec4 aLook; attribute float aSize; varying vec2 vUv; varying vec4 vLook;
-      void main() { vUv = aCorner + 0.5; vLook = aLook; vec4 mv = modelViewMatrix * vec4(position, 1.0); mv.xy += aCorner * aSize; gl_Position = projectionMatrix * mv; }`,
+      void main() { vUv = aCorner + 0.5; vLook = aLook; vec4 mv = modelViewMatrix * vec4(position, 1.0); mv.xy += aCorner * aSize; mv.z += 0.02; gl_Position = projectionMatrix * mv; }`,
     fragmentShader: `uniform sampler2D map; varying vec2 vUv; varying vec4 vLook;
       void main() { vec4 t = texture2D(map, vUv); gl_FragColor = vec4(t.rgb * vLook.rgb, t.a * vLook.a);
       #include <colorspace_fragment>
@@ -134,10 +142,12 @@ function glowMesh() {
     transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
   }));
   mesh.frustumCulled = false;
+  mesh.renderOrder = 1; // after the chimney glass, or the glass dulls the flame's own glow
   scene.add(mesh);
 }
 const world = (root, name) => root.getObjectByName(name).getWorldPosition(new THREE.Vector3());
-const light = new THREE.PointLight(0xffc387, +(q.get('li') || 1.9), 0, 1);
+const LI = +(q.get('li') || 1.9);
+const light = new THREE.PointLight(parseInt(q.get('lc') || 'ffc387', 16), LI, 0, 1);
 light.position.copy(world(model.lamp, 'light'));
 light.castShadow = true;
 light.shadow.mapSize.set(1024, 1024);
@@ -145,13 +155,14 @@ light.shadow.camera.near = 0.01;
 light.shadow.camera.far = 3;
 light.shadow.bias = -0.0015;
 light.shadow.normalBias = 0.0015;
-light.shadow.radius = 3;
+light.shadow.radius = +(q.get('sr') || 8);
+light.shadow.intensity = +(q.get('si') || 0.85);
 light.layers.enableAll();
 scene.add(light);
-const fill = new THREE.HemisphereLight(0xffc890, 0x2a1408, +(q.get('fill') || 0.3));
+const fill = new THREE.HemisphereLight(parseInt(q.get('sky') || 'ffc890', 16), parseInt(q.get('gnd') || '5a3418', 16), +(q.get('fill') || 0.5));
 fill.layers.enableAll();
 scene.add(fill);
-glowAt(light.position, 0.34, 0.6);
+{ const [gs, go] = (q.get('glow') || '0.55,0.65').split(',').map(Number); glowAt(light.position, gs, go); }
 
 // the brazier always glows a little; the candle's flame and light exist only while it burns
 const embers = model.brazier.getObjectByName('brazier_embers');
@@ -386,7 +397,7 @@ const info = { deskInFrame, state: ACTIVE ? 'active' : 'rest', frame: `${W}x${H}
 function drawFrame(i) {
   const ctx = over.getContext('2d');
   light.position.y += Math.sin(i) * 1e-4; // the flicker moves the light, so the shadow map is redrawn
-  light.intensity = +(q.get('li') || 1.9) * (0.9 + 0.1 * Math.sin(i / 3));
+  light.intensity = LI * (0.9 + 0.1 * Math.sin(i / 3));
   scene.background = null; renderer.setClearColor(0, 0); camera.layers.set(1); renderer.shadowMap.needsUpdate = false;
   renderer.render(scene, camera);
   ctx.clearRect(0, 0, W, H); ctx.drawImage(renderer.domElement, 0, 0, W, H);

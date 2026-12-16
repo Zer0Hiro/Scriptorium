@@ -20,6 +20,7 @@ export interface Glows {
 const CORNERS = [-0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5] as const;
 
 const vertexShader = /* glsl */ `
+const float LIFT = 0.02;
 attribute vec2 aCorner;
 attribute vec4 aLook;
 attribute float aSize;
@@ -31,6 +32,7 @@ void main() {
   vLook = aLook;
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   mv.xy += aCorner * aSize;
+  mv.z += LIFT; // toward the camera, so the hot middle lies over the flame it surrounds and not through it
   gl_Position = projectionMatrix * mv;
 }
 `;
@@ -74,6 +76,7 @@ export function createGlows(map: THREE.Texture, glows: readonly Glow[]): Glows {
   mesh.name = 'glows';
   // the quads are placed by the shader, so the buffer's own bounds say nothing
   mesh.frustumCulled = false;
+  mesh.renderOrder = 1; // after the chimney glass, or the glass dulls the flame's own glow
 
   const update = () => {
     glows.forEach((glow, k) => {
