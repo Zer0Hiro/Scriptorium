@@ -2,7 +2,7 @@
   "name": "scriptorium",
   "productName": "Scriptorium",
   "private": true,
-  "version": "0.8.1",
+  "version": "0.9.0",
   "description": "An email client staged as a medieval writing desk.",
   "author": "Scriptorium",
   "homepage": "https://scriptorium.invalid/",
