@@ -333,6 +333,70 @@ function pigeon(rand) {
   return svf(y, 'hp', 150);
 }
 
+/** Water moving: a cloud of bubbles, each a short sine that rises in pitch as it closes. `rate(t)` is bubbles per second. */
+function bubbles(rand, seconds, { rate, fLo, fHi, amp = () => 1 }) {
+  const y = buf(seconds);
+  let t = 0;
+  for (;;) {
+    t += -Math.log(1 - rand()) / Math.max(rate(t), 1e-3);
+    if (t >= seconds) break;
+    const f0 = Math.exp(rand.range(Math.log(fLo(t)), Math.log(fHi(t))));
+    const tau = rand.range(0.006, 0.022) * (900 / f0) ** 0.5; // a large bubble rings longer
+    const rise = rand.range(1.15, 1.7);
+    const b = buf(tau * 6);
+    const a = amp(t) * (0.25 + 0.75 * rand() ** 2);
+    let ph = 0;
+    for (let i = 0; i < b.length; i++) {
+      const u = i / SR;
+      ph += TAU * f0 * rise ** Math.min(1, u / (tau * 3)) / SR;
+      b[i] = a * Math.sin(ph) * ad(0.0015, tau)(u);
+    }
+    add(y, b, t);
+  }
+  return y;
+}
+
+/** Glazed stoneware meeting wood: the desk's low answer under a short clay ring. `ring` is longer for an empty cup. */
+function cupHit(rand, { f = 200, ring = 0.018, bright = 1 }) {
+  const y = woodHit(rand, { f, tau: 0.035, click: 0.5, bright: 2400 });
+  return add(y, modal(ring * 8, [[1840, ring, 1], [3130, ring * 0.7, 0.6], [4780, ring * 0.45, 0.3], [6900, ring * 0.3, 0.12]], rand), 0, 0.16 * bright);
+}
+
+function cupSpill(rand) {
+  // the cup goes over: the tea leaves it in one slosh, the cup lands on its side and rocks once, and the tea
+  // runs out over the page in a thinning trickle
+  const y = buf(2.1);
+  const slosh = svf(pink(Math.round(0.7 * SR), rand), 'bp', (t) => 280 + 620 * Math.exp(-t / 0.16), 1.1);
+  add(y, shape(slosh, swell(0.1, 0.7)), 0.16, 2.2);
+  add(y, bubbles(rand, 1.7, { rate: (t) => 8 + 110 * Math.exp(-t / 0.3), fLo: () => 380, fHi: (t) => 1500 + 1400 * Math.min(1, t), amp: (t) => 0.35 + 0.65 * Math.exp(-t / 0.5) }), 0.2, 0.34);
+  const run = svf(white(Math.round(1.5 * SR), rand), 'bp', (t) => 2600 + 1500 * t, 0.7);
+  add(y, shape(run, swell(0.3, 1.5)), 0.28, 0.03);
+  add(y, cupHit(rand, { f: 215, ring: 0.03 }), 0.37, 0.85); // it lands 380 ms in, as the cup does on the desk
+  add(y, cupHit(rand, { f: 240, ring: 0.024 }), 0.54, 0.3);
+  return inRoom(svf(svf(y, 'lp', 7500), 'hp', 110), 0.25);
+}
+
+function cupSet(rand) {
+  // the cup is stood up again, empty, and filled: the pitch of the pour climbs as the cup fills
+  const y = buf(1.6);
+  add(y, cupHit(rand, { f: 190, ring: 0.045 }), 0.3, 0.9);
+  const fill = (t) => Math.min(1, Math.max(0, t / 0.7));
+  const pour = svf(pink(Math.round(0.8 * SR), rand), 'bp', (t) => 500 + 900 * fill(t), 1.4);
+  add(y, shape(pour, swell(0.12, 0.8)), 0.52, 1.1);
+  add(y, bubbles(rand, 0.8, { rate: (t) => 90 * swell(0.15, 0.8)(t) + 4, fLo: (t) => 420 + 500 * fill(t), fHi: (t) => 900 + 1500 * fill(t), amp: (t) => swell(0.12, 0.8)(t) }), 0.52, 0.3);
+  add(y, bubbles(rand, 0.25, { rate: () => 9, fLo: () => 1300, fHi: () => 2100 }), 1.3, 0.12); // the last drops
+  return inRoom(svf(y, 'lp', 7000), 0.25);
+}
+
+function cupRock(rand) {
+  // refused: the cup rocks on its foot and comes down twice, and the tea in it laps once
+  const y = buf(0.6);
+  add(y, cupHit(rand, { f: 300, ring: 0.012, bright: 0.7 }), 0.22, 1);
+  add(y, cupHit(rand, { f: 320, ring: 0.01, bright: 0.6 }), 0.44, 0.5);
+  add(y, bubbles(rand, 0.3, { rate: () => 14, fLo: () => 500, fHi: () => 1100 }), 0.08, 0.1);
+  return inRoom(y, 0.25);
+}
+
 export const effects = [
   ['seal-stamp', -21, 11, sealStamp],
   ['seal-rock', -30, 12, sealRock],
@@ -360,4 +424,7 @@ export const effects = [
   ['leaflet', -30, 87, leaflet],
   ['candle-end', -27, 88, candleEnd],
   ['pigeon', -26, 89, pigeon],
+  ['cup-spill', -24, 91, cupSpill],
+  ['cup-set', -27, 92, cupSet],
+  ['cup-rock', -31, 93, cupRock],
 ];
