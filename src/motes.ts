@@ -1,5 +1,5 @@
-// The small things in the air over the desk: heat and dust at the lamp, always, and something of its own
-// from each desk object while it is hot. All of it is specks in the one particle pool. With reduced motion
+// The small things in the air over the desk: heat and dust at the lamp and steam over the cup, always, and
+// something of its own from each desk object while it is hot. All of it is specks in the one particle pool. With reduced motion
 // there are none.
 import * as THREE from 'three';
 import type { DeskObjectId } from './objects';
@@ -16,6 +16,8 @@ export interface MotesEnv {
   readonly particles: Particles;
   readonly reducedMotion: () => boolean;
   readonly candleLit: () => boolean;
+  /** Tea stands in the cup: steam rises from it. */
+  readonly cupFull: () => boolean;
 }
 
 type Triple = [number, number, number];
@@ -35,6 +37,7 @@ const SMOKE = [color(0.34, 0.3, 0.27), color(0.2, 0.18, 0.17)] as const;
 const WAX_RED = [color(1, 0.22, 0.1), color(0.8, 0.08, 0.03)] as const;
 const GOLD = [color(1, 0.78, 0.4), color(1, 0.5, 0.15)] as const;
 const PAPER = [color(1, 0.92, 0.74), color(1, 0.8, 0.55)] as const;
+const STEAM = [color(0.95, 0.88, 0.76), color(0.6, 0.54, 0.48)] as const;
 
 /** A random point in the box, from `low` to `high` of its height (0 the base, 1 the top). */
 const inBox = (box: THREE.Box3, low: number, high: number): Triple => [
@@ -90,7 +93,23 @@ const spark = (at: Triple, now: number): Speck => ({
   style: 'glow',
 });
 
-export function createMotes({ stage, particles, reducedMotion, candleLit }: MotesEnv): Motes {
+/** A curl of steam: faint, slow, and wider as it rises. */
+const steam = (at: Triple, now: number): Speck => ({
+  at,
+  velocity: [rand(-0.004, 0.004), rand(0.025, 0.045), rand(-0.004, 0.004)],
+  born: now,
+  life: rand(1.6, 2.6),
+  size: [rand(0.008, 0.012), rand(0.024, 0.034)],
+  color: STEAM[0],
+  colorEnd: STEAM[1],
+  alpha: 0.07,
+  lift: 0.015,
+  drag: 0.7,
+  wobble: 0.007,
+  style: 'glow',
+});
+
+export function createMotes({ stage, particles, reducedMotion, candleLit, cupFull }: MotesEnv): Motes {
   const { model } = stage;
   const world = (root: THREE.Object3D, name: string) => need(root, name).getWorldPosition(new THREE.Vector3());
   const near = (p: THREE.Vector3, spread: number, up = 0): Triple => [p.x + rand(-spread, spread), p.y + up, p.z + rand(-spread, spread)];
@@ -143,6 +162,12 @@ export function createMotes({ stage, particles, reducedMotion, candleLit }: Mote
   const pileBox = new THREE.Box3();
   const embers = world(model.brazier, 'embers');
   const candleFlame = need(model.candle, 'light');
+  const cupBox = box(model.cup);
+  const teaAt = world(model.cup, 'steam');
+  const poolAt = world(model.cup, 'spill');
+  // the cup: steam off the tea while there is tea, and a breath of it off the page when it is spilt
+  const cup: readonly Source[] = [{ rate: 3, burst: 0, speck: (now) => steam(near(teaAt, 0.012), now) }];
+  const pool: Source = { rate: 0, burst: 6, speck: (now) => steam(near(poolAt, 0.03, 0.004), now) };
   const flameAt = new THREE.Vector3();
 
   const hover: Record<DeskObjectId, () => readonly Source[]> = {
@@ -183,12 +208,19 @@ export function createMotes({ stage, particles, reducedMotion, candleLit }: Mote
       { rate: 5, burst: 6, speck: (now) => dust(inBox(cofferBox, 0.85, 1.05), now, GOLD, 0.4) },
       { rate: 1.5, burst: 1, speck: (now) => glint(inBox(cofferBox, 0.3, 1), now, GOLD) },
     ],
+    // more steam, and the glaze catches the light; a spilt cup has neither tea nor steam
+    cup: () => [
+      ...(cupFull() ? [{ rate: 7, burst: 5, speck: (now: number) => steam(near(teaAt, 0.012), now) }] : []),
+      { rate: 3, burst: 3, speck: (now) => glint(inBox(cupBox, 0.2, 1), now, GOLD) },
+    ],
     brazier: () => [{ rate: 9, burst: 6, speck: (now) => spark(near(embers, 0.03), now) }],
   };
 
   /** Each running source with the fraction of a speck it is owed. */
   const running = (sources: readonly Source[]) => sources.map((source) => ({ source, owed: 0 }));
   const lampRunning = running(lamp);
+  const cupRunning = running(cup);
+  let wasFull = true;
   /** The hot object, and whether the candle burned when it became hot: a lit candle gives other specks. */
   let hotKey = '';
   let hotRunning: ReturnType<typeof running> = [];
@@ -207,13 +239,17 @@ export function createMotes({ stage, particles, reducedMotion, candleLit }: Mote
         hotRunning = [];
         return;
       }
-      const key = hot === 'candle' ? `candle ${candleLit()}` : (hot ?? '');
+      const full = cupFull();
+      if (wasFull && !full) for (let i = 0; i < pool.burst; i++) particles.emit(pool.speck(now));
+      wasFull = full;
+      const key = hot === 'candle' ? `candle ${candleLit()}` : hot === 'cup' ? `cup ${full}` : (hot ?? '');
       if (key !== hotKey) {
         hotKey = key;
         hotRunning = hot ? running(hover[hot]()) : [];
         for (const { source } of hotRunning) for (let i = 0; i < source.burst; i++) particles.emit(source.speck(now));
       }
       send(lampRunning, dt, now);
+      if (full) send(cupRunning, dt, now);
       send(hotRunning, dt, now);
     },
   };

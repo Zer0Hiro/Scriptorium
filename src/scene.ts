@@ -3,6 +3,7 @@ import type { PileKind } from './courier';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS3DRenderer } from 'three/addons/renderers/CSS3DRenderer.js';
 import { ease } from './ease';
+import { createGlows, type Glow } from './glows';
 
 const BACKGROUND = 0x050302;
 const QUILL_LAYER = 1;
@@ -22,6 +23,7 @@ const LAYOUT = {
   coffer: [0.3, 0, -0.05, -8],
   brazier: [-0.262, 0, -0.225],
   candle: [0.335, 0, 0.068],
+  cup: [0.212, 0, -0.215, -90], // it tips toward -X, along the top edge of the page
   mat: [-0.365, 0, 0.205, 7],
   books: [-0.05, 0, -0.335, 4],
   scroll: [0.155, 0, -0.295, 22],
@@ -76,9 +78,9 @@ export interface Stage {
   readonly hoverLight: THREE.PointLight;
   /** The candle's own light and glow, at intensity and opacity 0 while it is out. */
   readonly candleLight: THREE.PointLight;
-  readonly candleGlow: THREE.Sprite;
+  readonly candleGlow: Glow;
   /** Always on, over the brazier's coals. */
-  readonly emberGlow: THREE.Sprite;
+  readonly emberGlow: Glow;
   readonly flicker: (dt: number, now: number) => void;
   readonly parallax: Parallax;
   readonly resize: () => void;
@@ -200,22 +202,12 @@ export async function loadStage(): Promise<Stage> {
   need(model.parchment, 'seal_spot').getWorldPosition(impression.position);
   scene.updateMatrixWorld(true);
 
-  const glowSprite = (at: THREE.Vector3, size: number, opacity: number, color: THREE.ColorRepresentation) => {
-    const sprite = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: glowMap,
-        color,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        toneMapped: false,
-        opacity,
-      }),
-    );
-    sprite.position.copy(at);
-    sprite.scale.setScalar(size);
-    scene.add(sprite);
-    return sprite;
-  };
+  const glow = (at: THREE.Vector3, size: number, opacity: number, color: THREE.ColorRepresentation): Glow => ({
+    position: at.clone(),
+    color: new THREE.Color(color),
+    size,
+    opacity,
+  });
   // Extra lights are always in the scene, at intensity 0 when unused, so no shader recompiles.
   const softLight = (color: number, distance: number, decay: number) => {
     const l = new THREE.PointLight(color, 0, distance, decay);
@@ -241,11 +233,14 @@ export async function loadStage(): Promise<Stage> {
   const fill = new THREE.HemisphereLight(0xffc890, 0x2a1408, 0.3);
   fill.layers.enableAll();
   scene.add(fill);
-  const glow = glowSprite(lightAnchor, 0.34, 0.6, 0xffffff);
+  const lampGlow = glow(lightAnchor, 0.34, 0.6, 0xffffff);
 
   const candleLight = softLight(0xffb870, 0.9, 1.4);
-  const candleGlow = glowSprite(candleLight.position, 0.2, 0, 0xffffff);
-  const emberGlow = glowSprite(need(model.brazier, 'embers').getWorldPosition(new THREE.Vector3()), 0.2, 0.3, 0xff6a2a);
+  const candleGlow = glow(candleLight.position, 0.2, 0, 0xffffff);
+  const emberGlow = glow(need(model.brazier, 'embers').getWorldPosition(new THREE.Vector3()), 0.2, 0.3, 0xff6a2a);
+  // one mesh for the three: a sprite each was a draw call each
+  const glows = createGlows(glowMap, [lampGlow, candleGlow, emberGlow]);
+  scene.add(glows.mesh);
   const hoverLight = softLight(0xffd9a0, 0.32, 1.5);
   // cold on purpose: a warm light is lost in the lamp's own flicker. Its 0.6 m reach keeps it off the page
   const doorLight = softLight(0xa9c0e8, 0.6, 2);
@@ -294,6 +289,7 @@ export async function loadStage(): Promise<Stage> {
   // Text sits above the WebGL canvas and the quill must sit above the text: render the quill alone
   // on a transparent background, copy it to the 2D canvas on top, then render the whole scene.
   const render = () => {
+    glows.update();
     scene.background = null;
     renderer.setClearColor(0x000000, 0);
     camera.layers.set(QUILL_LAYER);
@@ -331,7 +327,7 @@ export async function loadStage(): Promise<Stage> {
     pileSlot,
     newLetter: () => pileModel.letter.clone(),
     aboveText: (object, on) => object.traverse((o) => (on ? o.layers.enable(QUILL_LAYER) : o.layers.disable(QUILL_LAYER))),
-    ...createFlicker(light, lightAnchor, glow.material, flame),
+    ...createFlicker(light, lightAnchor, lampGlow, flame),
     parallax: createParallax(camera, restPosition),
     resize,
     render,
@@ -381,7 +377,7 @@ const DRAUGHT_LEVEL = 0.85; // the flicker held at or below this: the page must 
 function createFlicker(
   light: THREE.PointLight,
   anchor: THREE.Vector3,
-  glow: THREE.SpriteMaterial,
+  glow: Glow,
   flameMesh: THREE.Object3D,
 ): Pick<Stage, 'flicker' | 'draught' | 'calm'> {
   const flame = createFlame(0.0015);

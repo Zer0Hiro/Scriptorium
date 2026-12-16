@@ -7,6 +7,7 @@ import { checkRecipients, PAPER_MAX, parseRecipients } from './shared/address';
 import { size } from './files';
 import type { AccountSummary, Correspondent, Enclosed, Enclosure, EnclosureId, MailApi, MailError, Paper, PaperContent, PaperEvent, PaperId, Result, Thread } from './shared/ipc';
 import type { SoundName } from './sound';
+import type { Taken } from './spilling';
 import { mountUnsent } from './unsent';
 
 const WAIT_MS = 10_000;
@@ -74,7 +75,19 @@ export interface Papers {
   readonly enclose: (run: (id: PaperId) => Promise<Result<Enclosed>>) => Promise<Result<Enclosed> | null>;
   readonly unenclose: (enclosure: EnclosureId) => Promise<Result<Paper> | null>;
   readonly files: () => readonly Enclosure[];
+  /** No words and no files on the page. */
+  readonly blank: () => boolean;
+  /**
+   * The cup is spilt over the page: the letter is saved and taken off it at once, and a fresh sheet lies there.
+   * Main keeps the paper until `discard`, so a letter under the tea is still there if Scriptorium closes.
+   */
+  readonly spill: () => Taken;
   readonly dev: object;
+}
+
+/** A sheet on the page. `id` is its paper, null until it is first saved. */
+interface Leaf {
+  id: PaperId | null;
 }
 
 const people = (n: number) => (n === 1 ? '1 other' : `${n} others`);
@@ -90,14 +103,14 @@ function phraseOf(content: Pick<PaperContent, 'to' | 'cc'>): string {
 export function mountPapers(host: PapersHost): Papers {
   const { mail, heading } = host;
   const papers = new Map<PaperId, Paper>();
-  /** The paper on the page; null for a sheet not saved yet. */
-  let pageId: PaperId | null = null;
+  /** The sheet on the page. Each new sheet is a new object, so a save that ends late still names its own sheet. */
+  let leaf: Leaf = { id: null };
+  /** The sheet under the tea, until it is taken back or thrown away. */
+  let spilt: Leaf | null = null;
   let pageThread: Thread | null = null;
   let wax: Wax = { kind: 'cold' };
   let waitMs = WAIT_MS;
   let saveTimer = 0;
-  /** Counts the sheets laid on the page, so a save that ends late does not claim the next sheet. */
-  let sheet = 0;
   /** One save at a time, so a new sheet never becomes two papers. */
   let saving: Promise<PaperId | null> = Promise.resolve(null);
   /** Letters that left the page and whose news is still to come. */
@@ -127,12 +140,12 @@ export function mountPapers(host: PapersHost): Papers {
     },
     home: host.home,
   });
-  const pageFiles = (): readonly Enclosure[] => (pageId ? (papers.get(pageId)?.enclosures ?? []) : []);
+  const pageFiles = (): readonly Enclosure[] => (leaf.id ? (papers.get(leaf.id)?.enclosures ?? []) : []);
   /** No words and no files: a sheet that is no paper. */
   const blank = () => heading.isEmpty() && pageFiles().length === 0;
   const showUnsent = () => {
     host.showFiles(pageFiles());
-    const away = [...papers.values()].filter((p) => p.id !== pageId && !leaving.has(p.id));
+    const away = [...papers.values()].filter((p) => p.id !== leaf.id && p.id !== spilt?.id && !leaving.has(p.id));
     away.sort((a, b) => b.changed.localeCompare(a.changed));
     unsent.show(away);
   };
@@ -150,33 +163,32 @@ export function mountPapers(host: PapersHost): Papers {
     const account = host.account();
     const c = content();
     const empty = !keep && blank();
-    const on = sheet;
+    const on = leaf;
     saving = saving.then(async () => {
       if (!account) return null;
       if (empty) {
-        if (pageId) {
-          const id = pageId;
-          pageId = null;
+        if (on.id) {
+          const id = on.id;
+          on.id = null;
           papers.delete(id);
           await mail.discardPaper(id);
         }
         return null;
       }
-      const result = await mail.savePaper({ id: pageId, account: account.id, content: c });
+      const result = await mail.savePaper({ id: on.id, account: account.id, content: c });
       if (!result.ok) {
         console.warn(`The letter was not saved: ${result.error.kind}`);
-        return pageId;
+        return on.id;
       }
       papers.set(result.value.id, result.value);
-      if (sheet === on) pageId = result.value.id;
+      on.id = result.value.id;
       return result.value.id;
     });
     return saving;
   };
 
   const clearPage = () => {
-    sheet++;
-    pageId = null;
+    leaf = { id: null };
     pageThread = null;
     heading.set({ to: '', cc: '', subject: '', text: '' });
     host.showFiles([]);
@@ -184,13 +196,17 @@ export function mountPapers(host: PapersHost): Papers {
 
   /** Puts a paper on the page, the letter there saved and set aside first. */
   const putOnPage = (paper: Paper, focus: FieldName | null) => {
-    sheet++;
-    pageId = paper.id;
+    leaf = { id: paper.id };
     pageThread = paper.content.thread;
     heading.set(paper.content);
     showUnsent();
     host.showDraft();
     if (focus) heading.focus(focus);
+  };
+
+  /** After a script edit of the sheet: the caret goes back to the body, unless the focus is elsewhere. */
+  const refocus = () => {
+    if (host.onDraft() && heading.has(document.activeElement)) heading.focus('body');
   };
 
   const setAside = (): boolean => {
@@ -202,7 +218,7 @@ export function mountPapers(host: PapersHost): Papers {
 
   function openPaper(id: PaperId) {
     const paper = papers.get(id);
-    if (!paper || id === pageId) return;
+    if (!paper || id === leaf.id) return;
     if (wax.kind === 'warm') return; // the warm letter stays until it leaves or is taken back
     setAside();
     host.play('sheet');
@@ -343,7 +359,7 @@ export function mountPapers(host: PapersHost): Papers {
       leaving.delete(paper.id);
       if (s.error.kind === 'sign-in-expired') host.expired(s.error);
       const wentToOthers = partial.delete(paper.id);
-      if (!wentToOthers && wax.kind === 'cold' && pageId === null && blank()) {
+      if (!wentToOthers && wax.kind === 'cold' && leaf.id === null && blank()) {
         putOnPage(paper, faultField(s.error, paper.content));
         host.say(s.error.sentence, HELD_MS, s.error.detail);
       } else host.say(wentToOthers ? s.error.sentence : `${s.error.sentence} It is under Unsent.`, HELD_MS, s.error.detail);
@@ -372,7 +388,6 @@ export function mountPapers(host: PapersHost): Papers {
     lay: (c, focus) => {
       if (wax.kind === 'warm') takeBack(true);
       if (setAside()) host.say('Your unfinished letter is set aside under Unsent.');
-      sheet++;
       pageThread = c.thread;
       heading.set(c);
       host.showDraft();
@@ -387,13 +402,13 @@ export function mountPapers(host: PapersHost): Papers {
       const first = list
         .filter((p) => p.status.kind === 'draft' || (p.status.kind === 'returned' && p.status.error.kind === 'not-sent'))
         .sort((a, b) => b.changed.localeCompare(a.changed))[0];
-      if (first && blank() && pageId === null) {
-        pageId = first.id;
+      if (first && blank() && leaf.id === null) {
+        leaf = { id: first.id };
         pageThread = first.content.thread;
         heading.set(first.content);
       }
       showUnsent();
-      if (first?.status.kind === 'returned' && pageId === first.id) return { text: first.status.error.sentence, hold: HELD_MS };
+      if (first?.status.kind === 'returned' && leaf.id === first.id) return { text: first.status.error.sentence, hold: HELD_MS };
       const waiting = list.filter((p) => p.status.kind === 'waiting').length;
       if (waiting > 0) return { text: waiting === 1 ? '1 letter is still waiting to go.' : `${waiting} letters are still waiting to go.` };
       return null;
@@ -401,6 +416,7 @@ export function mountPapers(host: PapersHost): Papers {
     forgetAccount: () => {
       takeBack(false);
       papers.clear();
+      spilt = null;
       clearPage();
       showUnsent();
     },
@@ -416,7 +432,7 @@ export function mountPapers(host: PapersHost): Papers {
     },
     unenclose: async (enclosure) => {
       if (wax.kind === 'warm') takeBack(true);
-      const id = pageId;
+      const id = leaf.id;
       if (!id) return null;
       const result = await mail.unenclose(id, enclosure);
       if (result.ok) papers.set(id, result.value);
@@ -424,10 +440,47 @@ export function mountPapers(host: PapersHost): Papers {
       return result;
     },
     files: pageFiles,
+    blank,
+    spill: () => {
+      if (wax.kind === 'warm') takeBack(false);
+      const wet = leaf;
+      const c = content();
+      const saved = persist(); // with the words of the last second
+      spilt = wet;
+      clearPage();
+      showUnsent();
+      void saved.then(showUnsent);
+      refocus();
+      return {
+        restore: () => {
+          if (spilt !== wet) return; // the account was removed meanwhile
+          if (wax.kind === 'warm') takeBack(false);
+          if (!setAside()) void persist(); // what was begun on the fresh sheet goes under Unsent; an emptied one is thrown away
+          spilt = null;
+          leaf = wet;
+          pageThread = c.thread;
+          heading.set(c);
+          host.showDraft();
+          refocus();
+          showUnsent();
+          void saving.then(showUnsent);
+        },
+        discard: () => {
+          if (spilt !== wet) return;
+          spilt = null;
+          void saved.then(async () => {
+            if (!wet.id) return;
+            papers.delete(wet.id);
+            await mail.discardPaper(wet.id);
+            showUnsent();
+          });
+        },
+      };
+    },
     dev: {
       list: () => mail.papers(),
       get page() {
-        return pageId;
+        return leaf.id;
       },
       get sealed() {
         return wax.kind === 'warm' ? wax.leavesAt : null;

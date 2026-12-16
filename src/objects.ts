@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { approach, easeInOut } from './ease';
+import { createStain } from './stain';
 import { createFlame, need, type Stage } from './scene';
 import type { Carry } from './carry';
 import type { Ceremony } from './delivery';
 import type { SoundName } from './sound';
 
-export type DeskObjectId = 'seal' | 'letters' | 'candle' | 'coffer' | 'brazier';
+export type DeskObjectId = 'seal' | 'letters' | 'candle' | 'coffer' | 'cup' | 'brazier';
 
 export interface DeskObject {
   readonly id: DeskObjectId;
@@ -60,11 +61,33 @@ export interface BoxControl {
   readonly activate: () => { readonly said: string | null; readonly opened: boolean };
 }
 
+/**
+ * What pressing the cup does, decided by whoever holds the draft, who also says it. `rock`: refused, something
+ * else than the draft is on the page. `spill`: the tea runs. `settle`: this press ended the wait and the cup is
+ * set right. `ignore`: a double click.
+ */
+export interface CupAnswer {
+  readonly kind: 'rock' | 'spill' | 'settle' | 'ignore';
+}
+
+export interface CupControl {
+  readonly label: () => string;
+  readonly press: () => CupAnswer;
+}
+
+export interface CupObject extends DeskObject {
+  /** The cup is set right and filled, and the page dries: the wait ended, or the letter was taken back. */
+  readonly settle: (now: number) => void;
+  /** Whether tea stands in it: steam rises only then. */
+  readonly full: () => boolean;
+}
+
 export interface DeskObjects {
   readonly seal: Seal;
   readonly letters: DeskObject;
   readonly candle: Candle;
   readonly coffer: DeskObject;
+  readonly cup: CupObject;
   readonly brazier: DeskObject;
 }
 
@@ -84,6 +107,8 @@ interface Env {
   readonly carry: Carry;
   /** The candle's length the user chose, read when it is lit. */
   readonly candleMinutes: () => number;
+  /** The cup as the draft sees it. */
+  readonly cup: CupControl;
   /** The quiet time ended, burnt down or snuffed: the courier thinks again. */
   readonly quietEnded: () => void;
 }
@@ -146,6 +171,7 @@ export function createDeskObjects(env: Env): DeskObjects {
     letters: createLetters(env),
     candle: createCandle(env),
     coffer: createCoffer(env),
+    cup: createCup(env),
     brazier: createBrazier(env),
   };
 }
@@ -434,8 +460,8 @@ function createBrazier(env: Env): DeskObject {
       const f = Math.max(flareAmount(now), carried.flare);
       const c = carried.level;
       embers.emissiveIntensity = breath + (COALS_RAISED - breath) * c + 1.5 * f;
-      glow.scale.setScalar(0.2 + 0.06 * c + 0.1 * f);
-      glow.material.opacity = 0.3 + 0.15 * c + 0.3 * f;
+      glow.size = 0.2 + 0.06 * c + 0.1 * f;
+      glow.opacity = 0.3 + 0.15 * c + 0.3 * f;
     },
     skip: () => {
       flare = REST;
@@ -548,7 +574,7 @@ function createCandle(env: Env): Candle {
       shown = approach(shown, burn.kind === 'lit' ? 1 : 0, CANDLE_FADE_PER_S * dt);
       if (shown === 0) {
         candleLight.intensity = 0;
-        candleGlow.visible = false;
+        candleGlow.opacity = 0;
         return;
       }
       flame.update(dt, now);
@@ -558,12 +584,117 @@ function createCandle(env: Env): Candle {
       candleGlow.position.copy(candleLight.position);
       candleLight.position.add(flame.offset);
       candleLight.intensity = CANDLE_INTENSITY * level * shown;
-      candleGlow.visible = true;
-      candleGlow.material.opacity = CANDLE_GLOW * level * shown;
+      candleGlow.opacity = CANDLE_GLOW * level * shown;
       flameMesh.scale.y = 1 + 0.3 * (level - 0.9);
     },
     skip: () => {
       shown = burn.kind === 'lit' ? 1 : 0;
     },
+  };
+}
+
+const CUP_TIP_MS = 380;
+const CUP_BOUNCE_MS = 260;
+const CUP_ROCK_MS = 450;
+/** The tea starts to run when the cup is this far over, and takes this long to cross the page. */
+const TEA_RUNS_AT_MS = 200;
+const TEA_RUN_MS = 1700;
+const CUP_RISE_MS = 320;
+/** Set right, the cup is filled again from here, over this long. */
+const REFILL_AT_MS = 550;
+const REFILL_MS = 700;
+const REFILL_FROM = 0.03; // metres under its level, where the filling starts
+const PAGE_DRIES_MS = 1400;
+/** The tea's surface is hidden once the cup leans this far. */
+const TEA_LEAVES_AT = deg(25);
+
+/**
+ * tipping: it falls and the tea runs, ending in lying. rising: it is set right and filled while the page
+ * dries, ending in upright. `still`: with reduced motion the cup does not travel, and only the stain fades.
+ */
+type CupPose =
+  | { readonly kind: 'upright' }
+  | { readonly kind: 'rocking'; readonly startedAt: number }
+  | { readonly kind: 'tipping'; readonly startedAt: number }
+  | { readonly kind: 'lying' }
+  | { readonly kind: 'rising'; readonly startedAt: number; readonly still: boolean };
+
+function createCup(env: Env): CupObject {
+  const root = env.stage.model.cup;
+  const vessel = need(root, 'cup_vessel');
+  const tea = need(root, 'cup_tea');
+  const teaLevel = tea.position.y;
+  env.stage.scene.updateMatrixWorld(true);
+  const page = env.stage.textArea.getWorldPosition(new THREE.Vector3());
+  const stain = createStain(need(env.stage.model.parchment, 'parchment_sheet') as THREE.Mesh, need(root, 'spill').getWorldPosition(new THREE.Vector3()), page);
+
+  let pose: CupPose = { kind: 'upright' };
+
+  /** The cup `angle` over, with tea at `filled` (0 none, 1 full), and the page as wet as told. */
+  const show = (angle: number, filled: number, ran: number, wet: number) => {
+    vessel.rotation.x = angle;
+    tea.visible = filled > 0 && angle < TEA_LEAVES_AT;
+    tea.position.y = teaLevel - REFILL_FROM * (1 - filled);
+    stain.set(ran, wet);
+  };
+  const rest = () => (pose.kind === 'lying' ? show(deg(90), 0, 1, 1) : show(0, 1, 0, 0));
+  const skip = () => {
+    if (pose.kind === 'tipping') pose = { kind: 'lying' };
+    else if (pose.kind !== 'lying') pose = { kind: 'upright' };
+    rest();
+  };
+
+  return {
+    id: 'cup',
+    root,
+    label: env.cup.label,
+    full: () => pose.kind === 'upright' || pose.kind === 'rocking',
+    activate: (now) => {
+      // whoever holds the draft says what happened, and holds the sentence through the wait
+      const answer = env.cup.press();
+      if (answer.kind === 'ignore') return '';
+      skip();
+      if (answer.kind === 'rock') {
+        if (!env.reducedMotion()) pose = { kind: 'rocking', startedAt: now };
+        sfx(env, root, 'cup-rock');
+      } else if (answer.kind === 'spill') {
+        pose = env.reducedMotion() ? { kind: 'lying' } : { kind: 'tipping', startedAt: now };
+        sfx(env, root, 'cup-spill');
+        rest();
+      } else {
+        pose = { kind: 'rising', startedAt: now, still: env.reducedMotion() };
+        sfx(env, root, 'cup-set');
+      }
+      return '';
+    },
+    settle: (now) => {
+      if (pose.kind !== 'lying' && pose.kind !== 'tipping') return;
+      pose = { kind: 'rising', startedAt: now, still: env.reducedMotion() };
+      sfx(env, root, 'cup-set');
+    },
+    update: (_dt, now) => {
+      if (pose.kind === 'upright' || pose.kind === 'lying') return;
+      const ms = now - pose.startedAt;
+      if (pose.kind === 'rocking') {
+        const t = ms / CUP_ROCK_MS;
+        if (t >= 1) skip();
+        else show(deg(9) * Math.abs(Math.sin(2 * Math.PI * t)) * (1 - t), 1, 0, 0);
+      } else if (pose.kind === 'tipping') {
+        const ran = Math.min(1, Math.max(0, (ms - TEA_RUNS_AT_MS) / TEA_RUN_MS));
+        // it falls faster and faster, lands, and rocks once on its belly
+        const fall = Math.min(1, ms / CUP_TIP_MS);
+        const u = (ms - CUP_TIP_MS) / CUP_BOUNCE_MS;
+        const bounce = u > 0 && u < 1 ? deg(7) * Math.sin(Math.PI * u) * (1 - u) : 0;
+        if (ran >= 1) skip();
+        else show(deg(90) * fall * fall - bounce, 1, 1 - (1 - ran) ** 3, 1);
+      } else {
+        const up = pose.still ? 1 : easeInOut(Math.min(1, ms / CUP_RISE_MS));
+        const filled = pose.still ? 1 : Math.min(1, Math.max(0, (ms - REFILL_AT_MS) / REFILL_MS));
+        const wet = 1 - Math.min(1, ms / PAGE_DRIES_MS);
+        if (wet <= 0 && filled >= 1) skip();
+        else show(deg(90) * (1 - up), filled, 1, wet);
+      }
+    },
+    skip,
   };
 }

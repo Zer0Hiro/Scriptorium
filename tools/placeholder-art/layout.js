@@ -14,6 +14,7 @@ export const LAYOUT = [
   { name: 'coffer', pos: [0.3, 0, -0.05], rotY: -8 },
   { name: 'brazier', pos: [-0.262, 0, -0.225] },
   { name: 'candle', pos: [0.335, 0, 0.068] },
+  { name: 'cup', pos: [0.212, 0, -0.215], rotY: -90 }, // it tips toward -X, along the top edge of the page
   // clutter
   { name: 'mat', pos: [-0.365, 0, 0.205], rotY: 7 },
   { name: 'books', pos: [-0.05, 0, -0.335], rotY: 4 },
@@ -31,4 +32,4 @@ export const LETTERS = {
   ],
   rise: 0.0042,
 };
-export const INTERACTIVE = ['seal', 'letters', 'candle', 'coffer', 'brazier']; // focus order after the editor
+export const INTERACTIVE = ['seal', 'letters', 'candle', 'coffer', 'cup', 'brazier']; // focus order after the editor

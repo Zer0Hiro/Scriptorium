@@ -14,6 +14,7 @@ import type { BoxControl, LetterPile, Sealer } from './objects';
 import type { Page } from './page';
 import { mountEnclosing } from './enclosing';
 import { mountPapers, type Papers } from './papers';
+import type { Spillable } from './spilling';
 import { answer, type Answer } from './reply';
 import { mountFiles } from './files';
 import { mountPictures } from './pictures';
@@ -86,6 +87,8 @@ export interface Mail {
   readonly sealer: Sealer;
   /** The paper on the page, when there is a bridge: edits, Escape and saving go through it. */
   readonly papers: Papers | null;
+  /** The draft as the cup sees it: what a spill would meet, and taking the letter off the page. */
+  readonly spillable: Spillable;
   /** The address line of the letter of introduction, when there is a bridge. */
   readonly addressLine: HTMLElement | null;
   /** New letters on their way from the door. */
@@ -151,6 +154,16 @@ export function mountMail(env: MailEnv): Mail {
       boxes: { kept: stub('Coffer: keep a letter', 'Nothing to keep yet.'), burned: stub('Brazier: burn a letter', 'Nothing to burn yet.') },
       sealer,
       papers: null,
+      // nothing is saved here: the letter under the tea is kept in memory alone
+      spillable: {
+        state: () => (env.heading.isEmpty() ? 'blank' : 'written'),
+        take: () => {
+          const written = env.heading.content();
+          env.heading.set({ to: '', cc: '', subject: '', text: '' });
+          env.breakSeal();
+          return { restore: () => env.heading.set(written), discard: () => undefined };
+        },
+      },
       addressLine: null,
       arrivals,
       courier: null,
@@ -660,6 +673,10 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     boxes: keeping.boxes,
     sealer: { press: papers.press, warm: papers.warm },
     papers,
+    spillable: {
+      state: () => (env.page.view() !== 'draft' ? 'away' : papers.blank() ? 'blank' : 'written'),
+      take: papers.spill,
+    },
     addressLine: sheet.addressLine,
     arrivals,
     courier: { line: arrivals.line, call: () => void refresh(true) },

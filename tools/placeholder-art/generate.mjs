@@ -4,7 +4,8 @@
 // 2. preview.html loads those files back and is screenshotted: preview.png (the desk at rest) and
 //    preview-active.png (every interactive object in its active state), and preview-knock.png (a letter
 //    on its way in under the door light), preview-sorts.png (letters, leaflets and a ribboned letter in the
-//    pile) and preview-keep.png (a letter in the open coffer and one leaning on the brazier).
+//    pile), preview-keep.png (a letter in the open coffer and one leaning on the brazier) and preview-spill.png (the
+//    cup on its side and the tea run over the page).
 // Options: --only=a,b rebuilds a subset; --no-build skips step 1; --shot=name:query:WxH adds or
 // replaces a screenshot (preview-name.png); --gpu uses the real GPU, e.g. --gpu --shot=bench:bench=200. Needs `chromium` on PATH, or CHROMIUM=/path/to/binary.
 import { spawn } from 'node:child_process';
@@ -26,7 +27,7 @@ const only = opt('only');
 // --gpu renders on the machine's real GPU (for ?bench timings); the default is software GL, which runs anywhere
 const gpuFlags = args.includes('--gpu') ? (process.env.GPU_FLAGS || '--use-angle=vulkan --enable-features=Vulkan --ignore-gpu-blocklist').split(' ') : ['--enable-unsafe-swiftshader'];
 let shots = [['', '', '1920x1080'], ['active', 'state=active', '1920x1080'], ['knock', 'bare&door=1.6&arrive=0.45', '1920x1080'],
-  ['sorts', 'bare&pile=lflfr', '1920x1080'], ['keep', 'bare&keep&burn&pile=ll', '1920x1080']];
+  ['sorts', 'bare&pile=lflfr', '1920x1080'], ['keep', 'bare&keep&burn&pile=ll', '1920x1080'], ['spill', 'bare&spill', '1920x1080']];
 const custom = args.filter((a) => a.startsWith('--shot=')).map((a) => a.slice(7).split(':'));
 if (custom.length) shots = custom.map(([name, query = '', size = '1920x1080']) => [name, query, size]);
 

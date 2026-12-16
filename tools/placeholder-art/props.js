@@ -1,6 +1,6 @@
 // The desk objects that replace menus: seal (send), seal impression, coffer (archive), brazier
-// (delete), candle (focus timer), letter (inbox), with the ribboned letter and the leaflet that share
-// the pile. Each has named moving parts for the app.
+// (delete), candle (focus timer), cup (spill the draft), letter (inbox), with the ribboned letter and
+// the leaflet that share the pile. Each has named moving parts for the app.
 import * as THREE from 'three';
 import {
   rand, R, pick, reseed, clamp, smooth, mix, noise, fbm, canvas, texture, pixels, dab, strokes, blob, surface, woodSurface, bandsORM,
@@ -204,16 +204,55 @@ export function candle() {
   for (const [an, y, len] of [[0.6, Hh - 0.02, 0.016], [2.4, Hh - 0.034, 0.026], [4.3, Hh - 0.012, 0.01], [5.4, Hh - 0.05, 0.02]]) { // runs of wax
     wax.push(at(scaled(ball(0.0028, TALLOW, 8, 8), 1, len / 0.0056, 1), Math.cos(an) * 0.0118, y, Math.sin(an) * 0.0118));
   }
+  wax.push(at(cyl(0.0007, 0.0008, 0.009, 6, 0x120a06), 0, Hh - 0.0015, 0)); // the wick: part of the wax mesh, to save a draw call
   const waxMesh = merged('candle_wax', wax, std('candle_wax', { vertexColors: true, roughness: 0.48, metalness: 0 }));
   waxMesh.position.y = CANDLE.socket;
   waxMesh.userData = { height: Hh };
 
   const flame = flameMesh('candle_flame', 'candle_flame', 0.028);
   flame.position.y = 0.005;
-  const wick = mesh('candle_wick', at(cyl(0.0007, 0.0008, 0.009, 6, 0x120a06), 0, 0.0015, 0), std('candle_wick', { vertexColors: true, roughness: 0.9, metalness: 0 }));
-  const top = group('candle_top', wick, flame, anchor('light', 0, 0.019, 0));
+  const top = group('candle_top', flame, anchor('light', 0, 0.019, 0));
   top.position.y = CANDLE.socket + Hh - 0.003;
   return group('candle', holder, waxMesh, top);
+}
+
+// ---------------------------------------------------------------- cup (spill the draft)
+// A handleless stoneware beaker of herb tea: honey glaze over buff clay, bare at the foot. Origin: centre
+// of the foot, on the desk; it tips toward +Z. `cup_vessel` is the part that tips: its own origin is on
+// the desk under the near side of the belly, so rotation.x = angle tips it toward +Z and 90 degrees lays
+// it on its side. `cup_tea` is the surface of the tea, hidden once it has run out. Anchor `steam` is the
+// middle of that surface; anchor `spill` is where the mouth meets the desk when the cup lies.
+export const CUP = { belly: 0.0318, height: 0.0605, tea: 0.05 };
+export function cup() {
+  reseed('cup');
+  const [c, g] = canvas(256, 256); // u around, v up the profile
+  pixels(g, (x, y) => {
+    const n = fbm(x * 0.02, y * 0.02, 4, 131), sp = fbm(x * 0.5, y * 0.5, 2, 132);
+    const run = fbm(x * 0.09, y * 0.012, 3, 133); // glaze that ran down the wall
+    let t = 0.74 + 0.42 * n + 0.3 * (run - 0.5);
+    if (sp > 0.72) t *= 0.72; // iron speckle
+    return [clamp(t * 236, 0, 255), clamp(t * 222, 0, 255), clamp(t * 196, 0, 255)];
+  });
+  strokes(g, 120, 256, 256, { len: [16, 60], width: [4, 11], angle: Math.PI / 2, spread: 0.25, palette: ['255,236,190', '40,22,10', '150,96,40'], alpha: [0.04, 0.1] });
+  const GLAZE = 0xb97a30, CLAY = 0xa88c68, INSIDE = 0x7a5226, TEA = 0x6a3a10;
+  const profile = [
+    [0, 0, 0.5], [0.022, 0, 0.5], [0.0245, 0.002, 0.8], [0.0245, 0.006, 1], [0.027, 0.012, 0.85], [0.031, 0.026, 1.05], [CUP.belly, 0.036, 1.12],
+    [0.0305, 0.046, 1], [0.0296, 0.052, 0.8], [0.0302, 0.054, 1.15], [0.0298, 0.0585, 1.3], [0.0288, CUP.height, 1.45],
+    [0.027, 0.0595, 1], [0.0268, 0.05, 0.55], [0.0275, 0.03, 0.4], [0.024, 0.012, 0.32], [0, 0.009, 0.3],
+  ];
+  const body = lathe(profile, 40, 0xffffff);
+  const col = body.attributes.color, hues = [CLAY, GLAZE, INSIDE].map((h) => new THREE.Color(h));
+  for (let i = 0; i < col.count; i++) { // bare clay at the foot, glaze above it, a darker glaze inside
+    const j = i % profile.length, hue = hues[j < 5 ? 0 : j < 12 ? 1 : 2], s = col.getX(i);
+    col.setXYZ(i, hue.r * s, hue.g * s, hue.b * s);
+  }
+  const tea = lathe([[0.0267, CUP.tea, 1.5], [0.021, CUP.tea, 0.95], [0.012, CUP.tea, 0.8], [0, CUP.tea, 0.72]], 32, TEA); // lighter at the wall, where it is thin
+  const bodyMesh = mesh('cup_body', body, std('cup_glaze', { map: texture(c), vertexColors: true, roughness: 0.34, metalness: 0, side: THREE.DoubleSide }));
+  const teaMesh = mesh('cup_tea', tea, std('cup_tea', { vertexColors: true, roughness: 0.06, metalness: 0 }));
+  const vessel = group('cup_vessel', bodyMesh, teaMesh, anchor('steam', 0, CUP.tea, -CUP.belly));
+  bodyMesh.position.z = teaMesh.position.z = -CUP.belly;
+  vessel.position.z = CUP.belly;
+  return group('cup', vessel, anchor('spill', 0, 0, CUP.belly + CUP.height));
 }
 
 // ---------------------------------------------------------------- letter (inbox)

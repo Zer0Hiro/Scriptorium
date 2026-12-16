@@ -7,7 +7,7 @@
   by CSS3DRenderer and the quill posed at the caret. generate.mjs screenshots this page.
   Query: w, h (frame size) · state=active (candle lit, coffer open, seal pressed, brazier flaring,
   seal hovered) · state=hover (seal hovered only) · bench=N (time N frames; run with --gpu)
-  · exp, li, fill, env (try other light numbers) · door, arrive (step 5: the door light and letters on their way in) · pile, keep, burn (step 6: kinds in the pile, a letter in the coffer, a letter on the coals) · ltr (caret after the English line) · bare (no text, quill at rest)
+  · exp, li, fill, env (try other light numbers) · spill[=s] (step 9: the cup on its side and the tea run s of the way over the page) · door, arrive (step 5: the door light and letters on their way in) · pile, keep, burn (step 6: kinds in the pile, a letter in the coffer, a letter on the coals) · ltr (caret after the English line) · bare (no text, quill at rest)
   · cam=x,y (parallax offset, each -1..1).
 -->
 <link rel="stylesheet" href="/node_modules/@fontsource/caveat/500.css">
@@ -107,13 +107,35 @@ scene.updateMatrixWorld(true);
 // the lamp: one warm point light at the flame, with shadows, and a soft fill so shadows keep detail
 const glowMap = await textures.loadAsync('/public/textures/lamp-glow.png');
 glowMap.colorSpace = THREE.SRGBColorSpace;
+// the glows (lamp, embers, candle) are one mesh and one draw call, as in the app (src/glows.ts): a quad
+// each, turned to the camera in the vertex shader
+const glows = [];
 const glowAt = (point, size, opacity, color = 0xffffff) => {
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowMap, color, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, opacity }));
-  s.position.copy(point);
-  s.scale.setScalar(size);
-  scene.add(s);
-  return s;
+  const glow = { position: point.clone(), size, opacity, color: new THREE.Color(color) };
+  glows.push(glow);
+  return glow;
 };
+function glowMesh() {
+  const corners = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(glows.flatMap((g) => corners.flatMap(() => g.position.toArray())), 3));
+  geo.setAttribute('aCorner', new THREE.Float32BufferAttribute(glows.flatMap(() => corners.flat()), 2));
+  geo.setAttribute('aLook', new THREE.Float32BufferAttribute(glows.flatMap((g) => corners.flatMap(() => [...g.color.toArray(), g.opacity])), 4));
+  geo.setAttribute('aSize', new THREE.Float32BufferAttribute(glows.flatMap((g) => corners.map(() => g.size)), 1));
+  geo.setIndex(glows.flatMap((_, k) => [0, 1, 2, 0, 2, 3].map((i) => k * 4 + i)));
+  const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({
+    uniforms: { map: { value: glowMap } },
+    vertexShader: `attribute vec2 aCorner; attribute vec4 aLook; attribute float aSize; varying vec2 vUv; varying vec4 vLook;
+      void main() { vUv = aCorner + 0.5; vLook = aLook; vec4 mv = modelViewMatrix * vec4(position, 1.0); mv.xy += aCorner * aSize; gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `uniform sampler2D map; varying vec2 vUv; varying vec4 vLook;
+      void main() { vec4 t = texture2D(map, vUv); gl_FragColor = vec4(t.rgb * vLook.rgb, t.a * vLook.a);
+      #include <colorspace_fragment>
+      }`,
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+  }));
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+}
 const world = (root, name) => root.getObjectByName(name).getWorldPosition(new THREE.Vector3());
 const light = new THREE.PointLight(0xffc387, +(q.get('li') || 1.9), 0, 1);
 light.position.copy(world(model.lamp, 'light'));
@@ -139,6 +161,7 @@ const candleFlame = model.candle.getObjectByName('candle_flame');
 const candleLight = new THREE.PointLight(0xffb870, 0, 0.9, 1.4); // no shadows: one shadow light only
 candleLight.layers.enableAll();
 scene.add(candleLight);
+const candleGlow = glowAt(candleLight.position, 0.2, 0); // always in the mesh, dark while the candle is out
 candleFlame.visible = false;
 model['seal-impression'].visible = false;
 model['seal-impression'].position.copy(world(model.parchment, 'seal_spot'));
@@ -151,11 +174,12 @@ if (ACTIVE) {
   scene.updateMatrixWorld(true);
   candleLight.position.copy(world(model.candle, 'light'));
   candleLight.intensity = 0.3;
-  glowAt(candleLight.position, 0.2, 0.5);
+  candleGlow.position.copy(candleLight.position);
+  candleGlow.opacity = 0.5;
   model.coffer.getObjectByName('coffer_lid').rotation.x = -deg(35);
   embers.material.emissiveIntensity = 2.5;
-  emberGlow.material.opacity = 0.6;
-  emberGlow.scale.setScalar(0.3);
+  emberGlow.opacity = 0.6;
+  emberGlow.size = 0.3;
   model['seal-impression'].visible = true;
 }
 if (HOVER) {
@@ -216,9 +240,33 @@ if (q.has('burn')) {
   shadows(one);
   model.brazier.add(one);
   embers.material.emissiveIntensity = 1.6;
-  emberGlow.material.opacity = 0.45;
-  emberGlow.scale.setScalar(0.26);
+  emberGlow.opacity = 0.45;
+  emberGlow.size = 0.26;
 }
+
+// step 9, the cup (see "Step 9 spec"): the tea is painted into the parchment's own material by src/stain.glsl,
+// as the app does it. spill[=s] lays the cup on its side with the tea run s of the way (default 1), still wet.
+{
+  const vessel = model.cup.getObjectByName('cup_vessel');
+  const from = world(model.cup, 'spill'), run = new THREE.Vector2(-from.x, -from.z).normalize(); // toward the middle of the page
+  const spilt = q.has('spill');
+  const stain = { uStain: { value: new THREE.Vector4(from.x, from.z, run.x, run.y) }, uStainNow: { value: new THREE.Vector2(spilt ? +(q.get('spill') || 1) : 0, 1) } };
+  const glsl = await (await fetch('/src/stain.glsl')).text();
+  const page = model.parchment.getObjectByName('parchment_sheet').material;
+  page.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, stain);
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vStainAt;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvStainAt = (modelMatrix * vec4(transformed, 1.0)).xz;');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\n${glsl}`)
+      .replace('#include <map_fragment>', '#include <map_fragment>\nvec2 tea = teaStain();\nfloat teaWet = tea.x * uStainNow.y;\ndiffuseColor.rgb *= mix(vec3(1.0), vec3(0.66, 0.46, 0.24), teaWet * (0.72 + 0.28 * tea.y));')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.22, teaWet);');
+  };
+  if (spilt) {
+    vessel.rotation.x = deg(90);
+    model.cup.getObjectByName('cup_tea').visible = false;
+  }
+}
+glowMesh();
 scene.updateMatrixWorld(true);
 
 // the text layer, laid on the parchment's text_area plane

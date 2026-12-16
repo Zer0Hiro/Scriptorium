@@ -25,6 +25,7 @@ import { mountHeading } from './heading';
 import { holdCustoms } from './customs';
 import { mountSettings } from './settings';
 import { mountSuggestions } from './suggestions';
+import { mountSpilling } from './spilling';
 
 const DIP_SOUND_MS = 6000;
 const SCRATCH_PAN = 0.2;
@@ -100,8 +101,17 @@ async function boot(): Promise<void> {
   const fields = [el, ...heading.fields.filter((f) => f !== el), ...(mail.addressLine ? [mail.addressLine] : [])];
   const editor = mountEditor(pageEl, fields, stage.scene, stage.camera, stage.textArea, { stroke: quill.stroke });
 
+  const spilling = mountSpilling({
+    draft: mail.spillable,
+    strip: byId('spilt'),
+    stripButton: byId('spilt-back') as HTMLButtonElement,
+    say,
+    settle: () => objects.cup.settle(performance.now()),
+    home: page.home,
+  });
   const objects = createDeskObjects({
     stage,
+    cup: spilling,
     sealer: mail.sealer,
     reducedMotion: () => reduced.matches,
     say,
@@ -114,7 +124,7 @@ async function boot(): Promise<void> {
     quietEnded: mail.arrivals.quietEnded,
   });
   const desk = mountDesk(stage, objects, pageEl, group, say, page.home);
-  const motes = createMotes({ stage, particles, reducedMotion: () => reduced.matches, candleLit: () => objects.candle.pressed?.() ?? false });
+  const motes = createMotes({ stage, particles, reducedMotion: () => reduced.matches, candleLit: () => objects.candle.pressed?.() ?? false, cupFull: objects.cup.full });
   const settings = mountSettings(byId('settings'), { customs, home: page.home, courier: mail.courier });
   mail.arrivals.onChange(settings.refresh);
   mountSoundbar(byId('sound'), sound, page.home, say);
@@ -152,9 +162,21 @@ async function boot(): Promise<void> {
     // while the wax is warm, Escape in the draft, on the seal or on nothing takes the letter back
     const at = e.target instanceof HTMLElement ? e.target : null;
     const onSeal = at?.classList.contains('desk-object') && at.textContent?.startsWith('Seal');
-    if (at === document.body || onSeal || heading.has(at)) {
-      if (mail.papers?.escape()) e.preventDefault();
+    const onCup = at?.classList.contains('desk-object') && at.textContent?.startsWith('Cup');
+    if (at === document.body || onSeal || onCup || heading.has(at)) {
+      // a warm seal first: it is the later of the two
+      if (mail.papers?.escape() || spilling.takeBack()) e.preventDefault();
     }
+  });
+  // Z takes a letter back from under the tea, where Z is not a letter to write: outside every field, or as
+  // Ctrl+Z in the draft, whose own undo has nothing to undo on a fresh sheet
+  addEventListener('keydown', (e) => {
+    if (e.code !== 'KeyZ' || e.altKey || e.shiftKey || !spilling.waiting()) return;
+    const at = e.target instanceof HTMLElement ? e.target : null;
+    const typing = at !== null && (at.isContentEditable || at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement);
+    const undo = (e.ctrlKey || e.metaKey) && heading.has(at) && mail.spillable.state() === 'blank';
+    if ((typing || e.ctrlKey || e.metaKey) && !undo) return;
+    if (spilling.takeBack()) e.preventDefault();
   });
   addEventListener('resize', () => {
     stage.resize();
@@ -227,6 +249,7 @@ async function boot(): Promise<void> {
           objects,
           lightCandle: (seconds: number) => objects.candle.light(seconds * 1000),
         },
+        cup: spilling.dev,
       },
     });
   }

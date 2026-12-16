@@ -350,11 +350,23 @@ body.pointing {
   color: #fbe9d0;
 }
 
-#held[hidden] {
+#held[hidden],
+#spilt[hidden] {
   display: none;
 }
 
-#held-back {
+/* the cup's strip: where the coffer's and the brazier's is, one row up, so the two never cover each other */
+#spilt {
+  position: fixed;
+  left: 50%;
+  bottom: calc(max(60px, calc(var(--status-height, 0px) + 32px)) + 78px);
+  transform: translateX(-50%);
+  font: 500 15px/1.35 system-ui, sans-serif;
+  color: #fbe9d0;
+}
+
+#held-back,
+#spilt-back {
   font: inherit;
   color: inherit;
   background: rgb(20 11 5 / 0.82);
@@ -365,7 +377,8 @@ body.pointing {
   cursor: pointer;
 }
 
-#held-back:focus-visible {
+#held-back:focus-visible,
+#spilt-back:focus-visible {
   outline: 2px solid #ffd9a0;
 }
 

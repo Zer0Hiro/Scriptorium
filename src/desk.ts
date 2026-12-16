@@ -3,8 +3,8 @@ import { approach } from './ease';
 import type { Stage } from './scene';
 import type { DeskObject, DeskObjectId, DeskObjects } from './objects';
 
-/** Tab order after the editor: most used first, the destructive one last. */
-const ORDER: readonly DeskObjectId[] = ['seal', 'letters', 'candle', 'coffer', 'brazier'];
+/** Tab order after the editor: most used first, the two that destroy last, and the brazier, which alone touches the server, after the cup. */
+const ORDER: readonly DeskObjectId[] = ['seal', 'letters', 'candle', 'coffer', 'cup', 'brazier'];
 
 const RISE = 0.004;
 const RISE_PER_S = RISE / 0.12;
@@ -105,7 +105,7 @@ export function mountDesk(
     for (const s of slots) s.object.skip();
   };
 
-  // picking: one ray against the five objects, never the clutter; the page wins over them
+  // picking: one ray against the desk objects, never the clutter; the page wins over them
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
   const roots = slots.map((s) => s.object.root);
