@@ -6,11 +6,19 @@ import {
   rand, R, pick, reseed, clamp, smooth, mix, noise, fbm, canvas, texture, resized, blurred, pixels, readPixels, dab, dabs, strokes,
   blob, normalMap, surface, mesh, group, anchor, tint, lathe, at, merged, cyl, torus, ball, std, flameMesh, uvRect,
 } from './lib.js';
+import { LAYOUT } from './layout.js';
 
 // ---------------------------------------------------------------- desk
 // Six worn oak boards with real gaps between them. Origin: on the top surface, under the centre
 // of the parchment. The top runs x -0.85..0.85, z -0.38..0.47. The texture covers x -0.68..0.68
 // and mirrors beyond that, which only an ultrawide window ever shows.
+// What each thing covers of the desk, for the contact shadows painted into the desk: [width along its own X,
+// depth along its own Z, how dark, round]. Metres. Things that move or barely touch the desk have none.
+const FOOTPRINTS = {
+  parchment: [0.32, 0.42, 0.55], lamp: [0.096, 0.096, 0.9, true], inkwell: [0.09, 0.09, 0.9, true], coffer: [0.15, 0.095, 0.9],
+  brazier: [0.1, 0.1, 0.75, true], candle: [0.094, 0.094, 0.9, true], cup: [0.05, 0.05, 0.85, true], seal: [0.11, 0.06, 0.8],
+  mat: [0.27, 0.33, 0.5], books: [0.24, 0.17, 0.9], scroll: [0.19, 0.034, 0.75], papers: [0.19, 0.25, 0.45],
+};
 export function desk() {
   reseed('desk');
   const D = 0.85, T = 0.05, Z0 = -0.38, GAP = 0.003, TEXW = 1.36;
@@ -151,14 +159,35 @@ export function desk() {
       { lw: R(0.6, 1.4), col: `rgba(214,176,130,${R(0.1, 0.3)})`, hgt: 'rgba(0,0,0,0.25)' });
   }
 
-  // ORM: occlusion unused (white), roughness in green, metalness (none) in blue
-  const [co, og] = canvas(1024, 512);
-  const rsrc = readPixels(resized(cr, 1024, 512).getContext('2d'));
-  pixels(og, (x, y) => [255, rsrc[(y * 1024 + x) * 4], 0]);
+  // Contact shadows: where a thing stands, the desk sees less of the room. Painted as occlusion for this layout,
+  // so it darkens only the fill and the room's light, never the lamp's own. It costs no draw call and no texture.
+  const OW = 1024, OH = 512, OX = (m) => (m / TEXW + 0.5) * OW, OY = (zz) => ((zz - Z0) / D) * OH, OM = OW / TEXW;
+  const [cs, sg] = canvas(OW, OH);
+  sg.fillStyle = '#fff';
+  sg.fillRect(0, 0, OW, OH);
+  for (const { name, pos, rotY = 0 } of LAYOUT) {
+    const foot = FOOTPRINTS[name];
+    if (!foot) continue;
+    const [fw, fd, dark, round] = foot, grow = 0.006;
+    sg.save();
+    sg.translate(OX(pos[0]), OY(pos[2]));
+    sg.rotate(-rotY * Math.PI / 180);
+    sg.fillStyle = `rgba(0,0,0,${dark})`;
+    sg.beginPath();
+    if (round) sg.ellipse(0, 0, (fw / 2 + grow) * OM, (fd / 2 + grow) * OM, 0, 0, Math.PI * 2);
+    else sg.rect(-(fw / 2 + grow) * OM, -(fd / 2 + grow) * OM, (fw + grow * 2) * OM, (fd + grow * 2) * OM);
+    sg.fill();
+    sg.restore();
+  }
+  const occl = readPixels(blurred(cs, 0.011 * OM).getContext('2d'));
+  // ORM: occlusion in red, roughness in green, metalness (none) in blue
+  const [co, og] = canvas(OW, OH);
+  const rsrc = readPixels(resized(cr, OW, OH).getContext('2d'));
+  pixels(og, (x, y) => [occl[(y * OW + x) * 4], rsrc[(y * OW + x) * 4], 0]);
   const orm = texture(co, { srgb: false, mirror: true });
   const wood = std('desk_wood', {
     map: texture(ca, { mirror: true }), normalMap: texture(normalMap(ch, 3.4), { srgb: false, mirror: true }),
-    roughnessMap: orm, metalnessMap: orm, roughness: 1, metalness: 1, normalScale: new THREE.Vector2(1, 1),
+    roughnessMap: orm, metalnessMap: orm, aoMap: orm, roughness: 1, metalness: 1, normalScale: new THREE.Vector2(1, 1),
   });
 
   // boards: a chamfered section pushed along X, the texture projected straight down
@@ -418,7 +447,7 @@ export function lamp() {
   const handle = uvRect(at(torus(0.0135, 0.0027, 0xc89044, 26, 8), 0.0455, 0.088, 0), side).rotateY(KNOB + Math.PI * 0.85);
   const metal = std('lamp_bronze', { map: texture(cmap), vertexColors: true, roughness: 0.42, metalness: 0.35,
     emissive: 0xffffff, emissiveIntensity: 0.3, emissiveMap: texture(cem) });
-  const flame = flameMesh('flame', 'lamp_flame', 0.04);
+  const flame = flameMesh('flame', 'lamp_flame', 0.046);
   flame.position.y = LAMP.wickTip;
   return group('lamp', merged('lamp_metal', [body, burner, wick, stem, knob, handle], metal), flame, anchor('light', 0, LAMP.light, 0));
 }

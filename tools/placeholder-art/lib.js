@@ -279,12 +279,12 @@ export const std = (name, opts) => new THREE.MeshStandardMaterial({ name, ...opt
 export function flameMesh(name, materialName, h = 0.04) {
   const [c, g] = canvas(8, 64);
   const gr = g.createLinearGradient(0, 64, 0, 0); // v=0 (base) is the bottom row
-  gr.addColorStop(0, '#5a2a18');
-  gr.addColorStop(0.1, '#c8601c');
-  gr.addColorStop(0.3, '#ffc35a');
-  gr.addColorStop(0.55, '#fff3cc');
-  gr.addColorStop(0.82, '#ffcf70');
-  gr.addColorStop(1, '#ff9a30');
+  gr.addColorStop(0, '#6a2a14');
+  gr.addColorStop(0.1, '#d8621a');
+  gr.addColorStop(0.3, '#ffb648');
+  gr.addColorStop(0.55, '#ffe6a8');
+  gr.addColorStop(0.8, '#ffba56');
+  gr.addColorStop(1, '#ff8226');
   g.fillStyle = gr;
   g.fillRect(0, 0, 8, 64);
   const k = h / 0.047;
