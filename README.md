@@ -8,11 +8,19 @@ A for-fun email client that looks like a medieval writing desk. You write your m
 
 It is a fan project inspired by the painting above. Its artist is not credited because they are unknown.
 
-The desk in the app is original art made to match the painting's mood: one lamp, deep shadows, warm orange and red.
+The desk in the app is original art in the style of a gouache picture book. An oil lamp lights it from the left, and the moon shines in through a rainy window on the right.
 
-![The desk: lamp, parchment, quill, letter pile, coffer, brazier, candle and seal](tools/placeholder-art/preview-active.png)
+![Writing a letter: the quill on the parchment, with the lamp, brazier, letters, coffer, tea, candle and seal around it](docs/writing.jpg)
 
-The art scripts in `tools/` render this picture. The models are procedural placeholders.
+Pictures in a letter are printed on the parchment in sepia. A click shows one in its own colours.
+
+![Reading a letter with a picture of a valley, with the reading tabs down the left side of the page](docs/reading.jpg)
+
+A deleted letter burns to ash on the brazier.
+
+![The list of letters, with a letter burning on the brazier](docs/burning.jpg)
+
+These are screenshots of the app with its test inbox. Scripts in `tools/` build the models and textures.
 
 ## The desk
 
@@ -23,8 +31,9 @@ The objects on the desk stand in for the menus.
 - **Coffer.** Archives the open letter.
 - **Brazier.** Burns the open letter, which moves it to the trash folder.
 - **Candle.** A focus timer. The courier delivers no mail while it burns.
+- **Cup of tea.** Spills over the letter you are writing and throws it away. You have 8 seconds to take it back.
 
-Mail comes with a knock at the door, in a few rounds a day. Newsletters slide under the door as leaflets.
+Mail comes with a knock at the door. The courier comes every half minute, or a few times a day if you choose that in the settings. Newsletters slide under the door as leaflets.
 
 Scriptorium talks to any IMAP and SMTP server. Gmail signs in through the browser or with an app password. Microsoft accounts do not work yet. You can type in English, Russian and Hebrew.
 
@@ -71,4 +80,4 @@ npm run dist         # pacman package, AppImage and deb, in release/
 
 ## Licence
 
-Scriptorium is under the MIT licence: see `LICENSE`. The painting in `docs/` is not covered by it. `tools/licenses.mjs` collects third-party licences into `build/THIRD-PARTY-LICENSES.txt` when a package is built. The scripts in `tools/` generate all of the app's art and audio. The painting belongs to its unknown artist.
+Scriptorium is under the MIT licence: see `LICENSE`. The painting, `docs/inspiration.png`, is not covered by it. `tools/licenses.mjs` collects third-party licences into `build/THIRD-PARTY-LICENSES.txt` when a package is built. The scripts in `tools/` generate all of the app's art and audio. The painting belongs to its unknown artist.
