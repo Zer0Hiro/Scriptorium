@@ -1,7 +1,9 @@
 // The files of the letter being written: the heading's Files line, the Enclose button, a drop on the
 // window, a pasted file, and the sentences for what was enclosed and what was left out. Main holds the bytes; the page gets names.
-import type { Say } from './desk';
+import type { Say } from './slips';
 import { size } from './files';
+import { spokenName, nameElement } from './names';
+import { button, dress, el } from './parts';
 import type { Papers } from './papers';
 import { ENCLOSURES_MAX } from './shared/address';
 import type { AccountId, Enclosed, Enclosure, LeftOut, LetterRef, MailApi, RequestId, Result } from './shared/ipc';
@@ -32,24 +34,25 @@ const count = (n: number) => (n === 1 ? '1 file' : `${n} files`);
 
 /** The sentence for one file that was not enclosed. `carried` is what the letter holds without it. */
 function leftSentence(left: LeftOut, carried: number): string {
+  const name = spokenName(left.name);
   switch (left.why) {
     case 'too-large':
       return left.bytes === undefined
-        ? `${left.name} does not fit. A letter carries 20 MB of files at most.`
-        : `${left.name} does not fit. A letter carries 20 MB of files at most, and this one would carry ${size(carried + left.bytes)}.`;
+        ? `${name} does not fit. A letter carries 20 MB of files at most.`
+        : `${name} does not fit. A letter carries 20 MB of files at most, and this one would carry ${size(carried + left.bytes)}.`;
     case 'too-many':
       return `A letter carries ${ENCLOSURES_MAX.files} files at most.`;
     case 'not-a-file':
-      return `${left.name} is not a file. A folder cannot be enclosed.`;
+      return `${name} is not a file. A folder cannot be enclosed.`;
     case 'unreadable':
-      return `Scriptorium could not read ${left.name}.`;
+      return `Scriptorium could not read ${name}.`;
   }
 }
 
 /** "Enclosed report.pdf. X does not fit... and 2 more" */
 export function enclosedSentence(added: readonly Enclosure[], left: readonly LeftOut[], carried: number): string {
   const parts: string[] = [];
-  if (added.length === 1) parts.push(`Enclosed ${added[0]!.name}.`);
+  if (added.length === 1) parts.push(`Enclosed ${spokenName(added[0]!.name)}.`);
   else if (added.length > 1) parts.push(`Enclosed ${count(added.length)}.`);
   const first = left[0];
   if (first) {
@@ -60,9 +63,10 @@ export function enclosedSentence(added: readonly Enclosure[], left: readonly Lef
 }
 
 export function mountEnclosing(host: EnclosingHost): Enclosing {
-  const line = document.getElementById('files-line')!;
+  const tag = document.getElementById('files-tag')!;
   const list = document.getElementById('files')!;
-  const button = document.getElementById('enclose')!;
+  const enclose = document.getElementById('enclose') as HTMLButtonElement;
+  dress(enclose, 'Enclose', 'clip');
 
   /** The request of a forward's fetch, and how many files it brings. */
   let fetching: { request: RequestId; n: number } | null = null;
@@ -73,36 +77,19 @@ export function mountEnclosing(host: EnclosingHost): Enclosing {
     const focused = list.contains(document.activeElement) ? [...list.querySelectorAll('button')].indexOf(document.activeElement as HTMLButtonElement) : -1;
     list.replaceChildren(
       ...files.map((f) => {
-        const li = document.createElement('li');
-        const name = document.createElement('bdi');
-        name.textContent = f.name;
-        const off = document.createElement('button');
-        off.type = 'button';
-        off.textContent = 'off';
+        const off = button('off', '', () => void takeOff(f), 'close');
         off.setAttribute('aria-label', `Take ${f.name} off the letter`);
-        off.addEventListener('click', () => void takeOff(f));
-        li.append(name, ` (${size(f.bytes)})`, off);
-        return li;
+        return el('li', 'chip', nameElement(f.name), el('small', '', size(f.bytes)), off);
       }),
     );
-    if (files.length >= 2) {
-      const total = document.createElement('li');
-      total.className = 'total';
-      total.textContent = `${size(files.reduce((n, f) => n + f.bytes, 0))} of 20 MB`;
-      list.append(total);
-    }
+    // with two files or more, what they come to together stands under the line's name
+    const total = files.length < 2 ? '' : size(files.reduce((n, f) => n + f.bytes, 0));
+    tag.replaceChildren('Files', ...(total ? [' ', el('small', '', total)] : []));
+    tag.title = total ? `${total} of 20 MB` : '';
     if (fetching) {
-      const row = document.createElement('li');
-      const stop = document.createElement('button');
-      stop.type = 'button';
-      stop.textContent = 'Stop';
-      stop.addEventListener('click', () => {
-        if (fetching) void host.mail.cancel(fetching.request);
-      });
-      row.append(`Fetching ${count(fetching.n)}.`, stop);
-      list.append(row);
+      const { request, n } = fetching;
+      list.append(el('li', 'fetching', `Fetching ${count(n)}.`, button('ink', 'Stop', () => void host.mail.cancel(request))));
     }
-    line.hidden = files.length === 0 && !fetching;
     // the focus stays on a row's "off" when the list is redrawn, or moves to the body when the last goes
     const buttons = [...list.querySelectorAll('button')];
     if (focused >= 0) (buttons[Math.min(focused, buttons.length - 1)] ?? document.getElementById('editor'))?.focus();
@@ -254,10 +241,10 @@ export function mountEnclosing(host: EnclosingHost): Enclosing {
       return;
     }
     host.play('letter-pick');
-    host.say(`Took ${file.name} off the letter.`);
+    host.say(`Took ${spokenName(file.name)} off the letter.`);
   };
 
-  button.addEventListener('click', () => {
+  enclose.addEventListener('click', () => {
     const papers = host.papers();
     const before = papers.files();
     void papers.enclose((id) => host.mail.chooseEnclosures(id)).then((result) => report(result, before));

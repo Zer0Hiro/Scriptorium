@@ -1,6 +1,9 @@
 // The files of a letter that is read: one row each, saved with one click into the Downloads folder.
 // Main names the file and decides whether it may be opened. The page only asks, by part number.
 import { key } from './courier';
+import { icon, type IconName } from './icons';
+import { nameElement, spokenName, withSpokenName } from './names';
+import { button, el } from './parts';
 import type { Attachment, LetterSummary, MailError, RequestId, Result, Saved } from './shared/ipc';
 import type { SoundName } from './sound';
 
@@ -22,7 +25,7 @@ export interface FilesHost {
 }
 
 export interface Files {
-  /** The section after the body: a row per file and "Save all". Null when the letter has no file. */
+  /** The section under the letter's header: a row per file and "Save all". Null when the letter has no file. */
   readonly section: (letter: LetterSummary, attachments: readonly Attachment[]) => HTMLElement | null;
   readonly row: (letter: LetterSummary, part: string) => FileRow;
   readonly save: (letter: LetterSummary, part: string, name: string) => Promise<void>;
@@ -42,22 +45,11 @@ export function size(bytes: number): string {
   return `${(bytes / 1_000_000).toFixed(1)} MB`;
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', ...children: (Node | string)[]) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  node.append(...children);
-  return node;
-}
-const bdi = (text: string) => {
-  const b = el('bdi');
-  b.textContent = text;
-  return b;
-};
-const button = (text: string, run: () => void) => {
-  const b = el('button', '', text);
-  b.type = 'button';
-  b.addEventListener('click', run);
-  return b;
+/** A file's tag: its icon, its name over a line of small print, and what can be done with it. */
+const tagOf = (picture: IconName, name: string, note: string, ...acts: HTMLElement[]): Node[] => {
+  const parts: Node[] = [icon(picture), el('span', 'named', nameElement(name), el('small', '', note))];
+  if (acts.length > 0) parts.push(el('span', 'acts', ...acts));
+  return parts;
 };
 
 export function mountFiles(host: FilesHost): Files {
@@ -70,7 +62,7 @@ export function mountFiles(host: FilesHost): Files {
   };
   const row = (letter: LetterSummary, part: string): FileRow => rows.get(rowKey(letter, part)) ?? { kind: 'idle' };
   const savedWords = (saved: Saved, asked: string) =>
-    saved.name === asked ? `Saved in ${saved.folder}.` : `Saved in ${saved.folder} as ${saved.name}.`;
+    saved.name === asked ? `Saved in ${saved.folder}.` : `Saved in ${saved.folder} as ${spokenName(saved.name)}.`;
 
   /** Starts a save and resolves when it has ended. The row changes at once; nothing waits on it but "Save all". */
   async function save(letter: LetterSummary, part: string, name: string) {
@@ -87,47 +79,44 @@ export function mountFiles(host: FilesHost): Files {
     }
     if (!result.ok) {
       set(k, { kind: 'failed', error: result.error });
-      host.say(result.error.sentence);
+      host.say(withSpokenName(result.error.sentence, name));
       host.failed();
       return;
     }
     const saved = result.value;
     set(k, { kind: 'saved', saved });
-    const where = saved.name === name ? `Saved ${name} in ${saved.folder}.` : `Saved ${name} in ${saved.folder} as ${saved.name}.`;
+    const said = spokenName(name);
+    const where = saved.name === name ? `Saved ${said} in ${saved.folder}.` : `Saved ${said} in ${saved.folder} as ${spokenName(saved.name)}.`;
     host.say(saved.program ? `${where} ${PROGRAM}` : where);
   }
 
-  const afterOpening = (result: Result<null>) => {
+  const afterOpening = (saved: Saved) => (result: Result<null>) => {
     if (result.ok) return;
-    host.say(result.error.sentence);
+    host.say(withSpokenName(result.error.sentence, saved.name));
     host.failed();
   };
 
-  /** The row's own elements for its state. */
-  function rowContent(letter: LetterSummary, file: Attachment): (Node | string)[] {
+  /** The tag's own elements for its state. An idle tag is one button, so all of it can be pressed. */
+  function rowContent(letter: LetterSummary, file: Attachment): Node[] {
     const state = row(letter, file.part);
     switch (state.kind) {
       case 'idle': {
-        const b = el('button', 'file', bdi(file.name), ` (${size(file.bytes)})`);
-        b.type = 'button';
+        const b = button('save', '', () => void save(letter, file.part, file.name));
+        b.replaceChildren(...tagOf('file', file.name, size(file.bytes), el('span', 'act', icon('save'), 'Save')));
         b.setAttribute('aria-label', `Save ${file.name}, ${size(file.bytes)}`);
-        b.addEventListener('click', () => void save(letter, file.part, file.name));
         return [b];
       }
       case 'saving':
-        return [el('span', 'file', 'Saving ', bdi(file.name), '.'), ' ', button('Stop', () => host.cancel(state.request))];
+        return tagOf('file', file.name, 'Saving.', button('act', 'Stop', () => host.cancel(state.request)));
       case 'saved': {
         const { saved } = state;
-        const name = el('span', 'file', bdi(saved.name));
-        const show = button('Show in folder', () => void host.show(saved).then(afterOpening));
-        if (saved.program) return [name, ` ${PROGRAM} `, show];
-        const parts: (Node | string)[] = [name, ` ${savedWords(saved, file.name)} `];
-        if (saved.opens) parts.push(button('Open', () => void host.open(saved).then(afterOpening)), ' ');
-        parts.push(show);
-        return parts;
+        const show = button('act', 'Show in folder', () => void host.show(saved).then(afterOpening(saved)));
+        if (saved.program) return tagOf('warn', saved.name, PROGRAM, show);
+        const open = button('act', 'Open', () => void host.open(saved).then(afterOpening(saved)));
+        return tagOf('check', saved.name, `Saved in ${saved.folder}`, ...(saved.opens ? [open] : []), show);
       }
       case 'failed':
-        return [el('span', 'file', bdi(file.name)), ' ', el('span', 'error', state.error.sentence), ' ', button('Try again', () => void save(letter, file.part, file.name))];
+        return tagOf('warn', file.name, withSpokenName(state.error.sentence, file.name), button('act', 'Try again', () => void save(letter, file.part, file.name)));
     }
   }
 
@@ -140,13 +129,13 @@ export function mountFiles(host: FilesHost): Files {
       list.append(li);
       return { li, file, state: '' };
     });
-    const all = button(`Save all ${attachments.length}`, () => {
+    const all = button('ink', `Save all ${attachments.length}`, () => {
       void (async () => {
         for (const file of attachments) if (row(letter, file.part).kind === 'idle') await save(letter, file.part, file.name);
       })();
-    });
-    all.hidden = attachments.length < 2;
-    const place = el('section', 'files', el('p', 'aside', 'With this letter:'), list, all);
+    }, 'save');
+    all.hidden = attachments.length < 3; // two tags are two presses
+    const place = el('section', 'files', list, all);
     place.setAttribute('aria-label', 'Files with this letter');
 
     const render = () => {
@@ -157,6 +146,7 @@ export function mountFiles(host: FilesHost): Files {
         item.state = signature;
         // a row that held the focus gives it to its first button, so the keyboard stays on it
         const hadFocus = item.li.contains(document.activeElement);
+        item.li.className = `file-tag ${state.kind}${state.kind === 'failed' || (state.kind === 'saved' && state.saved.program) ? ' wide' : ''}`;
         item.li.replaceChildren(...rowContent(letter, item.file));
         if (hadFocus) item.li.querySelector<HTMLElement>('button')?.focus();
       }

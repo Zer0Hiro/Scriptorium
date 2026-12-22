@@ -1,6 +1,6 @@
 // The paper on the page, its saving, and the seal's wait. Main keeps the papers; this keeps which
 // one is on the page and what the seal is doing to it.
-import type { Say } from './desk';
+import type { Say, Slips } from './slips';
 import type { Heading, FieldName } from './heading';
 import type { SealAnswer } from './objects';
 import { checkRecipients, PAPER_MAX, parseRecipients } from './shared/address';
@@ -40,6 +40,7 @@ export interface PapersHost {
   readonly expired: (error: MailError) => void;
   readonly breakSeal: () => void;
   readonly say: Say;
+  readonly slips: Slips;
   readonly play: (name: SoundName, pan?: number) => void;
   readonly failed: () => void;
   readonly reducedMotion: () => boolean;
@@ -239,7 +240,7 @@ export function mountPapers(host: PapersHost): Papers {
     const { sealed, timer } = wax;
     clearTimeout(timer);
     wax = { kind: 'cold' };
-    heading.holdStrip(false);
+    host.slips.hide('seal');
     host.breakSeal();
     void sealed.then((id) => id && mail.takeBack(id).then((r) => r.ok && papers.set(id, r.value)));
     if (sentence) host.say('The seal is broken. The letter was not sent.');
@@ -250,7 +251,7 @@ export function mountPapers(host: PapersHost): Papers {
     const { sealed, timer } = wax;
     clearTimeout(timer);
     wax = { kind: 'cold' };
-    heading.holdStrip(false);
+    host.slips.hide('seal');
     host.breakSeal();
     void sealed.then(async (id) => {
       if (!id) return;
@@ -314,7 +315,7 @@ export function mountPapers(host: PapersHost): Papers {
       if (wax.kind === 'warm') {
         clearTimeout(wax.timer);
         wax = { kind: 'cold' };
-        heading.holdStrip(false);
+        host.slips.hide('seal');
         host.breakSeal();
       }
       host.say(result.error.sentence);
@@ -322,12 +323,17 @@ export function mountPapers(host: PapersHost): Papers {
       return null;
     });
     wax = { kind: 'warm', pressedAt: performance.now(), leavesAt, timer: window.setTimeout(leave, waitMs), sealed };
-    heading.holdStrip(true);
     const seconds = Math.round(waitMs / 1000);
-    const sentence =
-      `Sealed for ${phraseOf(c)}. It leaves in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}. Escape takes it back.` +
-      (c.subject.trim() ? '' : ' It has no subject.') +
-      (files.length === 0 ? '' : ` It carries ${files.length === 1 ? '1 file' : `${files.length} files`}, ${size(files.reduce((n, f) => n + f.bytes, 0))}.`);
+    const carried = files.length === 0 ? '' : `It carries ${files.length === 1 ? '1 file' : `${files.length} files`}, ${size(files.reduce((n, f) => n + f.bytes, 0))}. `;
+    const sentence = host.slips.show('seal', {
+      title: `Sealed for ${phraseOf(c)}.`,
+      rest: `${c.subject.trim() ? '' : 'It has no subject. '}${carried}It leaves in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}.`,
+      how: 'Escape takes it back.',
+      cap: 'Esc',
+      action: 'Take it back',
+      takeBack: () => takeBack(true),
+      detail: heading.readAs(),
+    });
     host.say(sentence, true);
     return { kind: 'stamp', sentence, warmUntil: leavesAt };
   };

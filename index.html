@@ -13,8 +13,7 @@
           <div class="line">
             <span class="tag" id="to-tag">To</span>
             <div id="to" class="field" contenteditable="plaintext-only" role="textbox" aria-labelledby="to-tag" spellcheck="false" inputmode="email" autocapitalize="off" aria-autocomplete="list" aria-controls="suggestions"></div>
-            <button type="button" id="add-cc">Cc</button>
-            <button type="button" id="enclose" aria-label="Enclose a file">Enclose</button>
+            <button type="button" id="add-cc" class="ink">Cc</button>
           </div>
           <div class="line" id="cc-line" hidden>
             <span class="tag" id="cc-tag">Cc</span>
@@ -24,9 +23,10 @@
             <span class="tag" id="subject-tag">Subject</span>
             <div id="subject" class="field" contenteditable="plaintext-only" role="textbox" aria-labelledby="subject-tag" spellcheck="true"></div>
           </div>
-          <div class="line" id="files-line" hidden>
+          <div class="line">
             <span class="tag" id="files-tag">Files</span>
             <ul id="files" aria-labelledby="files-tag"></ul>
+            <button type="button" id="enclose" class="ink" aria-label="Enclose a file"></button>
           </div>
         </div>
         <div
@@ -51,17 +51,12 @@
       <div id="sound" role="group" aria-label="Sound"></div>
     </div>
     <div id="recipients" hidden>
-      <p id="recipients-line"></p>
-      <button type="button" id="take-back" hidden>Take it back</button>
       <ul id="suggestions" role="listbox" aria-label="Suggestions" hidden></ul>
+      <p id="recipients-line"></p>
     </div>
-    <div id="held" hidden>
-      <button type="button" id="held-back"></button>
+    <div id="slips">
+      <p id="status" class="slip" role="status" aria-live="polite"></p>
     </div>
-    <div id="spilt" hidden>
-      <button type="button" id="spilt-back">Take it back</button>
-    </div>
-    <p id="status" role="status" aria-live="polite"></p>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

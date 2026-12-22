@@ -1,5 +1,5 @@
 // The heading on the parchment: To, Cc and Subject, three one-line fields the quill writes in, and
-// the strip under the page that repeats in plain type who the letter is for.
+// the card beside the address line that repeats in plain type who the letter is for.
 // The fields are never edited by script while the user writes in them: that would break undo and IME.
 import { parseRecipients, formatRecipient } from './shared/address';
 import type { PaperContent } from './shared/ipc';
@@ -16,15 +16,17 @@ export interface Heading {
   readonly set: (content: Omit<PaperContent, 'thread'>) => void;
   readonly isEmpty: () => boolean;
   readonly focus: (field: FieldName) => void;
-  /** Shows the strip through the seal's wait, with "Take it back"; false lets it follow the focus again. */
-  readonly holdStrip: (held: boolean) => void;
+  /** What Scriptorium read on the To and Cc lines, in one sentence. */
+  readonly readAs: () => string;
+  /** The address line being written in, while one has the focus. */
+  readonly addressField: () => HTMLElement | null;
   /** Whether focus is in a field of the heading or the body. */
   readonly has: (node: Node | null) => boolean;
 }
 
 const oneLine = (text: string) => text.replace(/[\r\n\t]+/g, ' ');
 
-export function mountHeading(takeBack: () => void): Heading {
+export function mountHeading(): Heading {
   const byId = (id: string) => document.getElementById(id)!;
   const to = byId('to');
   const cc = byId('cc');
@@ -34,9 +36,7 @@ export function mountHeading(takeBack: () => void): Heading {
   const addCc = byId('add-cc');
   const strip = byId('recipients');
   const line = byId('recipients-line');
-  const takeBackButton = byId('take-back');
   const fields = [to, cc, subject, body];
-  let held = false;
 
   const shownFields = () => fields.filter((f) => f !== cc || !ccLine.hidden);
   const showCc = (shown: boolean) => {
@@ -54,14 +54,15 @@ export function mountHeading(takeBack: () => void): Heading {
     sel?.addRange(range);
   };
 
-  // ---- the strip: what parseRecipients read, a bad token marked by more than colour
+  // ---- the card: what parseRecipients read, a bad token marked by more than colour
   const renderStrip = () => {
-    line.replaceChildren();
+    line.replaceChildren('Read as: ');
+    const lead = line.childNodes.length;
     const part = (label: string, text: string) => {
       const tokens = parseRecipients(oneLine(text));
       if (tokens.length === 0) return;
-      if (line.childNodes.length > 0) line.append(' ');
-      line.append(`${label}: `);
+      if (line.childNodes.length > lead) line.append(' ');
+      if (label === 'Cc') line.append('Cc: ');
       tokens.forEach((t, i) => {
         if (i > 0) line.append(', ');
         if (t.ok) line.append(formatRecipient(t.value));
@@ -76,12 +77,11 @@ export function mountHeading(takeBack: () => void): Heading {
     };
     part('To', to.textContent ?? '');
     part('Cc', cc.textContent ?? '');
-    if (line.childNodes.length === 0) line.textContent = 'To: nobody yet.';
+    if (line.childNodes.length === lead) line.append('nobody yet.');
   };
+  const addressField = () => [to, cc].find((f) => f === document.activeElement) ?? null;
   const updateStrip = () => {
-    const inAddress = document.activeElement === to || document.activeElement === cc;
-    strip.hidden = !(held || inAddress);
-    takeBackButton.hidden = !held;
+    strip.hidden = addressField() === null;
     if (!strip.hidden) renderStrip();
   };
 
@@ -90,7 +90,6 @@ export function mountHeading(takeBack: () => void): Heading {
     f.addEventListener('blur', () => setTimeout(updateStrip, 0));
     f.addEventListener('input', updateStrip);
   }
-  takeBackButton.addEventListener('click', takeBack);
 
   // ---- moving between the fields: Enter in beforeinput, so the Enter that confirms an IME candidate stays
   for (const f of [to, cc, subject]) {
@@ -170,10 +169,12 @@ export function mountHeading(takeBack: () => void): Heading {
         caretToEnd(body, true);
       } else caretToEnd(el);
     },
-    holdStrip: (h) => {
-      held = h;
-      updateStrip();
+    readAs: () => {
+      const names = (text: string | null) => parseRecipients(oneLine(text ?? '')).flatMap((t) => (t.ok ? [formatRecipient(t.value)] : []));
+      const copies = names(cc.textContent);
+      return `To: ${names(to.textContent).join(', ')}.${copies.length > 0 ? ` Cc: ${copies.join(', ')}.` : ''}`;
     },
+    addressField,
     has: (node) => node !== null && fields.some((f) => f.contains(node)),
   };
 }

@@ -1,0 +1,1023 @@
+/* The controls round the page, in cut paper: everything Scriptorium says or offers is a tag tied, tabbed or
+   pinned to the thing it is about. Plain DOM above the scene, in M PLUS Rounded 1c. */
+:root {
+  --ink: #33182b;
+  --kraft: #dca964;
+  --card: #e6bd80;
+  --teal: #1d5f63;
+  --madder: #9c2420;
+  --cream: #fff0cf;
+  --shadow: 2px 4px 0 rgb(28 10 26 / 0.53);
+  --paper: linear-gradient(176deg, rgb(240 201 142 / 0.33) 0 18%, transparent 18.5%), linear-gradient(100deg, transparent 62%, rgb(185 121 58 / 0.2) 62.3%), var(--kraft);
+}
+
+:is(#desk, #reading, #corner, #recipients, #slips, #picture) {
+  font: 700 15px/1.25 'M PLUS Rounded 1c', sans-serif;
+  color: var(--ink);
+}
+
+:is(#reading, #corner, #recipients, #slips, #picture) button {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+:is(#reading, #corner, #recipients, #slips, #picture) :is(p, ul, h2, fieldset) {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  list-style: none;
+}
+
+:is(#reading, #corner, #slips, #picture) .icon {
+  flex: none;
+  width: 1.35em;
+  height: 1.35em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.icon .f {
+  fill: rgb(255 240 207 / 0.4);
+}
+
+.icon .face {
+  fill: var(--card);
+}
+
+:is(.teal, .go, .tab[aria-pressed='true']) .icon .f {
+  fill: #e2a33c;
+}
+
+kbd {
+  margin-left: auto;
+  padding: 3px 5px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+  font: 700 11px/1 'M PLUS Rounded 1c', sans-serif;
+}
+
+/* cream inside ink: it shows on dark wood, on moonlight and on paper */
+:is(#reading, #corner, #slips, #picture) :focus-visible,
+.desk-object:focus-visible {
+  outline: 3px solid var(--cream);
+  outline-offset: 3px;
+  box-shadow:
+    0 0 0 3px var(--ink),
+    0 0 0 8px var(--ink);
+}
+
+/* the one thing to do next */
+:is(#corner, #slips) .go {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px 8px;
+  border: 2px solid var(--ink);
+  border-radius: 9px;
+  background: linear-gradient(176deg, rgb(255 255 255 / 0.11) 0 20%, transparent 20.5%), var(--teal);
+  color: var(--cream);
+  white-space: nowrap;
+}
+
+:is(#corner, #slips) .go:hover,
+.tab.teal:hover:not(:disabled) {
+  background: linear-gradient(176deg, rgb(255 255 255 / 0.11) 0 20%, transparent 20.5%), #174d51;
+}
+
+#corner .ink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  font-weight: 700;
+  text-align: start;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
+#corner .ink:hover {
+  text-decoration-thickness: 3px;
+}
+
+/* ---- the desk objects: transparent buttons laid over them, focusable and announced, while the pointer goes
+   through to the canvas and is picked by the raycaster. Each has a tag on a string. */
+#desk {
+  pointer-events: none;
+}
+
+.desk-object {
+  position: fixed;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  pointer-events: none;
+}
+
+.desk-object.hot {
+  z-index: 1;
+}
+
+.string,
+.hang {
+  position: absolute;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+
+.string {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.string path {
+  fill: none;
+  stroke: #f3dcae;
+  stroke-width: 2.5px;
+}
+
+.hang {
+  --cut: polygon(0 50%, 22px 0, 100% 0, 100% 100%, 22px 100%);
+  width: max-content;
+  max-width: 270px;
+  transform: rotate(-3deg);
+  background: var(--ink);
+  clip-path: var(--cut);
+}
+
+.hang .in {
+  display: block;
+  margin: 2px 2px 2px 3px;
+  padding: 7px 16px 8px 36px;
+  clip-path: var(--cut);
+  background: linear-gradient(176deg, rgb(240 201 142 / 0.4) 0 22%, transparent 22.5%), var(--kraft);
+}
+
+.hang.hole-right {
+  --cut: polygon(0 0, calc(100% - 22px) 0, 100% 50%, calc(100% - 22px) 100%, 0 100%);
+  transform: rotate(3deg);
+}
+
+.hang.hole-right .in {
+  margin: 2px 3px 2px 2px;
+  padding: 7px 36px 8px 16px;
+}
+
+/* the hole, with a brass eyelet */
+.hang::after {
+  content: '';
+  position: absolute;
+  left: 12px;
+  top: calc(50% - 6px);
+  width: 8px;
+  height: 8px;
+  border: 2px solid #b8862f;
+  border-radius: 50%;
+  background: #5b2c1c;
+}
+
+.hang.hole-right::after {
+  right: 12px;
+  left: auto;
+}
+
+.hang b {
+  display: block;
+  font-weight: 800;
+  font-size: 17px;
+  line-height: 1.1;
+}
+
+.hang span span,
+.hang .in > span {
+  font-weight: 500;
+}
+
+.desk-object:is(.hot, :focus-visible) :is(.string, .hang) {
+  opacity: 1;
+}
+
+/* ---- the reading tabs: src/around.ts ends each one on the page's slanting edge */
+#reading {
+  position: fixed;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  pointer-events: none;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  box-sizing: border-box;
+  text-align: start;
+  white-space: nowrap;
+}
+
+/* above the general reset for buttons, which has an id in it */
+:is(#reading, #picture) .tab {
+  padding: 6px 10px 7px 11px;
+  border: 2px solid var(--ink);
+  border-radius: 9px 3px 3px 9px;
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  pointer-events: auto;
+}
+
+#reading .tab {
+  width: 186px;
+}
+
+#reading .tab:not(.teal) .words {
+  white-space: normal;
+}
+
+#reading .tab.first {
+  margin-top: 9px;
+}
+
+:is(#reading, #picture) .tab.teal {
+  background: linear-gradient(176deg, rgb(255 255 255 / 0.11) 0 20%, transparent 20.5%), var(--teal);
+  color: var(--cream);
+}
+
+#reading .tab.teal {
+  width: 226px;
+}
+
+/* on: the colour, a pressed look, and the word in the name's own aria-pressed */
+#reading .tab[aria-pressed='true'] {
+  background: linear-gradient(176deg, rgb(255 255 255 / 0.09) 0 20%, transparent 20.5%), var(--madder);
+  box-shadow: inset 4px 0 0 #e2a33c;
+  color: var(--cream);
+}
+
+:is(#reading, #picture) .tab:hover:not(:disabled, .teal, [aria-pressed='true']) {
+  background: linear-gradient(176deg, rgb(240 201 142 / 0.33) 0 18%, transparent 18.5%), #ecc182;
+}
+
+:is(#reading, #picture) .tab:disabled {
+  background: #b98d58;
+  color: #4a2a35;
+  box-shadow: none;
+  cursor: default;
+}
+
+#reading .counter {
+  box-sizing: border-box;
+  width: 170px;
+  padding: 1px 12px 2px;
+  border-radius: 4px;
+  background: #2a1524;
+  color: var(--cream);
+  text-align: center;
+}
+
+/* ---- the slips under the page: the status line and the waits. src/around.ts places them. */
+.slip {
+  position: fixed;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 760px;
+  border: 2px solid var(--ink);
+  border-radius: 3px 12px 4px 10px;
+  background: var(--paper);
+  box-shadow: var(--shadow);
+}
+
+#slips .slip {
+  padding: 8px 20px 9px;
+}
+
+.slip small {
+  display: block;
+  margin-top: 2px;
+  font-weight: 500;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.slip.wait {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.slip.wait p {
+  overflow-wrap: anywhere;
+}
+
+.slip.wait b {
+  font-weight: 800;
+}
+
+#status {
+  opacity: 0;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  transition: opacity 600ms;
+}
+
+#status.shown {
+  opacity: 1;
+  transition-duration: 150ms;
+}
+
+/* heard, not seen: the wait's own slip shows it */
+#status.spoken {
+  opacity: 0;
+  transition: none;
+}
+
+/* ---- the card beside the address line: who is meant, and who was read */
+#recipients {
+  position: fixed;
+  box-sizing: border-box;
+  width: 288px;
+  border: 2px solid var(--ink);
+  border-radius: 5px 12px 4px 10px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  font-weight: 500;
+}
+
+#suggestions li {
+  padding: 6px 13px 7px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+#suggestions li :is(b, span) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: start;
+}
+
+#suggestions li span {
+  font-size: 14px;
+}
+
+#suggestions li:hover {
+  background: #f0d09a;
+}
+
+#suggestions li[aria-selected='true'] {
+  background: var(--teal);
+  box-shadow: inset 5px 0 0 #e2a33c;
+  color: var(--cream);
+}
+
+#recipients #recipients-line {
+  padding: 7px 13px 8px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+#suggestions:not([hidden]) + #recipients-line {
+  border-top: 2px dashed rgb(51 24 43 / 0.33);
+}
+
+#recipients-line .bad {
+  text-decoration: underline wavy var(--madder) 2px;
+}
+
+/* ---- the corner: small tags, and the card each one opens */
+#corner {
+  position: fixed;
+  right: 18px;
+  bottom: 16px;
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+#corner .corner-tag {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 190px;
+  padding: 6px 11px 7px 9px;
+  border: 2px solid var(--ink);
+  border-radius: 9px 9px 4px 4px;
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  white-space: nowrap;
+}
+
+.corner-tag .words {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#corner .corner-tag:hover {
+  background: var(--card);
+}
+
+#corner .corner-tag[aria-expanded='true'] {
+  background: var(--card);
+}
+
+#corner .corner-tag[aria-expanded='true']:not(:focus-visible) {
+  box-shadow:
+    inset 0 -4px 0 var(--madder),
+    var(--shadow);
+}
+
+.card {
+  position: fixed;
+  right: 18px;
+  bottom: 68px;
+  box-sizing: border-box;
+  width: 348px;
+  padding: 14px 18px 16px;
+  border: 2px solid var(--ink);
+  border-radius: 4px 14px 5px 12px;
+  background: linear-gradient(176deg, rgb(246 217 165 / 0.4) 0 9%, transparent 9.2%), var(--card);
+  box-shadow: var(--shadow);
+  font-weight: 500;
+}
+
+/* the brass pin */
+.card::before {
+  content: '';
+  position: absolute;
+  left: calc(50% - 9px);
+  top: -9px;
+  width: 15px;
+  height: 15px;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fff0cf 0 18%, #d99a2e 20% 60%, #a86a1c 62%);
+}
+
+#corner .card h2 {
+  margin-bottom: 8px;
+  padding-right: 30px;
+  font: 800 20px/1.2 'M PLUS Rounded 1c', sans-serif;
+}
+
+#corner .cross {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+}
+
+#corner .cross:hover {
+  background: rgb(51 24 43 / 0.16);
+}
+
+.card > .cross {
+  position: absolute;
+  right: 14px;
+  top: 11px;
+}
+
+.cross .icon {
+  stroke-width: 2.2;
+}
+
+.cross .words {
+  display: none;
+}
+
+.card-body {
+  max-height: calc(100vh - 160px);
+  margin: -8px;
+  padding: 8px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ink) transparent;
+}
+
+#corner .card-body > :is(fieldset, .part) + :is(fieldset, .part),
+#corner .papers > li + li {
+  margin-top: 11px;
+  padding-top: 10px;
+  border-top: 2px dashed rgb(51 24 43 / 0.33);
+}
+
+.card legend {
+  float: left;
+  width: 100%;
+  margin-bottom: 5px;
+  padding: 0;
+  font-weight: 800;
+}
+
+.card legend + * {
+  clear: both;
+}
+
+#corner .hint {
+  font-size: 14px;
+}
+
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 3px 0;
+  cursor: pointer;
+}
+
+.card :is(input[type='radio'], input[type='checkbox']) {
+  flex: none;
+  box-sizing: border-box;
+  width: 19px;
+  height: 19px;
+  margin: 0;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  background: #f6dcae;
+  appearance: none;
+  cursor: pointer;
+}
+
+.card input[type='radio']:checked {
+  background: radial-gradient(circle, var(--madder) 0 5px, #f6dcae 5.5px);
+}
+
+.card input[type='checkbox'] {
+  position: relative;
+  border-radius: 5px;
+}
+
+.card input[type='checkbox']:checked {
+  background: var(--teal);
+}
+
+/* a tick, so a box that is on is not told by its colour alone */
+.card input[type='checkbox']:checked::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 0;
+  width: 4px;
+  height: 9px;
+  border: solid var(--cream);
+  border-width: 0 2.5px 2.5px 0;
+  transform: rotate(42deg);
+}
+
+.segments {
+  display: flex;
+  align-items: stretch;
+}
+
+.segments .choice {
+  position: relative;
+  padding: 0;
+}
+
+.card .segments input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+
+.segments .choice span {
+  margin-right: -2px;
+  padding: 5px 11px 6px;
+  border: 2px solid var(--ink);
+  background: #f6dcae;
+  font-weight: 700;
+}
+
+.segments .choice:first-child span {
+  border-radius: 8px 0 0 8px;
+}
+
+.segments .choice:nth-of-type(5) span {
+  border-radius: 0 8px 8px 0;
+}
+
+.segments input:checked + span {
+  background: var(--madder);
+  color: var(--cream);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.segments input:focus-visible + span {
+  position: relative;
+  z-index: 1;
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.segments .unit {
+  align-self: center;
+  margin-left: 12px;
+}
+
+.senders li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.senders bdi {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.papers b {
+  display: block;
+  font-weight: 800;
+}
+
+.papers .about {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+#corner .news {
+  display: flex;
+  gap: 7px;
+  margin: 3px 0 7px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.news small {
+  display: block;
+  font-size: 13px;
+}
+
+#corner .papers .go {
+  padding: 4px 12px 5px;
+}
+
+.papers .acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+
+#account .part p {
+  overflow-wrap: anywhere;
+}
+
+#account .hint + .ink {
+  margin-top: 6px;
+}
+
+.named-field span {
+  display: block;
+  font-weight: 800;
+}
+
+.named-field input {
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 6px;
+  padding: 6px 10px 7px;
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+  background: #f9e4b9;
+  font: 700 15px/1.3 'M PLUS Rounded 1c', sans-serif;
+  color: var(--ink);
+}
+
+.volume {
+  display: grid;
+  grid-template-columns: 6em 1fr;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+
+.volume input {
+  width: 100%;
+  accent-color: var(--teal);
+}
+
+#sound .mute kbd {
+  margin-left: 6px;
+}
+
+#sound .mute[aria-pressed='true'] {
+  background: var(--madder);
+}
+
+/* Settings lie in the strip under the page, where the window has room for it, so that the card leaves the candle
+   and the seal in view: the candle's length is chosen beside the candle. */
+@media (min-width: 1580px), (min-width: 1400px) and (max-aspect-ratio: 3 / 2) {
+  #settings-card {
+    right: max(calc(var(--corner-width, 420px) + 30px), calc(50vw - 445px));
+    bottom: 16px;
+    width: max-content;
+    padding: 11px 16px 12px;
+    font-size: 14px;
+  }
+
+  #settings-card h2 {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+
+  #settings-card > .cross {
+    right: 6px;
+    top: 5px;
+  }
+
+  #settings-card .card-body {
+    display: grid;
+    grid-template-columns: auto auto 178px;
+    grid-template-rows: auto 1fr;
+    gap: 2px 18px;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+  }
+
+  #corner #settings-card .card-body > fieldset {
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  #corner #settings-card :is(.rounds, .important) {
+    grid-row: 1 / 3;
+  }
+
+  #corner #settings-card .important {
+    grid-column: 3;
+    grid-row: 1 / 3;
+    padding-left: 16px;
+    border-left: 2px dashed rgb(51 24 43 / 0.33);
+  }
+
+  #settings-card .notify {
+    max-width: 212px;
+  }
+
+  #settings-card legend {
+    margin-bottom: 2px;
+  }
+
+  #settings-card .choices {
+    display: grid;
+    grid-template-columns: auto auto;
+    column-gap: 14px;
+  }
+
+  #settings-card .choice {
+    gap: 7px;
+    padding: 3px 0;
+  }
+
+  #settings-card .segments .choice {
+    padding: 0;
+  }
+
+  #settings-card .segments .choice span {
+    padding: 3px 7px 4px;
+  }
+
+  #settings-card .segments .unit {
+    margin-left: 8px;
+  }
+
+  #settings-card .call {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  #settings-card .hint {
+    max-width: 260px;
+    font-size: 13px;
+  }
+
+  #settings-card .senders {
+    max-height: 84px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--ink) transparent;
+  }
+
+  /* with no bridge the card holds the candle alone */
+  #settings-card .candle:only-child {
+    padding-right: 30px;
+  }
+}
+
+/* the strip is lower in a lower window: the sentence says what its legend would */
+@media (min-width: 1400px) and (max-height: 999px) {
+  #settings-card {
+    bottom: 12px;
+    padding-block: 9px 9px;
+  }
+
+  #settings-card .notify legend {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+}
+
+/* ---- a picture in its own colours, on a mount, flat above the scene */
+#picture {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
+  background: rgb(18 8 26 / 0.86);
+}
+
+.mount {
+  max-width: 78vw;
+  box-sizing: border-box;
+  padding: 18px 18px 10px;
+  border: 2px solid var(--ink);
+  border-radius: 4px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+
+.mount .frame > :is(img, canvas) {
+  display: block;
+  max-width: 72vw;
+  max-height: 72vh;
+  margin: 0 auto;
+  border: 2px solid var(--ink);
+}
+
+.mount .under {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 9px 2px 0;
+}
+
+.mount .caption {
+  overflow: hidden;
+  font-size: 17px;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+}
+
+.mount .counter {
+  flex: none;
+  font-weight: 500;
+}
+
+.mount .saved-note {
+  font-weight: 500;
+}
+
+#picture .bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+#picture .tab {
+  border-radius: 9px;
+}
+
+/* ---- a small window */
+@media (max-width: 1199px), (max-height: 699px) {
+  :is(#desk, #reading, #corner, #recipients, #slips, #picture) {
+    font-size: 13px;
+    line-height: 1.15;
+  }
+
+  .hang b {
+    font-size: 15px;
+  }
+
+  #reading {
+    gap: 3px;
+  }
+
+  #reading .tab {
+    width: 122px;
+    gap: 6px;
+    padding: 4px 6px 5px 7px;
+  }
+
+  #reading .tab.teal {
+    width: 144px;
+  }
+
+  #reading .tab.first {
+    margin-top: 4px;
+  }
+
+  #reading .counter {
+    width: 108px;
+  }
+
+  #reading kbd {
+    display: none;
+  }
+
+  #slips .slip {
+    padding: 5px 13px 6px;
+  }
+
+  .slip.wait {
+    flex-wrap: wrap;
+    gap: 6px 12px;
+  }
+
+  /* in a narrow slip the button goes under the words */
+  .slip.wait p {
+    flex: 1 1 230px;
+  }
+
+  .slip small,
+  #corner :is(.hint, .news),
+  #suggestions li span,
+  #recipients #recipients-line {
+    font-size: 12.5px;
+  }
+
+  #slips .go {
+    padding: 5px 10px 6px;
+  }
+
+  #recipients {
+    width: 250px;
+  }
+
+  #corner {
+    right: 8px;
+    bottom: 7px;
+    gap: 5px;
+  }
+
+  #corner .corner-tag {
+    max-width: 120px;
+    padding: 4px 8px 5px;
+  }
+
+  .card {
+    right: 8px;
+    bottom: 42px;
+    width: 300px;
+    padding: 9px 13px 10px;
+  }
+
+  .card-body {
+    max-height: calc(100vh - 110px);
+  }
+
+  #corner .card h2 {
+    margin-bottom: 5px;
+    font-size: 17px;
+  }
+
+  .card > .cross {
+    right: 8px;
+    top: 5px;
+  }
+
+  .segments .choice span {
+    padding-inline: 9px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .string,
+  .hang {
+    transition: none;
+  }
+}

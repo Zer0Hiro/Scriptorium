@@ -34,7 +34,7 @@ Positioning: a slow, focused email ritual, not a full Gmail replacement. Every a
 - Auth: OAuth2 for Google (step 3b), app passwords elsewhere. Microsoft needs OAuth2 too and is deferred. See "Mail and accounts".
 - Spellcheck: `spellcheck="true"` on the editor. In Electron, call `session.setSpellCheckerLanguages(['en-US', 'he', 'ru'])`; in the browser prototype it follows the browser's own language settings.
 
-Versions in `package.json` (installed, current on npm on 2026-12-13): `three` 0.187.0, `@types/three` 0.187.0, `vite` 8.4.2, `typescript` 7.0.2, `@fontsource/caveat` 5.3.1, `@fontsource/gveret-levin` 5.3.1. Installed for step 8 (current on npm on 2026-12-15): `@fontsource/eb-garamond` 5.3.1 and `@fontsource/frank-ruhl-libre` 5.3.1, as dev dependencies. To install at step 7b (current on npm on 2026-12-15): `electron-builder` 26.18.0, as a dev dependency. To install at step 3a (current on npm on 2026-12-14): `electron` 45.7.0, `imapflow` 2.12.4, `dompurify` 3.5.1, `fast-xml-parser` 5.12.1, `hoodiecrow-imap` 3.3.1, and the current `@types/node`.
+Versions in `package.json` (installed, current on npm on 2026-12-13): `three` 0.187.0, `@types/three` 0.187.0, `vite` 8.4.2, `typescript` 7.0.2, `@fontsource/caveat` 5.3.1, `@fontsource/gveret-levin` 5.3.1. Installed for step 8 (current on npm on 2026-12-15): `@fontsource/eb-garamond` 5.3.1 and `@fontsource/frank-ruhl-libre` 5.3.1, as dev dependencies. Installed for the interface (current on npm on 2026-12-22): `@fontsource/m-plus-rounded-1c` 5.3.1, as a dev dependency. To install at step 7b (current on npm on 2026-12-15): `electron-builder` 26.18.0, as a dev dependency. To install at step 3a (current on npm on 2026-12-14): `electron` 45.7.0, `imapflow` 2.12.4, `dompurify` 3.5.1, `fast-xml-parser` 5.12.1, `hoodiecrow-imap` 3.3.1, and the current `@types/node`.
 
 ## Fonts
 
@@ -43,6 +43,7 @@ No single handwriting font covers all three scripts, so the stack is per script:
 - Caveat (OFL): Latin and Cyrillic, weight 500. Import `@fontsource/caveat/500.css`.
 - Gveret Levin (OFL): Hebrew, weight 400. Import `@fontsource/gveret-levin/400.css`. Chosen over Solitreo, whose archaic cursive many Hebrew readers cannot read.
 - Both are self-hosted through Fontsource: a desktop app must not fetch fonts from the network. Its `unicode-range` subsets make the per-glyph fallback work.
+- M PLUS Rounded 1c (OFL): the app's own words, weights 500, 700 and 800, in Latin, Latin Extended, Cyrillic and Hebrew. `src/style.css` has its own `@font-face` rules for those twelve files, because the package's own CSS brings the Japanese ones too. A letter can never use it: see "The interface".
 - Seen together in the preview: both render, but Gveret Levin looks larger and heavier than Caveat at the same size. Even them out with `size-adjust` (start near 85%) in an `@font-face` override for the Hebrew face, not by changing fonts.
 
 ## World and camera
@@ -233,7 +234,7 @@ The inbox is a pile of letters on the desk, left of the page, on the mat. Step 3
 - The object rises 4 mm (eased, about 120 ms).
 - The hover light comes up over it (see "Lighting"): placed at the top centre of the object's bounding box, 0.06 m higher and 0.03 m toward the viewer, intensity eased 0 to 0.35 over about 150 ms. It lights the object and a hand's width of desk around it. Prototyped in the preview (`state=hover`); an additive halo on the desk was tried first and was too faint to see.
 - The cursor becomes `pointer`.
-- A label appears under the object: its name and what it does. Plain legible type, not the handwriting font.
+- A tag hangs from the object on a string: its name and what it does. See "The interface".
 
 **Motes** (`src/motes.ts`). The lamp always has a few warm specks going up its chimney from the flame (2.5 a second) and dust turning in its light (1.5 a second). From step 9 a few faint curls of steam rise from the cup while there is tea in it (3 a second). A hot object gives off something of its own, a small burst and then a drift: red and gold glints at the seal, more steam and a glint on the glaze at the cup, dust off the letters and the coffer, sparks from the brazier, a smoke wisp and a spark or two from a lit candle, gold glints on an unlit one. With `prefers-reduced-motion` no speck is emitted anywhere.
 
@@ -246,10 +247,10 @@ The inbox is a pile of letters on the desk, left of the page, on the mat. Step 3
 - The buttons live in `<div id="desk" role="group" aria-label="Desk">` after the editor, in this order, which is the Tab order: seal, letters, candle, coffer, brazier. Most used first, the destructive one last. From step 9 the cup stands between the coffer and the brazier: the two that destroy come last, and the brazier, which alone changes the server, last of all.
 - A button's text is the object's label, so the visible label and the accessible name are the same. The candle button carries `aria-pressed`.
 - Each frame in which the camera or the object moved, set the button's box to the object's projected screen bounds (its eight bounding-box corners). Screen magnifiers and focus-following tools then find it where the object is.
-- The buttons are transparent, with `pointer-events: none`: the pointer goes through to the canvas and is picked by the raycaster. `:focus-visible` draws a 2 px outline in `#ffd9a0` with a 4 px offset. The label is shown when the button has `:focus-visible` or the class `hot`.
+- The buttons are transparent, with `pointer-events: none`: the pointer goes through to the canvas and is picked by the raycaster. `:focus-visible` draws a cream ring between two ink ones. The label is shown when the button has `:focus-visible` or the class `hot`.
 - Enter and Space activate, the browser's own button behaviour. Escape on a button returns focus to the editor. Ctrl+Enter in the editor activates the seal. Tab from the editor must reach the seal: check that Chromium's `plaintext-only` editor lets Tab out, and if it inserts a tab instead, handle Tab in `keydown`.
 - After a keyboard activation, focus stays on the button.
-- One `<p id="status" role="status" aria-live="polite">` shows the result of every activation as a sentence, in the same plain type, at the bottom centre of the window. It fades after 4 s; the text stays in the DOM until the next message.
+- One `<p id="status" role="status" aria-live="polite">` shows the result of every activation as a sentence, on a slip under the page. It fades after 4 s; the text stays in the DOM until the next message.
 
 **Animations never block and can always be skipped.**
 
@@ -292,6 +293,27 @@ A final artist should close these; the builder should not try.
 - The wax of one letter can show through the next for a moment while a delivery flies in, because letters pass through each other on their way to their slots.
 - The desk is sparse: seven clutter objects, none overlapping the page.
 - Tall objects near the frame edge lean outward (the candle most). That is the 57 degree lens, not the models.
+
+## The interface
+
+Everything the user presses that is not a 3D object. The owner chose this design, "Tied tags", on 2026-12-22 from three. Where a step's section says how a control behaves, it still holds. Where it says how one looks or where it is, this section wins.
+
+- **The idea.** A control on the desk is a tag of kraft paper with an ink edge, tied or tucked to what it belongs to. A control on the parchment is ink on the page. Three colours: kraft `#dca964`, ink `#33182b`, and teal `#1d5f63` for the one thing to do next. The colours are variables at the head of `src/page.css`.
+- **Type.** M PLUS Rounded 1c for everything the app says: see "Fonts". What a person wrote stays in the hand, and a printed letter stays in its book face.
+- **Files.** `src/page.css` is what lies on the parchment, `src/controls.css` what lies on the desk. `src/icons.ts` holds the drawn icons as constant markup. `src/parts.ts` makes buttons, key caps, tabs and cards. `src/slips.ts` holds the status line and the waits. `src/around.ts` places everything that follows the sheet or the wax, each frame.
+- **Reading tabs** (`#reading`). Tucked under the sheet's left edge and following its slant, in three groups. "Back to writing" (Esc). "Newer" (K), the counter, "Older" (J), "All letters" (L). "Reply" (R), "Reply to all" (A), "Forward" (F). Then "Plain words" or "As printed" (V), "Important sender" (I, red while on) and "Put back" (P). Each has an icon and its key. A list shows only "Back to writing". In a small window the keys are not drawn.
+- **Hanging tags.** The label of a hot or focused object hangs from it on a string over bare wood: the name in bold, then what a press does. `HANG` in `src/desk.ts` says where each is tied. The button's `aria-label` is the whole label.
+- **The status slip** (`#status`) lies under the page and is still the one live region.
+- **A slip for each wait** (`.slip.wait`, `data-wait` is `seal`, `held` or `cup`). It says what happened, what comes next, and has one teal button with its key: "Take it back", or "Take it out" for the coffer. The seal's also shows the recipients as Scriptorium read them. Slips stand side by side. One that has no room goes above the corner tags. None covers the warm wax, which is the countdown.
+- **Corner tags** (`#corner`): "Unsent" with its count, the account, "Settings", "Sound". Each opens a card, and one card is open at a time. Escape, the cross or a press outside closes it.
+- **The settings card** is a strip along the foot of the window, left of the corner tags, in a window at least 1580 px wide, or 1400 px at 3:2 and narrower. So the candle can be seen while its length is chosen. In a smaller window it is a card over the corner, and it covers the seal and the candle while it is open.
+- **The address card** (`#recipients`) stands left of the To or Cc line that has focus: the suggestions, then "Read as:" and what was read. It never covers the letter.
+- **The list** is grouped by day: Today, Yesterday, This week, Last week, then months (`src/days.ts`). An icon says what each letter is: sealed, ribboned, leaflet or opened. An unread letter has a shut icon and a bold name, and its `aria-label` starts with "Unread". Colour is never the only sign.
+- **File names** go through `src/names.ts` everywhere. The ending is an element of its own, always last and on the right, whatever script the name is in, and it is never cut. In a sentence the same is done with isolate characters. Left to the bidi rules, `הזמנה.pdf` drew as "pdf" first, and the user could not see what the file is.
+- **Sizes.** Small window means under 1200 px wide or under 700 px high. `--hit` is 24 screen px measured on the page, and every small link takes presses over that height. At 960 x 600 the heading's lines are closer together than that, and "Cc" and the chips' crosses get 17 to 20 px.
+- **Contrast** is 4.5 to 1 or better for every word of the app, measured on the rendered page at 1920 x 1080.
+- **A letter cannot dress up as the app.** The sanitiser keeps no class, id, `data-` attribute, `font-family`, `svg` or `button`, so a sender reaches neither the typeface nor an icon nor a rule in these two files.
+- **The printed layer's filter.** `.text-layer.printing` has `filter: brightness(1)`. It changes no pixel. Without it Chromium cut the right edge off a printed letter in a window under about 1010 px wide.
 
 ## Quill mechanics
 
@@ -456,20 +478,11 @@ Each object's animation state machine fires its sounds on its transitions. A sou
 
 **Quill scratch.** It plays on an `input` event whose `inputType` is `insertText` or `insertCompositionText`. It does not play for paste, deletion, undo or a held key (`KeyboardEvent.repeat` on the last `keydown`). At most one scratch starts in 110 ms. Pick one of the four files at random, never the one just played, with a playback rate between 0.9 and 1.1 and a gain between 0.7 and 1. The user can switch it off on its own. If the owner finds it tiring by ear, make it off by default: the setting exists for that.
 
-**The sound control.** Sound is not a desk object. A mute is not part of the writing ritual, and a sixth object would take frame space the layout does not have. The control is plain DOM in the bottom right corner of the window, in the same plain type as the status line:
+**The sound control.** Sound is not a desk object. A mute is not part of the writing ritual, and a sixth object would take frame space the layout does not have. The control is one corner tag, last in the Tab order: `<div id="sound" role="group" aria-label="Sound">`. The tag reads "Sound", or "Sound off" with a struck bell when muted. Its card holds:
 
-- `<div id="sound" role="group" aria-label="Sound">`, after `#desk` in the DOM, so it follows the brazier in the Tab order.
-- A mute button with `aria-pressed`, the label "Sound" and the title "Sound on. Ctrl+Shift+M mutes." (or "Sound off. Ctrl+Shift+M unmutes."). Its icon is this bell, drawn for the app. Show the slash only when muted. Colour `#c9a878` at opacity 0.55, full opacity on hover and focus.
+- A button "Mute" with `aria-pressed` and its shortcut.
+- Three `<input type="range" min="0" max="1" step="0.05">` labelled "Everything", "Music" and "Effects", and a checkbox "Quill scratch".
 
-```html
-<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-  <path d="M12 3.2v1.6M6.2 16.5c1-1.4 1.5-3.2 1.5-5.4 0-3.4 1.8-5.5 4.3-5.5s4.3 2.1 4.3 5.5c0 2.2.5 4 1.5 5.4z"/>
-  <path d="M10.6 19.2a1.5 1.5 0 0 0 2.8 0"/>
-  <path class="slash" d="M4.5 4.5l15 15"/>
-</svg>
-```
-
-- A second button, "Volumes", with `aria-expanded`, opens a small panel above it: three `<input type="range" min="0" max="1" step="0.05">` labelled "Everything", "Music" and "Effects", and a checkbox "Quill scratch". Escape closes the panel and returns focus to the editor. A click outside closes it.
 - Ctrl+Shift+M toggles mute from anywhere, the editor included. Call `preventDefault()`. Show "Sound off." or "Sound on." in the status line.
 - Mute fades the master gain to 0 in 60 ms and then suspends the context, so a muted app does no audio work. Unmute resumes it. The music continues from where it stopped.
 - Defaults: not muted, Everything 0.9, Music 0.6, Effects 0.9, Quill scratch on.
@@ -491,7 +504,7 @@ Each object's animation state machine fires its sounds on its transitions. A sou
 4. Each row of the table above plays its sound at its moment. Check with the dev hook's `played` list and by ear.
 5. A key typed in the same instant as any sound starts appears with no delay. With the network blocked for `/audio/`, the app works in silence and logs once.
 6. Typing a paragraph gives scratches that never bunch up: `played` shows no two closer than 110 ms. Paste, Backspace and a held key give none.
-7. Tab from the brazier reaches the mute button, then "Volumes". Enter toggles each. Ctrl+Shift+M mutes from the editor without typing a character. The accessibility tree has a group "Sound" with a pressed state on the mute button.
+7. Tab from the brazier reaches the corner tags, "Sound" last. Enter opens its card, and Enter on "Mute" toggles it. Ctrl+Shift+M mutes from the editor without typing a character. The accessibility tree has a group "Sound" with a pressed state on the mute button.
 8. Mute, reload: the app starts muted and never fetches the music. Change the three volumes, reload: they are as left.
 9. Hide the window: the context is `suspended` within 2 s. Show it: the music resumes.
 10. With `prefers-reduced-motion`, the seal sounds at once and the coffer gives `coffer-close` alone.
@@ -871,7 +884,7 @@ try {
   - The file gets the account without `secret`. At the next launch the sheet opens in `secret` for that address, so the user types only the password.
   - The status line says once per launch: "No keyring is unlocked, so Scriptorium will not save your password. Install and unlock gnome-keyring or KWallet to stay signed in."
 - A `secret` that fails to decrypt (another machine, a reset keyring) is treated as missing.
-- **Removing an account.** A small plain control `#account` sits beside the sound control, before it in the Tab order: a button whose label is the address. It opens a panel with "Signed in as {address}", then "The password is in the system keyring." or "The password is kept until you close Scriptorium.", then a button "Remove this account". The first activation changes the button to "Remove {address}? Your letters stay on the server." A second activation within 5 s removes. Removal logs out, deletes the entry from the file, forgets the letters, closes any open letter and shows the letter of introduction. Escape closes the panel.
+- **Removing an account.** The corner tag `#account` shows the part of the address before the `@`, and its accessible name is the whole address. It opens a card with "Signed in as {address}", then "The password is in the system keyring." or "The password is kept until you close Scriptorium.", then a button "Remove this account". The first activation changes the button to "Remove {address}? Your letters stay on the server." A second activation within 5 s removes. Removal logs out, deletes the entry from the file, forgets the letters, closes any open letter and shows the letter of introduction. Escape closes the panel.
 - With no account, `#account` is hidden.
 
 ### Letters
@@ -895,14 +908,14 @@ try {
 
 - The letter is an element `#letter` in the same CSS3D object and box as the editor. While it shows, the editor is hidden the same way as under the introduction sheet. The draft is never touched.
 - `#letter` has `role="document"`, `tabindex="0"` and `aria-label="Letter from {name}: {subject}"`, and takes focus when it opens. It scrolls inside its box with the scrollbar hidden, by wheel, arrows, Page Up, Page Down and Space.
-- Layout, in the editor's font stack and ink: the sender's name at 72 px, the address and the date at 48 px in ink at 70% opacity, the subject at 64 px, a gap, then the body at 56 px with line height 1.4. Format the date with `Intl.DateTimeFormat(undefined, { dateStyle: 'full', timeStyle: 'short' })`.
+- Layout, in the editor's font stack and ink: the sender's name at 72 px, the address and the date at 48 px in ink at 70% opacity, the subject at 64 px, a gap, then the body at 56 px with line height 1.4. The date reads "Mon 21 December, 18:30", with the year when it is not this one (`fullDate` in `src/days.ts`).
 - Until the body arrives, the place of the body says "Fetching the letter." If it fails, the error sentence stands there with a "Try again" button.
 - `truncated`: after the body, "This letter is longer than Scriptorium shows." Attachments: "With this letter: report.pdf (240 kB), photo.jpg (1.2 MB). Scriptorium cannot open attachments yet."
 - The quill goes to the inkwell and rests while a letter or the list is shown.
 - **Read state.** Opening a letter marks it read at once in the app, and `markSeen` tells the server. If `markSeen` fails, the letter stays read in the app and the failure is logged. Nothing marks a letter unread in step 3a.
-- **The reading bar** `#reading` is plain DOM at the bottom centre, above the status line, shown only while a letter or the list is open. Real buttons, in this order: "Back to writing" (Escape), "Newer" (K), a counter "3 of 30", "Older" (J), "All letters" (L). Match the letter keys by `event.code` (`KeyK`, `KeyJ`, `KeyL`), so they work on a Hebrew or a Russian layout. They act only while `#letter` or the bar has focus.
+- **The reading bar** `#reading` is the tabs down the page's left edge (see "The interface"), shown only while a letter or the list is open. Real buttons, in this order: "Back to writing" (Escape), "Newer" (K), a counter "3 of 30", "Older" (J), "All letters" (L). Match the letter keys by `event.code` (`KeyK`, `KeyJ`, `KeyL`), so they work on a Hebrew or a Russian layout. They act only while `#letter` or the bar has focus.
 - "Newer" and "Older" leaf through the 30 with `letter-pick`. Opening plays `letter-open`. "Back to writing" plays `letter-close`, shows the editor and returns focus to it with the caret where it was.
-- **The list of all letters** shows in the same `#letter` box: a heading "30 of 412 letters", a button "Look for new letters", then an `<ol>` with one `<button>` per letter: sender, subject and a short date on one or two lines at 48 px. An unread letter has a wax-red dot (`#8c1c13`) before the sender and `aria-label` text that starts with "Unread.". Activating a row opens that letter.
+- **The list of all letters** shows in the same `#letter` box: a heading "All letters" with "30 of 412, 4 unread", a button "Look for new letters", then the letters by day, one `<button>` per letter: an icon, sender, subject, how many files and the time. An unread letter has a shut icon and a bold name, and `aria-label` text that starts with "Unread". Activating a row opens that letter.
 - Activating the letters object while a letter is open opens the next unread letter, or says "No unread letters."
 - Status sentences: "Letter from {name}." on opening. Nothing on leafing: the counter shows the place.
 - Bodies fetched in this session are kept in a `Map` in the renderer, so going back to a letter is instant. They are dropped when the account is removed.
@@ -1508,8 +1521,8 @@ Tried and rejected, each in `tools/picture-samples/out/sheet.png` beside the pla
 A click, Enter or Space on a plate opens that picture in its own colours, flat on the screen and as large as the window allows. The page shows a plate at about half its size and at a slant, where a chart's small print cannot be read in any colour (`out/desk-plate-chart-night.png`). So the original goes above the scene, not on the page.
 
 - `#picture` is plain DOM above the scene, a sibling of `#reading`: `role="dialog"`, `aria-modal="true"`, `aria-label="Picture: {caption}"`. The ground is `rgba(5, 3, 2, 0.86)`.
-- The picture is an `<img>` on the object URL of the original bytes, with `max-width: 86vw` and `max-height: 82vh`, never enlarged, and a 1 px line in `rgba(201, 168, 120, 0.35)` round it.
-- Under it, in the plain type of the status line: the caption, "2 of 5", and three real buttons: "Previous" (Left arrow), "Next" (Right arrow), "Back to the letter" (Escape). A click on the ground also closes.
+- The picture is an `<img>` on the object URL of the original bytes, with `max-width: 86vw` and `max-height: 82vh`, never enlarged, on a mount of kraft paper with the caption and "2 of 5" along its foot.
+- Under it, real buttons: "Previous" (Left arrow), "Next" (Right arrow), "Back to the letter" (Escape). A click on the ground also closes.
 - Focus goes to "Back to the letter" on opening and back to the plate's button on closing. Tab stays inside the dialog.
 - The scene goes on drawing underneath. Nothing is animated, and there is no sound.
 - An animated picture plays here. With `prefers-reduced-motion` it shows its first frame, drawn on a canvas.
@@ -1676,7 +1689,7 @@ The draft becomes a heading and a body. `#editor` stays the body, with everythin
 
 - `#draft` takes the place `#editor` has in `src/page.ts`: it is what is hidden and made inert under the sheet and under a letter. It fills the page box as a column. `#heading` takes its own height and `#editor` takes the rest and scrolls.
 - **The fields are step 3a's address line, three times.** Each is a one-line `plaintext-only` element. Pass all three to `mountEditor` in its `fields` list, and the quill, the ink fade and the scratch follow the caret into them with no other change. The caret, selection, IME, spellcheck and undo stay the browser's own.
-- **Look.** Tags in the handwriting font at 48 px, ink at 60% opacity, in a column 150 px wide. Field text at 56 px, line height 1.3. Under the heading, a rule: 2 px, ink at 30% opacity, with 14 px above and below. The plain words "To", "Cc" and "Subject": readability beats mood. The heading takes about 180 px, or 250 px with Cc, and leaves the body ten lines.
+- **Look.** Tags in the app's type, in a column at the left. Field text at 56 px, line height 1.3. Under the heading, a rule: 2 px, ink at 30% opacity, with 14 px above and below. The plain words "To", "Cc" and "Subject": readability beats mood. The heading takes about 180 px, or 250 px with Cc, and leaves the body ten lines.
 - **One line, with no script edit.** `white-space: nowrap; overflow-x: auto` with the scrollbar hidden. A pasted line break then shows as a space, and the value is read with every run of `\r`, `\n` and `\t` turned into one space. Do not clean the DOM: a script edit inside the field breaks undo and IME.
 - **Direction.** `unicode-bidi: plaintext; text-align: start` on each field, as on the body. A Hebrew subject runs from the right edge of its field. The tags stay on the left: the layout is English.
 - **Enter** in a field goes to the next one, and from Subject to the start of the body. Handle it in `beforeinput` for `insertParagraph` and `insertLineBreak`, never in `keydown`: the Enter that confirms an IME candidate must not move the caret. ArrowDown and ArrowUp also step between the fields. Tab order is the DOM order: To, Cc when shown, Subject, the body, then the seal.
@@ -1700,12 +1713,12 @@ export function parseRecipients(line: string): Token[];
 - The same address twice counts once. To and Cc together hold at most 50.
 - **Never hand nodemailer a line of text as an address.** Measured: the string `b@x.test\r\nRCPT TO:<evil@x.test>` is read as a group and the letter goes to `evil@x.test`. Main passes `{ name, address }` objects made from `Parsed`, and nothing else.
 
-**The recipients strip.** `#recipients` is plain DOM at the bottom centre, above the status line, in the status line's plain type. It shows while To or Cc has focus and through the seal's wait.
+**The address card.** `#recipients` stands left of the page beside the To or Cc line that has focus. During the seal's wait the same words are on the seal's slip.
 
-- It repeats what `parseRecipients` read: "To: David Levy <david@example.com>, miriam@example.org. Cc: ...". A token that is not an address is underlined in `#e0745c` and followed by "(not an address)". The mark is not colour alone.
+- It repeats what `parseRecipients` read: "Read as: David Levy <david@example.com>, miriam@example.org. Cc: ...". A token that is not an address has a wavy red underline and followed by "(not an address)". The mark is not colour alone.
 - It is not a live region. It mirrors a field that the screen reader already reads.
 
-**Suggestions.** Under the same strip, `<ul id="suggestions" role="listbox">`, with up to five `role="option"` rows.
+**Suggestions.** At the head of the same card, `<ul id="suggestions" role="listbox">`, with up to five `role="option"` rows.
 
 - The source is a `Map` from address to `{ name, address, last }` in the renderer: the sender of every letter in the fetched inbox, the To, Cc and Reply-To of every letter opened, and everyone written to in this session. It is never saved and never sent to main. The account's own address is left out.
 - It opens when the token under the caret has two characters or more and matches the start of a name, of a word in a name, or of an address. Case is ignored. Newest first.
@@ -1831,7 +1844,7 @@ export interface MailApi {
 
 **Not synced to the Drafts folder.** IMAP cannot change a message: each save would append a new draft and delete the last one, with `UIDPLUS` to know which, and a draft edited on a phone in between would have to be merged or lost. Scriptorium shows no folder but the inbox, so it could not show a draft made elsewhere either. The `\Drafts` path is found and kept, as step 3a left it. See "Open decisions".
 
-**The Unsent list** is plain DOM, `#unsent`, in `#corner` before `#account`, built like the account control: a button "Unsent: 2" and a panel. It is hidden when every paper is on the page. It holds the papers that are not on the page: drafts set aside, letters waiting, letters that came back.
+**The Unsent list** is plain DOM, `#unsent`, in `#corner` before `#account`, a corner tag "Unsent 2" and its card. It is hidden when every paper is on the page. It holds the papers that are not on the page: drafts set aside, letters waiting, letters that came back.
 
 | Paper | The row says | Buttons |
 |---|---|---|
@@ -1986,7 +1999,7 @@ The stamp's animation is step 2's and does not change: the arc, the press, the r
 3. The page is empty, body and subject: `seal-rock`, "Nothing to seal. The page is empty."
 4. The account has no outgoing server, and the search for one has ended: `seal-rock`, the `no-outgoing-server` sentence, and the form shows. The renderer knows this from `outgoing`, asked once after the inbox is first fetched and again after the form is saved.
 5. `parseRecipients` on To and Cc. A fault: `seal-rock`, the `bad-letter` sentence, and focus goes to the field at fault.
-6. Otherwise the letter is sealed. The stamp goes, `seal-stamp` sounds at the press, the impression appears. The status line says "Sealed for David Levy and 2 others. It leaves in 10 seconds. Escape takes it back." and holds it for the whole wait. With no subject, add "It has no subject." The strip shows the recipients and a button "Take it back". The renderer saves the paper and calls `seal`.
+6. Otherwise the letter is sealed. The stamp goes, `seal-stamp` sounds at the press, the impression appears. The status line says "Sealed for David Levy and 2 others. It leaves in 10 seconds. Escape takes it back." and holds it for the whole wait. With no subject, add "It has no subject." The seal's slip shows the sentence, the recipients and a button "Take it back". The renderer saves the paper and calls `seal`.
 
 - If `seal` answers with an error, which only a difference between the two processes could cause, the seal breaks with main's sentence.
 - `createStatus` gets a way to hold a sentence until told otherwise. The 4 s fade stays the default.
@@ -2843,7 +2856,7 @@ type Moving =
 1. A letter already held is moved at once: one letter waits at a time.
 2. The letter leaves the list of its box on the page. If it was unread in the inbox, the count and the pile change. The page shows the list it came from.
 3. The status line says, and holds it for the wait: "The letter from {name} is in the coffer. Z takes it out again." Or: "The letter from {name} is at the coals. It burns in 5 seconds. Z takes it back."
-4. A strip `#held`, plain DOM at the bottom centre above the status line, like the seal's strip, shows one button: "Take it out" or "Take it back".
+4. The wait's slip (`data-wait="held"`) shows the sentence and one button: "Take it out" or "Take it back".
 5. The state is `held`, with `until` 5 s away by the clock (`Date.now()`), and a `setTimeout` for the end.
 
 **The end of the wait**, or the same object pressed again 600 ms or more after the first press: the state is `going`, `move` is called, and the commit animation plays. The status line says "The letter from {name} is kept." or "The letter from {name} is burned."
@@ -2911,11 +2924,11 @@ type Moving =
 - At the foot of each, while `older` is true: a button "Older letters". It appends the next 30 and keeps the scroll place. The counter of the reading bar counts what is loaded: "31 of 60".
 - F5 and "Look for new letters" bring the inbox list back to the newest 30.
 - A row whose sender is the account's own address reads "You, to {name}" in place of the sender. On Gmail the kept letters are All Mail, which holds every letter of the account, sent ones and the inbox's too.
-- An unread row has its dot in all three.
+- An unread row is marked in all three.
 - The lists of kept and burned letters are fetched when shown and kept in memory for the session. A move changes them on the page at once.
 - The pile is the inbox only.
 
-**A kept or burned letter on the page** is read like any letter: body, pictures, reply, forward. Opening it marks it read. The reading bar gets one more button, after "Forward" and only for these two boxes: "Put back on the pile" (P, by `event.code`). It moves the letter to the inbox at once, with no wait, since nothing is lost by it: `letter-pick`, a travelling letter from the object to the pile, "The letter from {name} is back on the pile.", and the inbox is fetched.
+**A kept or burned letter on the page** is read like any letter: body, pictures, reply, forward. Opening it marks it read. The reading bar gets one more button, after "Forward" and only for these two boxes: "Put back", named "Put back on the pile" (P, by `event.code`). It moves the letter to the inbox at once, with no wait, since nothing is lost by it: `letter-pick`, a travelling letter from the object to the pile, "The letter from {name} is back on the pile.", and the inbox is fetched.
 
 "Newer" and "Older" leaf through the loaded letters of the box the letter is in.
 
@@ -3123,13 +3136,13 @@ export interface Delivered { uidValidity: string; next: number; early: number[];
 - `early` holds the UIDs a messenger brought ahead of their round. It is emptied when `next` passes them, and holds 200 at most.
 - Removing an account removes its `Delivered`.
 
-**The panel.** `<div id="settings" role="group" aria-label="Settings">` in `#corner`, after `#account` and before `#sound`, built like the account control: a button "Settings" with `aria-expanded`, and a panel above it. Plain type. Escape closes it and returns focus to the editor. A click outside closes it. With no bridge it shows the candle's part alone.
+**The panel.** `<div id="settings" role="group" aria-label="Settings">` in `#corner`, after `#account` and before `#sound`, a corner tag "Settings" with `aria-expanded`, and its card. Escape closes it and returns focus to the editor. A click outside closes it. With no bridge it shows the candle's part alone.
 
 | Part | Controls |
 |---|---|
-| Deliveries | Four radio buttons: "Every half minute", "Four rounds a day, at 8, 12, 16 and 20 o'clock", "Two rounds a day, at 9 and 17 o'clock", "As letters come". Under them one line: "The courier comes next at 16:00. 2 letters wait at the door." or "Nothing waits at the door." Then a button "Call the courier now". |
+| Deliveries | Four radio buttons: "Every half minute", "At 8, 12, 16 and 20 o'clock", "At 9 and 17 o'clock", "As letters come". Under them one line: "The courier comes next at 16:00. 2 letters wait at the door." or "Nothing waits at the door." Then a button "Call the courier now". |
 | When the window is hidden | A checkbox: "Tell me on the desktop when letters come". |
-| Candle | Five radio buttons: "15 minutes" to "90 minutes". |
+| Candle | Five radio buttons drawn as one bar: 15, 25, 45, 60 and 90 minutes. |
 | Important senders | A list of the addresses, each with a button "Remove". With none: "None yet. Open a letter and choose Important sender." |
 
 - Times are formatted with `Intl.DateTimeFormat(undefined, { timeStyle: 'short' })`.
@@ -3621,22 +3634,11 @@ attachments: files.map((f) => ({
 
 ### Files in a letter that is read
 
-After the body and the plates, where step 3a's sentence stood:
+Under the letter's header and above the body, `<section class="files" aria-label="Files with this letter">`: one tag for each file, two side by side where they fit, and "Save all 3" under them.
 
-```html
-<section class="files" aria-label="Files with this letter">
-  <p class="aside">With this letter:</p>
-  <ul>
-    <li><button type="button" class="file" aria-label="Save report.pdf, 240 kB"><bdi>report.pdf</bdi> (240 kB)</button></li>
-    <li><span class="file"><bdi>notes.txt</bdi></span> Saved in Downloads. <button type="button">Open</button> <button type="button">Show in folder</button></li>
-  </ul>
-  <button type="button">Save all 3</button>
-</section>
-```
+Each tag is one discriminated union:
 
-Each row is one discriminated union:
-
-| State | The row shows |
+| State | The tag shows |
 |---|---|
 | `idle` | The name and the size, as one button. Activating it saves. |
 | `saving` | "Saving report.pdf." and a "Stop" button. |
@@ -3644,8 +3646,8 @@ Each row is one discriminated union:
 | `saved`, a program | The name, then "This is a program or a script. Scriptorium saved it and will not open it.", and "Show in folder". |
 | `failed` | The error's sentence and "Try again". |
 
-- In the handwriting font at 48 px, underlined like the letter's other buttons. Names go in `<bdi>`, set with `textContent`.
-- "Save all" shows with two files or more, and saves the `idle` rows one after another.
+- In the app's type. An `idle` tag is one button. Names go through `nameElement`: see "The interface".
+- "Save all" shows with three files or more, and saves the `idle` rows one after another.
 - The rows of a letter keep their state for the session, with its body. A file that was saved shows as saved when the user comes back.
 - The state changes at once in the handler. Nothing is animated, and a save never holds a key: the user leafs on and the save goes on. Leaving the letter does not stop it.
 - The status line says the same sentence as the row when a save ends, so a screen reader hears it.
@@ -3654,21 +3656,10 @@ Each row is one discriminated union:
 
 ### Files in a letter that is written
 
-**The heading** gets one button and one line.
+**The heading** gets one line under Subject, above the rule: "Files", a chip for each file with its size and a cross ("Take report.pdf off the letter"), and "Enclose" at the end. The line is always there.
 
-```html
-<div class="line">…To… <button type="button" id="add-cc">Cc</button>
-  <button type="button" id="enclose" aria-label="Enclose a file">Enclose</button></div>
-…
-<div class="line" id="files-line" hidden><span class="tag" id="files-tag">Files</span>
-  <ul id="files" aria-labelledby="files-tag">
-    <li><bdi>report.pdf</bdi> (240 kB) <button type="button" aria-label="Take report.pdf off the letter">off</button></li>
-  </ul></div>
-```
-
-- The line is under Subject, above the rule, hidden while the letter has no file. One line, 48 px, `white-space: nowrap`, scrolling sideways with the scrollbar hidden. With it the heading takes about 250 px, or 320 px with Cc.
-- After the last file, when there are two or more: the total, "3.4 MB of 20".
-- Tab goes To, Cc, Subject, each file's "off", the body. Enter in Subject still goes to the body.
+- More chips than fit scroll sideways. With two files or more their total stands under the word "Files".
+- Tab goes To, Cc, Subject, each file's cross, "Enclose", the body. Enter in Subject still goes to the body.
 - "Enclose" calls `chooseEnclosures`. The page saves the paper first, so there is an id. The chooser is the system's own window. Scriptorium's window stays live under it: the quill, the lamp and a delivery go on.
 - **A paper with a file is not empty.** It is saved with four empty fields, and the seal does not call the page empty.
 
@@ -4516,17 +4507,17 @@ export function takeBack(cup: Cup): { next: Cup; restored: boolean };
 
 | The page and the cup | Label | On activation | Status text |
 |---|---|---|---|
-| The draft has words or files, the cup is full | "Cup: spill the tea" | A warm seal is broken first, and nothing is sent. The letter is saved and taken off the page, and the four fields are empty. The strip `#spilt` shows "Take it back". `cup-spill`. | "Tea all over your letter. The wet sheet is thrown away in 8 seconds. Escape takes it back.", held for the wait |
+| The draft has words or files, the cup is full | "Cup: spill the tea" | A warm seal is broken first, and nothing is sent. The letter is saved and taken off the page, and the four fields are empty. The cup's slip shows "Take it back". `cup-spill`. | "Tea all over your letter. The wet sheet is thrown away in 8 seconds. Escape takes it back.", held for the wait |
 | The draft is empty, the cup is full | "Cup: spill the tea" | The cup spills. No strip. | "Tea runs over the empty page. Nothing was lost." |
 | A letter, a list or the sheet is on the page | "Cup: spill the tea" | The cup rocks 9 degrees twice (450 ms) and stays full. `cup-rock`. | "The cup rocks and settles. Tea spills only over what you write." |
 | A letter is under the tea | "Cup: throw the wet sheet away" | 600 ms or more after the first press: the paper is thrown away now and the cup is set right. `cup-set`. | "The wet sheet is thrown away. A fresh one lies ready." |
 | The cup is spilt over an empty page | "Cup: set it right" | The cup is set right. `cup-set`. | "The cup is set right." |
 
 - **The end of the wait** does what the fourth row does, by itself, with the same sentence. Over an empty page it says nothing.
-- **Taking it back:** Escape while the focus is in the draft, on `body`, on the cup's button or on the seal's; Z while the focus is in no field; Ctrl+Z in the draft while the fresh sheet is still empty, where the editor's own undo has nothing to undo; or the strip's button. The letter is on the page again with every field and file as it was, under its own paper id, and the caret is in the body. The cup is set right with `cup-set`. "The tea is blotted up. Your letter is as it was."
+- **Taking it back:** Escape while the focus is in the draft, on `body`, on the cup's button or on the seal's; Z while the focus is in no field; Ctrl+Z in the draft while the fresh sheet is still empty, where the editor's own undo has nothing to undo; or the slip's button. The letter is on the page again with every field and file as it was, under its own paper id, and the caret is in the body. The cup is set right with `cup-set`. "The tea is blotted up. Your letter is as it was."
 - **A warm seal comes first.** Escape with a letter sealed and a cup spilt breaks the seal. A second Escape takes the letter back from the tea.
 - **Writing during the wait** is writing a new letter on the fresh sheet. It is saved as its own paper. Taking the old letter back then sets the new one aside under Unsent, as opening any paper from Unsent does (measured).
-- The strip `#spilt` is plain DOM at the bottom centre, one row above `#held`, so the coffer's strip and the cup's never cover each other.
+- The wait has its own slip (`data-wait="cup"`), which never covers the coffer's or the brazier's.
 - The wet paper is not listed under Unsent during the wait.
 - With no bridge (`npm run dev:web`) the letter under the tea is kept in memory, and the rest is the same.
 

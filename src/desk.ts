@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { approach } from './ease';
+import { el } from './parts';
 import type { Stage } from './scene';
 import type { DeskObject, DeskObjectId, DeskObjects } from './objects';
 
@@ -10,9 +11,7 @@ const RISE = 0.004;
 const RISE_PER_S = RISE / 0.12;
 const HOVER_INTENSITY = 0.35;
 const HOVER_PER_S = HOVER_INTENSITY / 0.15;
-const STATUS_MS = 4000;
-const OUTLINE = 6; // CSS px: the focus outline's width plus its offset
-const LABEL_ROOM = 44; // CSS px under a button that its label needs
+const OUTLINE = 9; // CSS px: the focus outline's width plus its offset
 const EMPTY_PLACE = new THREE.Vector3(0.115, 0.004, 0.078); // one letter
 
 export interface Desk {
@@ -27,51 +26,47 @@ export interface Desk {
 interface Slot {
   readonly object: DeskObject;
   readonly button: HTMLButtonElement;
-  readonly label: HTMLSpanElement;
+  /** The tag on its string: the object's name, and what a press would do. */
+  readonly tag: HTMLElement;
+  readonly name: HTMLElement;
+  readonly does: HTMLElement;
+  readonly string: SVGPathElement;
+  /** The label the tag shows now, which is also the button's accessible name. */
+  label: string;
+  /** The tag is out, and where it hangs is worked out. */
+  hung: boolean;
   readonly restY: number;
   lift: number;
   /** Last written button box, in CSS px: left, top, width, height. */
   box: [number, number, number, number];
 }
 
-/** One sentence at a time at the bottom of the window; it fades, but stays in the DOM until the next. */
-/** Shows a sentence for 4 s, for `hold` ms, or with `hold: true` until the next sentence. */
-/** `detail` is a server's own words, shown small under the sentence. */
-export type Say = (text: string, hold?: number | true, detail?: string) => void;
-
-const DETAIL_MAX = 200;
-
 /**
- * The status line, kept clear of the corner controls. CSS places it from two numbers kept here: the corner's
- * width, and the line's own height, which lifts the reading bar when a sentence wraps.
+ * Where an object's tag hangs: over bare wood, clear of the page, the reading tabs and the next object. `tied`:
+ * the point of the object's box, in parts of it, that the string is tied to. `hole`: the hole in the tag, in
+ * parts of the box and then in px at 1920 wide. `side`: the end of the tag that has the hole.
  */
-export function createStatus(el: HTMLElement, corner: HTMLElement): Say {
-  const root = document.documentElement.style;
-  const measure = new ResizeObserver(() => {
-    root.setProperty('--corner-width', `${corner.offsetWidth}px`);
-    root.setProperty('--status-height', `${el.offsetHeight}px`);
-  });
-  measure.observe(corner);
-  measure.observe(el);
-  let timer = 0;
-  return (text, hold, detail) => {
-    el.textContent = text;
-    if (detail) {
-      const small = document.createElement('small');
-      small.textContent = `The server said: ${detail.slice(0, DETAIL_MAX)}`;
-      el.append(small);
-    }
-    el.classList.add('shown');
-    clearTimeout(timer);
-    if (hold !== true) timer = window.setTimeout(() => el.classList.remove('shown'), hold ?? STATUS_MS);
-  };
+interface Hang {
+  readonly tied: readonly [number, number];
+  readonly hole: readonly [number, number, number, number];
+  readonly side: 'left' | 'right';
 }
+const HANG: Record<DeskObjectId, Hang> = {
+  seal: { tied: [0.12, 0.45], hole: [0, 0.5, -26, 34], side: 'right' },
+  letters: { tied: [0.42, 0.95], hole: [0.5, 1, 6, 16], side: 'left' },
+  candle: { tied: [0.05, 0.75], hole: [0, 0.6, -22, 44], side: 'right' },
+  coffer: { tied: [0.16, 0.86], hole: [0, 1, -45, 48], side: 'left' },
+  cup: { tied: [0.85, 0.12], hole: [1, 0, 22, -10], side: 'left' },
+  brazier: { tied: [0.95, 0.35], hole: [1, 0.4, 22, 14], side: 'left' },
+};
+const HOLE_IN = 17; // px from the tag's end to its hole
+const SVG = 'http://www.w3.org/2000/svg';
 
 export function mountDesk(
   stage: Stage,
   objects: DeskObjects,
-  /** What lies on the parchment: a pointer over it means no object is hot. */
-  page: HTMLElement,
+  /** The page and every control above the scene: a pointer over one of them means no object is hot. */
+  covers: readonly HTMLElement[],
   group: HTMLElement,
   say: (text: string) => void,
   /** Back to the page: the draft, or whatever lies on it. */
@@ -85,11 +80,18 @@ export function mountDesk(
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'desk-object';
-    const label = document.createElement('span');
-    label.className = 'label';
-    button.append(label);
+    button.dataset['object'] = id;
+    const svg = document.createElementNS(SVG, 'svg');
+    svg.classList.add('string');
+    svg.setAttribute('aria-hidden', 'true');
+    const string = document.createElementNS(SVG, 'path');
+    svg.append(string);
+    const name = el('b');
+    const does = el('span');
+    const tag = el('span', `hang hole-${HANG[id].side}`, el('span', 'in', name, does));
+    button.append(svg, tag);
     group.append(button);
-    return { object, button, label, restY: object.root.position.y, lift: 0, box: [0, 0, 0, 0] };
+    return { object, button, tag, name, does, string, label: '', hung: false, restY: object.root.position.y, lift: 0, box: [0, 0, 0, 0] };
   });
   const byRoot = new Map(slots.map((s) => [s.object.root, s]));
 
@@ -105,15 +107,15 @@ export function mountDesk(
     for (const s of slots) s.object.skip();
   };
 
-  // picking: one ray against the desk objects, never the clutter; the page wins over them
+  // picking: one ray against the desk objects, never the clutter; the page and the controls win over them
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
   const roots = slots.map((s) => s.object.root);
-  const pointer = { x: 0, y: 0, present: false, overPage: false, moved: false };
+  const pointer = { x: 0, y: 0, present: false, covered: false, moved: false };
   const lastCamera = new THREE.Vector3();
 
   const pick = (): Slot | null => {
-    if (!pointer.present || pointer.overPage) return null;
+    if (!pointer.present || pointer.covered) return null;
     ndc.set((pointer.x / innerWidth) * 2 - 1, -(pointer.y / innerHeight) * 2 + 1);
     raycaster.setFromCamera(ndc, camera);
     const hit = raycaster.intersectObjects(roots, true)[0];
@@ -128,7 +130,7 @@ export function mountDesk(
     pointer.x = e.clientX;
     pointer.y = e.clientY;
     pointer.present = true;
-    pointer.overPage = e.target instanceof Node && page.contains(e.target);
+    pointer.covered = covers.some((c) => e.target instanceof Node && c.contains(e.target));
     pointer.moved = true;
   };
   addEventListener('pointermove', track);
@@ -178,7 +180,8 @@ export function mountDesk(
     return bounds;
   };
 
-  const placeButton = (slot: Slot) => {
+  /** Lays the button over its object. Returns whether it moved. */
+  const placeButton = (slot: Slot): boolean => {
     boundsOf(slot.object);
     let left = Infinity;
     let top = Infinity;
@@ -200,15 +203,29 @@ export function mountDesk(
     right = Math.min(right, innerWidth - OUTLINE);
     bottom = Math.min(bottom, innerHeight - OUTLINE);
     const box: Slot['box'] = [left, top, right - left, bottom - top];
-    if (box.every((v, i) => Math.abs(v - slot.box[i]!) < 0.5)) return;
+    if (box.every((v, i) => Math.abs(v - slot.box[i]!) < 0.5)) return false;
     slot.box = box;
     const style = slot.button.style;
     style.left = `${box[0]}px`;
     style.top = `${box[1]}px`;
     style.width = `${box[2]}px`;
     style.height = `${box[3]}px`;
-    // the label goes under the object, or over it when the window's bottom edge has no room for it
-    slot.button.classList.toggle('label-above', bottom + LABEL_ROOM > innerHeight);
+    return true;
+  };
+
+  /** Hangs the tag, in the button's own px, and ties the string to it. */
+  const hang = ({ object, tag, string, box: [left, top, width, height] }: Slot) => {
+    const { tied, hole, side } = HANG[object.id];
+    const k = innerWidth / 1920;
+    const [w, h] = [tag.offsetWidth, tag.offsetHeight];
+    const out = side === 'left' ? -HOLE_IN : HOLE_IN - w;
+    const x = Math.min(Math.max(left + width * hole[0] + hole[2] * k + out, OUTLINE), innerWidth - w - OUTLINE) - left;
+    const y = Math.min(Math.max(top + height * hole[1] + hole[3] * k - h / 2, OUTLINE), innerHeight - h - OUTLINE) - top;
+    tag.style.left = `${x}px`;
+    tag.style.top = `${y}px`;
+    const [ax, ay] = [width * tied[0], height * tied[1]];
+    const [bx, by] = [x - out, y + h / 2];
+    string.setAttribute('d', `M${ax} ${ay} C ${ax + (bx - ax) * 0.2} ${ay + (by - ay) * 0.6 + 8}, ${bx - (bx - ax) * 0.3} ${by - (by - ay) * 0.3}, ${bx} ${by}`);
   };
 
   return {
@@ -228,16 +245,25 @@ export function mountDesk(
       document.body.classList.toggle('pointing', pointerHot !== null);
 
       for (const slot of slots) {
-        const { object, button, label } = slot;
+        const { object, button } = slot;
         const hot = slot === pointerHot || slot === focusHot;
         slot.lift = reduced.matches ? 0 : approach(slot.lift, hot ? RISE : 0, RISE_PER_S * dt);
         object.root.position.y = slot.restY + slot.lift;
         object.update(dt, now);
         object.root.updateMatrixWorld(true);
-        placeButton(slot);
-        button.classList.toggle('hot', hot);
+        const moved = placeButton(slot);
+        const turned = button.classList.toggle('hot', hot);
         const text = object.label();
-        if (label.textContent !== text) label.textContent = text;
+        const renamed = slot.label !== text;
+        if (renamed) {
+          slot.label = text;
+          button.ariaLabel = text;
+          const colon = text.indexOf(': ');
+          slot.name.textContent = text.slice(0, colon);
+          slot.does.textContent = text.charAt(colon + 2).toUpperCase() + text.slice(colon + 3);
+        }
+        if (turned && (moved || renamed || !slot.hung)) hang(slot);
+        slot.hung = turned;
         const pressed = object.pressed?.();
         if (pressed !== undefined && button.ariaPressed !== String(pressed)) button.ariaPressed = String(pressed);
       }

@@ -1,4 +1,4 @@
-// Suggestions under the recipients strip: people from the mail read in this session, in memory only.
+// Suggestions beside the address line: people from the mail read in this session, in memory only.
 // Never saved, never sent to main.
 import type { Correspondent } from './shared/ipc';
 
@@ -60,7 +60,15 @@ export function mountSuggestions(fields: readonly HTMLElement[], list: HTMLEleme
         li.id = `suggestion-${i}`;
         li.setAttribute('role', 'option');
         li.setAttribute('aria-selected', String(i === chosen));
-        li.textContent = shown(c);
+        const name = document.createElement('b');
+        name.dir = 'auto';
+        name.textContent = c.name || c.address;
+        li.append(name);
+        if (c.name && c.name !== c.address) {
+          const address = document.createElement('span');
+          address.textContent = c.address;
+          li.append(' ', address);
+        }
         li.addEventListener('pointerdown', (e) => {
           e.preventDefault(); // the field keeps its focus
           chosen = i;

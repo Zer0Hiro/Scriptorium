@@ -1,6 +1,6 @@
-// The cup's wait on the page: the strip with "Take it back", the timer, and what is said. The state itself
+// The cup's wait on the page: the slip with "Take it back", the timer, and what is said. The state itself
 // is `src/spill.ts`; the cup's motion is in `src/objects.ts`.
-import type { Say } from './desk';
+import type { Say, Slips } from './slips';
 import type { CupAnswer, CupControl } from './objects';
 import { expire, FULL, press, takeBack, WAIT_MS, type Cup, type PageState } from './spill';
 
@@ -21,9 +21,7 @@ export interface Spillable {
 
 export interface SpillingHost {
   readonly draft: Spillable;
-  /** The strip with "Take it back" while a letter lies under the tea. */
-  readonly strip: HTMLElement;
-  readonly stripButton: HTMLButtonElement;
+  readonly slips: Slips;
   readonly say: Say;
   /** The cup is set right by something other than a press on it: the wait ended, or the letter was taken back. */
   readonly settle: () => void;
@@ -31,7 +29,7 @@ export interface SpillingHost {
 }
 
 export interface Spilling extends CupControl {
-  /** Escape, Z or the strip's button. Returns whether a letter came back. */
+  /** Escape, Z or the slip's button. Returns whether a letter came back. */
   readonly takeBack: () => boolean;
   /** A letter lies under the tea and can still be taken back. */
   readonly waiting: () => boolean;
@@ -44,14 +42,13 @@ export function mountSpilling(host: SpillingHost): Spilling {
   let timer = 0;
   let waitMs = WAIT_MS;
 
-  /** The wait is over: the wet sheet goes, and the strip with it. Returns what to say. */
+  /** The wait is over: the wet sheet goes, and its slip with it. Returns what to say. */
   const settle = (): string => {
     const lost = taken;
     clearTimeout(timer);
     cup = FULL;
     taken = null;
-    if (host.strip.contains(document.activeElement)) host.home();
-    host.strip.hidden = true;
+    host.slips.hide('cup');
     if (!lost) return 'The cup is set right.';
     lost.discard();
     return 'The wet sheet is thrown away. A fresh one lies ready.';
@@ -64,17 +61,12 @@ export function mountSpilling(host: SpillingHost): Spilling {
     clearTimeout(timer);
     cup = step.next;
     taken = null;
-    host.strip.hidden = true;
+    host.slips.hide('cup');
     lost?.restore();
     host.settle();
     host.say('The tea is blotted up. Your letter is as it was.');
     return true;
   };
-
-  host.stripButton.addEventListener('click', () => {
-    back();
-    host.home();
-  });
 
   const onPress = (): CupAnswer => {
     const now = Date.now();
@@ -103,9 +95,21 @@ export function mountSpilling(host: SpillingHost): Spilling {
       return { kind: 'spill' };
     }
     taken = host.draft.take();
-    host.strip.hidden = false;
     const seconds = Math.round(wait / 1000);
-    host.say(`Tea all over your letter. The wet sheet is thrown away in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}. Escape takes it back.`, wait);
+    host.say(
+      host.slips.show('cup', {
+        title: 'Tea all over your letter.',
+        rest: `The wet sheet is thrown away in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}.`,
+        how: 'Escape takes it back.',
+        cap: 'Esc',
+        action: 'Take it back',
+        takeBack: () => {
+          back();
+          host.home(); // the letter is on the page again, with a caret of its own
+        },
+      }),
+      wait,
+    );
     return { kind: 'spill' };
   };
 
