@@ -1,7 +1,7 @@
-// Shared helpers for the procedural art: seeded randomness, noise, canvas painting, geometry.
+// Shared helpers for the procedural art: seeded randomness, noise, brushwork, forms and their outlines.
 // Units are metres, Y is up, +Z points at the viewer. Everything is seeded: same output every run.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 let seed = 1;
 export function rand() { // mulberry32
@@ -58,18 +58,6 @@ export function texture(c, { srgb = true, jpeg = true, mirror = false } = {}) {
   if (jpeg) t.userData.mimeType = 'image/jpeg'; // GLTFExporter embeds PNG otherwise
   return t;
 }
-export function resized(c, w, h) {
-  const [o, g] = canvas(w, h);
-  g.imageSmoothingQuality = 'high';
-  g.drawImage(c, 0, 0, w, h);
-  return o;
-}
-export function blurred(c, px) {
-  const [o, g] = canvas(c.width, c.height);
-  g.filter = `blur(${px}px)`;
-  g.drawImage(c, 0, 0);
-  return o;
-}
 // Fill a canvas pixel by pixel: fn(x, y) returns [r, g, b] or [r, g, b, a], 0..255.
 export function pixels(g, fn) {
   const { width: w, height: h } = g.canvas;
@@ -85,7 +73,6 @@ export function pixels(g, fn) {
   }
   g.putImageData(img, 0, 0);
 }
-export const readPixels = (g) => g.getImageData(0, 0, g.canvas.width, g.canvas.height).data;
 // Soft round brush dab: the basic "painterly" mark.
 export function dab(g, x, y, r, rgb, a) {
   const gr = g.createRadialGradient(x, y, 0, x, y, r);
@@ -93,24 +80,6 @@ export function dab(g, x, y, r, rgb, a) {
   gr.addColorStop(1, `rgba(${rgb},0)`);
   g.fillStyle = gr;
   g.fillRect(x - r, y - r, r * 2, r * 2);
-}
-export function dabs(g, n, w, h, r0, r1, palette, a0, a1) {
-  for (let i = 0; i < n; i++) dab(g, R(0, w), R(0, h), R(r0, r1), pick(palette), R(a0, a1));
-}
-// Short flat brush strokes along `angle` (radians), jittered: breaks up anything that looks computed.
-export function strokes(g, n, w, h, { len = [20, 80], width = [4, 12], angle = 0, spread = 0.3, palette, alpha = [0.03, 0.09] }) {
-  g.save();
-  g.lineCap = 'round';
-  for (let i = 0; i < n; i++) {
-    const x = R(0, w), y = R(0, h), a = angle + R(-spread, spread), l = R(len[0], len[1]);
-    g.beginPath();
-    g.moveTo(x, y);
-    g.quadraticCurveTo(x + Math.cos(a) * l * 0.5 + R(-3, 3), y + Math.sin(a) * l * 0.5 + R(-3, 3), x + Math.cos(a) * l, y + Math.sin(a) * l);
-    g.lineWidth = R(width[0], width[1]);
-    g.strokeStyle = `rgba(${pick(palette)},${R(alpha[0], alpha[1])})`;
-    g.stroke();
-  }
-  g.restore();
 }
 // An irregular closed blob path around (x, y): ink blots, wax drips, stains, burn bites.
 export function blob(g, x, y, r, { wobble = 0.3, points = 14, squash = 1 } = {}) {
@@ -124,59 +93,78 @@ export function blob(g, x, y, r, { wobble = 0.3, points = 14, squash = 1 } = {})
   }
   g.closePath();
 }
-// Greyscale height canvas -> tangent-space normal map (OpenGL convention, as glTF expects).
-export function normalMap(heightCanvas, strength = 2, wrap = false) {
-  const w = heightCanvas.width, h = heightCanvas.height;
-  const src = readPixels(heightCanvas.getContext('2d'));
-  const [c, g] = canvas(w, h);
-  const cl = (v, m) => (wrap ? (v + m) % m : Math.min(m - 1, Math.max(0, v)));
-  const H = (x, y) => src[(cl(y, h) * w + cl(x, w)) * 4] / 255;
-  pixels(g, (x, y) => {
-    const nx = (H(x - 1, y) - H(x + 1, y)) * strength, ny = (H(x, y + 1) - H(x, y - 1)) * strength;
-    const l = Math.hypot(nx, ny, 1);
-    return [(nx / l * 0.5 + 0.5) * 255, (ny / l * 0.5 + 0.5) * 255, (1 / l * 0.5 + 0.5) * 255];
-  });
-  return c;
+/** One opaque stroke with a taper, bent by `bow`, its tail left ragged by the bristles (`dry`). */
+export function stroke(g, x, y, len, wid, ang, style, { dry = 0.3, bow = 0 } = {}) {
+  g.save();
+  g.translate(x, y);
+  g.rotate(ang);
+  g.fillStyle = style;
+  const n = 7,
+    top = [],
+    bot = [];
+  for (let i = 0; i <= n; i++) {
+    const u = i / n,
+      t = Math.min(1, Math.min(u * 6, (1 - u) * 3) + 0.25),
+      w = wid * 0.5 * t,
+      b = bow * Math.sin(u * Math.PI);
+    top.push([(u - 0.5) * len, b - w * R(0.8, 1.1)]);
+    bot.push([(u - 0.5) * len, b + w * R(0.8, 1.1)]);
+  }
+  g.beginPath();
+  for (const [a, b] of [...top, ...bot.reverse()]) g.lineTo(a, b);
+  g.closePath();
+  g.fill();
+  if (dry > 0) {
+    // bristles leave the stroke's tail ragged
+    for (let i = 0; i < wid * 0.35; i++) {
+      const yy = R(-0.5, 0.5) * wid + bow * 0.6;
+      g.fillRect(len * R(0.3, 0.45), yy, len * R(0.05, 0.28) * dry * 2, R(0.6, 1.5));
+    }
+  }
+  g.restore();
 }
-// A near-white hand-worked surface: blotches, warm and cool drifts, scratches, specks. Parts are
-// coloured by vertex tint on top of it, so one texture serves every part of an object.
-// `gloss` paints fixed highlights down a turned object: [u, half-width, alpha] each, u = 0 facing the viewer.
-export function surface(size, { contrast = 0.2, scratches = 40, specks = 60, streak = 0, s = 0, grain = 0, gloss = [] } = {}) {
-  const [c, g] = canvas(size, size);
-  pixels(g, (x, y) => {
-    const u = x / size * 6, v = y / size * 6;
-    let n = fbm(u, v * (streak ? 0.25 : 1), 5, s) - 0.5;
-    if (grain) n += (fbm(u * grain, v * 0.6, 3, s + 5) - 0.5) * 0.6;
-    const warm = fbm(u * 0.5 + 9, v * 0.5, 2, s + 3) - 0.5;
-    const b = 222 * (1 + n * contrast * 2);
-    return [clamp(b * (1 + warm * 0.1), 0, 255), clamp(b * 0.985, 0, 255), clamp(b * (0.96 - warm * 0.14), 0, 255)];
-  });
-  strokes(g, 260, size, size, { len: [size * 0.05, size * 0.2], width: [size * 0.01, size * 0.04], angle: streak ? Math.PI / 2 : R(0, 3),
-    spread: streak ? 0.15 : 1.6, palette: ['60,40,30', '255,250,240', '120,90,70'], alpha: [0.03, 0.08] });
-  g.lineCap = 'round';
-  for (let i = 0; i < scratches; i++) {
-    const x = R(0, size), y = R(0, size), a = R(0, 6.3), l = R(size * 0.02, size * 0.15);
-    g.beginPath();
-    g.moveTo(x, y);
-    g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l);
-    g.lineWidth = R(0.5, 1.4);
-    g.strokeStyle = rand() < 0.6 ? `rgba(255,252,244,${R(0.15, 0.45)})` : `rgba(40,26,18,${R(0.15, 0.4)})`;
-    g.stroke();
+/** public/textures/brush.png, the marks src/look.glsl paints with. r: one value a stroke, g: bristles, b: broad strokes. It tiles. */
+export function brushCanvas() {
+  reseed('brush');
+  const S = 512,
+    layer = (n, l0, l1, w0, w1, spread) => {
+      const [c, g] = canvas(S, S);
+      g.fillStyle = '#808080';
+      g.fillRect(0, 0, S, S);
+      for (let i = 0; i < n; i++) {
+        const x = R(0, S),
+          y = R(0, S),
+          l = R(l0, l1),
+          w = R(w0, w1),
+          a = R(-spread, spread) + 0.35,
+          v = R(20, 235) | 0,
+          s = R(0, 1e6) | 0;
+        for (const ox of [-S, 0, S])
+          for (const oy of [-S, 0, S]) {
+            if (x + ox < -l || x + ox > S + l || y + oy < -l || y + oy > S + l) continue;
+            reseed('b' + s);
+            stroke(g, x + ox, y + oy, l, w, a, `rgb(${v},${v},${v})`, { dry: 0.8 });
+          }
+        reseed('n' + i);
+      }
+      return g.getImageData(0, 0, S, S).data;
+    };
+  const a = layer(1500, 40, 100, 10, 24, 0.7),
+    b = layer(2600, 24, 90, 1.5, 4, 0.35),
+    d = layer(260, 120, 240, 34, 70, 0.8);
+  const [c, g] = canvas(S, S),
+    im = g.createImageData(S, S);
+  for (let i = 0; i < a.length; i += 4) {
+    im.data[i] = a[i];
+    im.data[i + 1] = b[i];
+    im.data[i + 2] = d[i];
+    im.data[i + 3] = 255;
   }
-  for (let i = 0; i < specks; i++) dab(g, R(0, size), R(0, size), R(1, size * 0.012), '36,24,16', R(0.2, 0.6));
-  for (const [u, hw, al] of gloss) {
-    const dark = al < 0, gr = g.createLinearGradient((u - hw) * size, 0, (u + hw) * size, 0);
-    const rgb = dark ? '30,16,10' : '255,246,222';
-    gr.addColorStop(0, `rgba(${rgb},0)`);
-    gr.addColorStop(0.5, `rgba(${rgb},${Math.abs(al)})`);
-    gr.addColorStop(1, `rgba(${rgb},0)`);
-    g.fillStyle = gr;
-    g.fillRect((u - hw) * size, 0, hw * 2 * size, size);
-  }
+  g.putImageData(im, 0, 0);
   return c;
 }
 
-// ---------------------------------------------------------------- geometry
+// ---------------------------------------------------------------- forms
 export function mesh(name, geometry, material) {
   const m = new THREE.Mesh(geometry, material);
   m.name = name;
@@ -195,10 +183,9 @@ export function anchor(name, x, y, z, userData) {
   if (userData) o.userData = userData;
   return o;
 }
-const linear = (hex) => new THREE.Color(hex);
 // Give a geometry a vertex colour: `hex` times any shade it already carries.
 export function tint(geo, hex = 0xffffff) {
-  const c = linear(hex), n = geo.attributes.position.count;
+  const c = new THREE.Color(hex), n = geo.attributes.position.count;
   const old = geo.attributes.color, arr = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) {
     const s = old ? old.getX(i) : 1;
@@ -209,15 +196,6 @@ export function tint(geo, hex = 0xffffff) {
   geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
   return geo;
 }
-// Lathe from [radius, y, shade?] points. Shade (default 1) is baked into vertex colour: painted
-// shadow in the grooves, worn light on the ridges.
-export function lathe(profile, segments = 40, hex = 0xffffff) {
-  const geo = new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), segments);
-  const n = geo.attributes.position.count, arr = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) arr[i * 3] = profile[i % profile.length][2] ?? 1;
-  geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-  return tint(geo, hex);
-}
 // Move a geometry: rotate (XYZ order, radians), then translate.
 export function at(geo, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
   if (rx) geo.rotateX(rx);
@@ -226,32 +204,15 @@ export function at(geo, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
   geo.translate(x, y, z);
   return geo;
 }
-// Merge parts into one mesh (one draw call). Every part needs position, normal, uv, colour, index.
-export function merged(name, parts, material) {
-  const geos = parts.map((p) => {
-    let g = p.attributes.color ? p : tint(p);
-    if (!g.index) g = g.toNonIndexed(), g.setIndex([...Array(g.attributes.position.count).keys()]);
-    for (const key of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(key)) g.deleteAttribute(key);
-    return g;
-  });
-  const geo = mergeGeometries(geos, false);
-  if (!geo) throw new Error(`merge failed for ${name}`);
-  return mesh(name, geo, material);
-}
-// A box whose faces can take their own rectangle of the texture: uv = { px, nx, py, ny, pz, nz, all }.
-export function box(w, h, d, uv = {}, hex = 0xffffff) {
-  const geo = new THREE.BoxGeometry(w, h, d);
-  const a = geo.attributes.uv;
-  ['px', 'nx', 'py', 'ny', 'pz', 'nz'].forEach((face, f) => {
-    const r = uv[face] || uv.all;
-    if (!r) return;
-    for (let i = f * 4; i < f * 4 + 4; i++) a.setXY(i, mix(r[0], r[2], a.getX(i)), mix(r[1], r[3], a.getY(i)));
-  });
-  return tint(geo, hex);
-}
 export const cyl = (r0, r1, h, seg = 16, hex = 0xffffff, open = false) => tint(new THREE.CylinderGeometry(r0, r1, h, seg, 1, open), hex);
 export const torus = (r, tube, hex = 0xffffff, seg = 24, tseg = 8, arc = Math.PI * 2) => tint(new THREE.TorusGeometry(r, tube, tseg, seg, arc), hex);
 export const ball = (r, hex = 0xffffff, w = 12, h = 8) => tint(new THREE.SphereGeometry(r, w, h), hex);
+export function scaled(geo, x, y, z) { geo.scale(x, y, z); return geo; }
+export function uvRect(geo, [u0, v0, u1, v1]) {
+  const a = geo.attributes.uv;
+  for (let i = 0; i < a.count; i++) a.setXY(i, mix(u0, u1, a.getX(i)), mix(v0, v1, a.getY(i)));
+  return geo;
+}
 // Grid surface from a function (u, v in 0..1) -> [x, y, z]; UVs are (u, v).
 export function sheet(nu, nv, fn, hex = 0xffffff) {
   const pos = [], uv = [], idx = [];
@@ -274,78 +235,153 @@ export function sheet(nu, nv, fn, hex = 0xffffff) {
   geo.computeVertexNormals();
   return tint(geo, hex);
 }
-export const std = (name, opts) => new THREE.MeshStandardMaterial({ name, ...opts });
-// Unlit teardrop flame, pivot at its base. `h` is its height.
-export function flameMesh(name, materialName, h = 0.04) {
-  const [c, g] = canvas(8, 64);
-  const gr = g.createLinearGradient(0, 64, 0, 0); // v=0 (base) is the bottom row
-  gr.addColorStop(0, '#6a2a14');
-  gr.addColorStop(0.1, '#d8621a');
-  gr.addColorStop(0.3, '#ffb648');
-  gr.addColorStop(0.55, '#ffe6a8');
-  gr.addColorStop(0.8, '#ffba56');
-  gr.addColorStop(1, '#ff8226');
-  g.fillStyle = gr;
-  g.fillRect(0, 0, 8, 64);
-  const k = h / 0.047;
-  const geo = new THREE.LatheGeometry([
-    [0, 0], [0.0032, 0.002], [0.0066, 0.01], [0.0068, 0.017], [0.0048, 0.028], [0.0022, 0.038], [0.0008, 0.044], [0, 0.047],
-  ].map(([r, y]) => new THREE.Vector2(r * k, y * k)), 20);
-  return mesh(name, geo, new THREE.MeshBasicMaterial({ name: materialName, map: texture(c, { jpeg: false }) }));
+/** How a part is painted, as `_mat` in src/look.glsl: gloss, metal, glow. One mesh can so hold glaze, brass and wax. */
+export function finish(geo, gloss = 0.2, metal = 0, glow = 0) {
+  const n = geo.attributes.position.count, a = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) a.set([gloss, metal, glow], i * 3);
+  geo.setAttribute('_mat', new THREE.BufferAttribute(a, 3));
+  return geo;
 }
-
-// ---------------------------------------------------------------- more surfaces and UV tools
-// Near-white wood with the grain running along u, for parts coloured by vertex tint.
-export function woodSurface(size, s = 0) {
-  const [c, g] = canvas(size, size);
-  pixels(g, (x, y) => {
-    const gy = y + (fbm(x * 0.006, y * 0.01, 2, s) - 0.5) * 30;
-    const n1 = fbm(x * 0.006, gy * 0.11, 4, s + 1), n2 = fbm(x * 0.03, gy * 0.6, 2, s + 2);
-    const line = smooth(0.55, 1, Math.sin(gy * 0.5 + n1 * 8)) * (0.4 + n2);
-    const t = 0.72 + 0.4 * n1 + 0.15 * (n2 - 0.5) - 0.3 * line;
-    return [clamp(232 * t, 0, 255), clamp(216 * t, 0, 255), clamp(196 * t, 0, 255)];
+/** A part too small or too hidden to be worth an outline of its own. */
+export const plain = (geo) => { geo.userData.plain = true; return geo; };
+// Lathe from [radius, y, shade?] points. Shade (default 1) is baked into the vertex colour: painted
+// shadow in the grooves, worn light on the ridges.
+export function lathe(profile, segments, hex = 0xffffff, gloss = 0.2, metal = 0, glow = 0) {
+  const geo = new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), segments);
+  const n = geo.attributes.position.count, shade = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) shade[i * 3] = profile[i % profile.length][2] ?? 1;
+  geo.setAttribute('color', new THREE.BufferAttribute(shade, 3));
+  return finish(tint(geo, hex), gloss, metal, glow);
+}
+/** Hand-made: a slow three-dimensional wobble, the same for vertices that share a place. */
+export function wonk(geo, amp = 0.001, f = 60, s = 0) {
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i),
+      y = p.getY(i),
+      z = p.getZ(i);
+    p.setXYZ(
+      i,
+      x + amp * (Math.sin(y * f + s) + 0.6 * Math.sin(z * f * 1.7 + s * 2.1)),
+      y + amp * 0.5 * (Math.sin(x * f * 0.9 + s * 1.3) + Math.sin(z * f * 1.1 + s)),
+      z + amp * (Math.sin(y * f * 1.1 + s * 1.7) + 0.6 * Math.sin(x * f * 1.5 + s)),
+    );
+  }
+  return geo;
+}
+/**
+ * Flutes a turned form between heights y0 and y1: `n` full round lobes with a crease between each two. Give the
+ * lathe a multiple of 2n segments, six to a lobe or more, so that the creases fall on its columns and the lobes stay round.
+ */
+export function flute(geo, n, amp, y0 = -1, y1 = 9, sharp = 1) {
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i),
+      y = p.getY(i),
+      z = p.getZ(i),
+      k = smooth(y0, y0 + 0.004, y) * smooth(y1, y1 - 0.004, y);
+    const w = Math.abs(Math.cos((Math.atan2(z, x) * n) / 2)) ** sharp,
+      m = 1 + amp * k * (w - 0.5);
+    p.setX(i, x * m);
+    p.setZ(i, z * m);
+  }
+  geo.computeVertexNormals();
+  return closeSeams(geo);
+}
+/** A box with worn, paler edges. */
+export function rbox(w, h, d, r, hex, { gloss = 0.15, metal = 0, glow = 0, seg = 1, edge = 1.35, uv } = {}) {
+  const geo = new RoundedBoxGeometry(w, h, d, seg, r),
+    p = geo.attributes.position,
+    n = p.count,
+    sh = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const near = (Math.abs(p.getX(i)) > w / 2 - r * 0.9 ? 1 : 0) + (Math.abs(p.getY(i)) > h / 2 - r * 0.9 ? 1 : 0) + (Math.abs(p.getZ(i)) > d / 2 - r * 0.9 ? 1 : 0);
+    sh[i * 3] = near > 1 ? edge : 1;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(sh, 3));
+  tint(geo, hex);
+  if (uv) {
+    const a = geo.attributes.uv,
+      q = geo.attributes.normal;
+    for (let i = 0; i < n; i++) {
+      const top = Math.abs(q.getY(i)) > 0.7,
+        r4 = top ? uv.top : uv.side;
+      const u = p.getX(i) / w + 0.5,
+        v = top ? 0.5 - p.getZ(i) / d : p.getY(i) / h + 0.5;
+      a.setXY(i, mix(r4[0], r4[2], u), mix(r4[1], r4[3], v));
+    }
+  }
+  return finish(geo, gloss, metal, glow);
+}
+export const std = (name, opts) => new THREE.MeshStandardMaterial({ name, roughness: 0.8, metalness: 0, ...opts });
+/**
+ * Merges parts into one mesh, one draw call. With `line` above 0 it draws its own outline in the same call: the parts
+ * again, turned inside out, which the vertex shader swells by `_hull`.
+ */
+export function merge(name, parts, material, line = 0) {
+  const shells = line ? parts.filter((g) => !g.userData.plain) : [];
+  for (const g of parts) {
+    if (!g.attributes.color) tint(g);
+    if (!g.attributes._mat) finish(g);
+    if (!g.index) g.setIndex([...Array(g.attributes.position.count).keys()]);
+  }
+  const all = [...parts, ...shells], total = all.reduce((n, g) => n + g.attributes.position.count, 0);
+  const geo = new THREE.BufferGeometry();
+  for (const key of ['position', 'normal', 'uv', 'color', '_mat']) {
+    const size = key === 'uv' ? 2 : 3, a = new Float32Array(total * size);
+    let at = 0;
+    for (const g of all) {
+      a.set(g.attributes[key].array.subarray(0, g.attributes.position.count * size), at);
+      at += g.attributes.position.count * size;
+    }
+    geo.setAttribute(key, new THREE.BufferAttribute(a, size));
+  }
+  const index = [];
+  let base = 0;
+  all.forEach((g, k) => {
+    for (let i = 0; i < g.index.count; i += 3) {
+      const [a, b, c] = [0, 1, 2].map((j) => g.index.getX(i + j) + base);
+      index.push(a, ...(k < parts.length ? [b, c] : [c, b]));
+    }
+    base += g.attributes.position.count;
   });
-  strokes(g, 200, size, size, { len: [size * 0.08, size * 0.3], width: [size * 0.01, size * 0.03], spread: 0.06, palette: ['50,30,20', '255,240,220', '110,80,60'], alpha: [0.03, 0.08] });
-  g.lineCap = 'round';
-  for (let i = 0; i < 26; i++) {
-    const x = R(0, size), y = R(0, size);
-    g.beginPath();
-    g.moveTo(x, y);
-    g.lineTo(x + R(size * 0.1, size * 0.4), y + R(-2, 2));
-    g.lineWidth = R(0.8, 2);
-    g.strokeStyle = `rgba(30,16,10,${R(0.3, 0.6)})`;
-    g.stroke();
+  geo.setIndex(index);
+  if (shells.length) {
+    const first = total - shells.reduce((n, g) => n + g.attributes.position.count, 0), hull = new Float32Array(total);
+    hull.fill(line, first);
+    geo.setAttribute('_hull', new THREE.BufferAttribute(hull, 1));
+    closeSeams(geo, first);
   }
-  return c;
+  return mesh(name, geo, material);
 }
-// Roughness and metalness in bands along v (0 at the bottom): [vEnd, roughness, metalness], for a
-// lathe whose profile changes material partway up. Returns one texture to use as both maps.
-export function bandsORM(bands) {
-  const [c, g] = canvas(4, 128);
-  let v0 = 0;
-  for (const [v1, rough, metal] of bands) {
-    g.fillStyle = `rgb(255,${Math.round(rough * 255)},${Math.round(metal * 255)})`;
-    g.fillRect(0, Math.round((1 - v1) * 128), 4, Math.round((v1 - v0) * 128) + 1);
-    v0 = v1;
+/** One normal for all vertices that share a place, from vertex `first` on: a shell that swells must not tear at an edge. */
+function closeSeams(geo, first = 0) {
+  const p = geo.attributes.position, normal = geo.attributes.normal, places = new Map();
+  for (let i = first; i < p.count; i++) {
+    const key = [p.getX(i), p.getY(i), p.getZ(i)].map((v) => Math.round(v * 2e4)).join();
+    const place = places.get(key) ?? places.set(key, { sum: new THREE.Vector3(), at: [] }).get(key);
+    place.sum.add(new THREE.Vector3().fromBufferAttribute(normal, i));
+    place.at.push(i);
   }
-  const t = texture(c, { srgb: false, jpeg: false });
-  t.magFilter = THREE.NearestFilter;
-  return t;
-}
-export function uvRect(geo, [u0, v0, u1, v1]) {
-  const a = geo.attributes.uv;
-  for (let i = 0; i < a.count; i++) a.setXY(i, mix(u0, u1, a.getX(i)), mix(v0, v1, a.getY(i)));
+  for (const { sum, at } of places.values()) {
+    if (at.length < 2) continue;
+    sum.normalize();
+    for (const i of at) normal.setXYZ(i, sum.x, sum.y, sum.z);
+  }
   return geo;
 }
-// UVs from the XZ footprint: `size` metres map to the whole texture, centred.
-export function planarUV(geo, size, cx = 0, cz = 0) {
-  const a = geo.attributes.uv, p = geo.attributes.position;
-  for (let i = 0; i < a.count; i++) a.setXY(i, (p.getX(i) - cx) / size + 0.5, 0.5 - (p.getZ(i) - cz) / size);
-  return geo;
-}
-export function flatUV(geo, u, v) {
-  const a = geo.attributes.uv;
-  for (let i = 0; i < a.count; i++) a.setXY(i, u, v);
-  return geo;
-}
-export function scaled(geo, x, y, z) { geo.scale(x, y, z); return geo; }
+/** Turns a geometry inside out. */
+export const flip = (g) => {
+  if (!g.index) g.setIndex([...Array(g.attributes.position.count).keys()]);
+  const a = g.index;
+  for (let i = 0; i < a.count; i += 3) {
+    const t = a.getX(i + 1);
+    a.setX(i + 1, a.getX(i + 2));
+    a.setX(i + 2, t);
+  }
+};
+/** Blended, so that the app gives it src/glass.ts and no shadow. */
+export const glass = (name) => new THREE.MeshStandardMaterial({ name, transparent: true, opacity: 0.3, side: THREE.DoubleSide });
+/** The width of an outline, against src/look.ts's own. */
+export const LINE = 0.62;
+export const HP = Math.PI / 2;

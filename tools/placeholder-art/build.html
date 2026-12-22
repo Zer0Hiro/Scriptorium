@@ -10,6 +10,8 @@ import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import * as set from './models.js';
 import * as props from './props.js';
 import * as clutter from './clutter.js';
+import { glowCanvas } from './paint.js';
+import { brushCanvas } from './lib.js';
 
 const MODELS = {
   desk: set.desk, parchment: set.parchment, paperweights: set.paperweights, lamp: set.lamp, 'lamp-chimney': set.lampChimney,
@@ -18,7 +20,7 @@ const MODELS = {
   'letter-ribboned': props.letterRibboned, leaflet: props.leaflet,
   books: clutter.books, scroll: clutter.scroll, keys: clutter.keys, mat: clutter.mat, papers: clutter.papers, snuffer: clutter.snuffer, lens: clutter.lens,
 };
-const TEXTURES = { 'lamp-glow': set.glowCanvas, 'room-env': set.roomCanvas };
+const TEXTURES = { 'lamp-glow': glowCanvas, brush: brushCanvas };
 
 const save = (path, body) => fetch(`/save?path=${path}`, { method: 'POST', body });
 const only = new URLSearchParams(location.search).get('only')?.split(',');
