@@ -155,14 +155,14 @@ vec3 lookPaint(vec3 albedo, vec3 N, float metal, float roughness, vec3 emitted) 
 
   if (glow > 0.9) {
     // coals: the heat lives in the gaps between them and wanders. `emitted` is how hard they are blown
-    float gap = smoothstep(0.046, 0.034, vObj.y) * 0.9 + smoothstep(0.62, 0.1, Nw.y) * 0.75;
+    float gap = smoothstep(0.042, 0.031, vObj.y) * 0.9 + smoothstep(0.62, 0.1, Nw.y) * 0.75;
     float wander = lookFbm(vObj.xz * 70.0 + vec2(uTime * 0.06, -uTime * 0.04));
     float heat = clamp(gap * (0.35 + 1.25 * wander) + 0.06 + 0.5 * wander * wander + bristle * 0.3, 0.0, 1.4);
     heat = floor(heat * 5.0 + id * 0.7) / 5.0;
     vec3 ember = mix(vec3(0.55, 0.03, 0.06), vec3(1.5, 0.32, 0.04), smoothstep(0.15, 0.6, heat));
     ember = mix(ember, vec3(1.9, 1.05, 0.3), smoothstep(0.7, 1.1, heat));
     float live = smoothstep(0.1, 0.3, heat);
-    color = mix(color * vec3(0.8, 0.6, 0.8) + vec3(0.03, 0.015, 0.03), ember, live) * mix(1.0, emitted.r, live);
+    color = mix(color * vec3(0.55, 0.38, 0.5) + vec3(0.03, 0.01, 0.02), ember * pow(emitted.rrr, vec3(1.0, 0.8, 0.4)), live); // blown on, they go orange before they go white
   } else {
     if (glow > 0.45) color += albedo * vec3(0.22, 0.144, 0.048) * smoothstep(0.02, 0.09, vObj.y);
     else if (glow > 0.05) color += albedo * vec3(0.175, 0.05, 0.025) * (1.0 - toEye);
