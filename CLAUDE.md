@@ -630,7 +630,7 @@ Starting state: steps 1 and 2 are in `src/` and run in a browser. There is no `v
 **Window and process settings.**
 
 - `app.enableSandbox()` before `ready`. `BrowserWindow` with `webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, spellcheck: true }`. Measured: this combination works, and `require` is undefined in the page.
-- Window 1600 x 900, minimum 960 x 600, `backgroundColor: '#050302'`, `show: false` until `ready-to-show`, title `Scriptorium`. `Menu.setApplicationMenu(null)`. In dev, F12 opens DevTools.
+- Window 1600 x 900, minimum 960 x 600, `backgroundColor: '#0d0a1e'`, `show: false` until `ready-to-show`, title `Scriptorium`. `Menu.setApplicationMenu(null)`. In dev, F12 opens DevTools.
 - `app.requestSingleInstanceLock()`: a second launch focuses the first window and quits.
 - `session.setSpellCheckerLanguages(['en-US', 'he', 'ru'])`, as "Stack" says.
 - If the environment variable `SCRIPTORIUM_USER_DATA` is set, call `app.setPath('userData', ...)` with it before `ready`. The checks use it, so they never touch the owner's real profile.
