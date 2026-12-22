@@ -391,11 +391,19 @@
 
 /* ---- the lists: letters by day, and an icon for what each one is */
 #letter > header {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 26px;
+  gap: 0 26px;
   padding-bottom: 6px;
+}
+
+#letter > header .meta {
+  white-space: nowrap;
+}
+
+#letter > header .look {
+  margin-left: auto;
 }
 
 #letter > header h1 {
@@ -674,6 +682,12 @@
 
   #letter .meta {
     font-size: 50px;
+  }
+
+  /* the title and the link fill the line, so the count takes the next one */
+  #letter > header .meta {
+    order: 1;
+    flex-basis: 100%;
   }
 
   #letter > header .look {
