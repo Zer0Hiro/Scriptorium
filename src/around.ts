@@ -118,7 +118,8 @@ export function mountAround(stage: Stage, parts: AroundParts): Around {
       px(slip, 'bottom', small.matches ? 7 : 22);
       left += slip.offsetWidth + gap;
     }
-    let bottom = innerHeight - cornerBox.top + gap;
+    // over the corner, and over the row too where that reaches under it
+    let bottom = Math.max(innerHeight - cornerBox.top, above.length && row.length ? height + (small.matches ? 7 : 22) : 0) + gap;
     for (const slip of above) {
       const footRight = onPage(PAGE.width, PAGE.height)[0];
       px(slip, 'maxWidth', Math.max(280, innerWidth - side - footRight - 12));

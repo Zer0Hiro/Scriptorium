@@ -46,6 +46,9 @@ export interface Card {
   readonly tag: (words: string, picture: IconName, said?: string) => void;
 }
 
+/** Shuts each card there is. */
+const cards = new Set<() => void>();
+
 /**
  * A tag in the corner and the card pinned above it. Escape and the card's own cross close it and go back to
  * the page; a press outside closes it and leaves the focus where it lands.
@@ -61,10 +64,12 @@ export function mountCard(group: HTMLElement, title: string, home: () => void, o
 
   const open = (shown: boolean) => {
     if (card.hidden === !shown) return;
+    if (shown) for (const shutOne of cards) shutOne(); // one card at a time, from the keyboard too
     card.hidden = !shown;
     toggle.ariaExpanded = String(shown);
     onToggle?.(shown);
   };
+  cards.add(() => open(false));
   const shut = () => {
     open(false);
     home();

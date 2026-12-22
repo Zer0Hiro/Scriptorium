@@ -954,7 +954,13 @@ kbd {
   }
 
   .slip.wait {
-    gap: 12px;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+  }
+
+  /* in a narrow slip the button goes under the words */
+  .slip.wait p {
+    flex: 1 1 230px;
   }
 
   .slip small,
