@@ -3,7 +3,7 @@
 // Everything a press does happens in its handler; the carried letter only shows it.
 import type { Carry } from './carry';
 import { key } from './courier';
-import type { Say } from './desk';
+import type { Say, Slips } from './slips';
 import { expire, IDLE, press, settled, takeBack, WAIT_MS, type Destination, type Held, type Moving } from './moving';
 import type { BoxControl } from './objects';
 import type { Reading } from './reading';
@@ -29,8 +29,7 @@ export interface KeepingHost {
   readonly say: Say;
   readonly play: (name: SoundName) => void;
   readonly failed: () => void;
-  readonly strip: HTMLElement;
-  readonly stripButton: HTMLButtonElement;
+  readonly slips: Slips;
 }
 
 export interface Keeping {
@@ -130,15 +129,6 @@ export function mountKeeping(host: KeepingHost): Keeping {
   };
 
   // ---- the wait
-  const showStrip = () => {
-    if (moving.kind !== 'held') {
-      host.strip.hidden = true;
-      return;
-    }
-    host.stripButton.textContent = moving.to === 'kept' ? 'Take it out' : 'Take it back';
-    host.strip.hidden = false;
-  };
-
   const sentenceFor = (error: MailError, letter: LetterSummary, to: Box) => {
     if (error.kind === 'cannot-move' || error.kind === 'no-folder' || error.kind === 'too-many-moves' || error.kind === 'letter-gone') return error.sentence;
     if (to === 'inbox') return error.sentence;
@@ -181,6 +171,7 @@ export function mountKeeping(host: KeepingHost): Keeping {
 
   const commit = (held: Held) => {
     clearTimeout(timer);
+    host.slips.hide('held');
     host.carry.commit(held.to, performance.now());
     host.say(`The letter from ${nameOf(held.letter)} is ${NAMES[held.to].done}.`);
     void send(held.letter, held.to);
@@ -194,7 +185,6 @@ export function mountKeeping(host: KeepingHost): Keeping {
       const step = expire(moving, Date.now());
       moving = step.next;
       if (step.commit) commit(step.commit);
-      showStrip();
     }, Math.max(0, moving.until - Date.now()));
   };
 
@@ -202,21 +192,21 @@ export function mountKeeping(host: KeepingHost): Keeping {
     const step = press(moving, letter, to, Date.now(), waitMs);
     if (step.commit) commit(step.commit);
     moving = step.next;
-    if (!step.hold) {
-      showStrip();
-      return;
-    }
+    if (!step.hold) return;
     lift(letter);
     host.reading().openList(letter.box);
     host.carry.hold(letter.box, to, performance.now());
+    const seconds = `${Math.round(waitMs / 1000)} seconds`;
     host.say(
-      to === 'kept'
-        ? `The letter from ${nameOf(letter)} is in the coffer. Z takes it out again.`
-        : `The letter from ${nameOf(letter)} is at the coals. It burns in ${Math.round(waitMs / 1000)} seconds. Z takes it back.`,
+      host.slips.show(
+        'held',
+        to === 'kept'
+          ? { title: `The letter from ${nameOf(letter)} is in the coffer.`, rest: `It is kept in ${seconds}.`, how: 'Z takes it out again.', action: 'Take it out', cap: 'Z', takeBack: giveBack }
+          : { title: `The letter from ${nameOf(letter)} is at the coals.`, rest: `It burns in ${seconds}.`, how: 'Z takes it back.', action: 'Take it back', cap: 'Z', takeBack: giveBack },
+      ),
       waitMs,
     );
     arm();
-    showStrip();
   };
 
   const giveBack = () => {
@@ -224,12 +214,11 @@ export function mountKeeping(host: KeepingHost): Keeping {
     if (!returned) return;
     moving = next;
     clearTimeout(timer);
+    host.slips.hide('held');
     restore(returned.letter);
     host.carry.back(returned.letter.box, returned.to, performance.now());
     host.say(`The letter from ${nameOf(returned.letter)} is back.`);
-    showStrip();
   };
-  host.stripButton.addEventListener('click', giveBack);
 
   const putBack = (letter: LetterSummary) => {
     if (letter.box === 'inbox') return;
@@ -349,7 +338,7 @@ export function mountKeeping(host: KeepingHost): Keeping {
       lists.kept = lists.burned = null;
       asking = null;
       host.carry.drop();
-      showStrip();
+      host.slips.hide('held');
     },
     dev: {
       get state() {

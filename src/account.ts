@@ -1,6 +1,7 @@
-// The account control: plain DOM beside the sound control. Its label is the address; its panel
-// holds the name the letters go out under, says where the password is kept, and removes the account
+// The account control: a tag in the corner. It shows the address up to the @ and is named by all of it; its
+// card holds the name the letters go out under, says where the password is kept, and removes the account
 // on a second activation within 5 s.
+import { button, dress, el, mountCard } from './parts';
 
 const CONFIRM_MS = 5000;
 
@@ -20,32 +21,27 @@ export interface AccountHost {
 }
 
 export function mountAccount(group: HTMLElement, { remove, home, unsent, setName }: AccountHost): AccountControl {
-  const toggle = document.createElement('button');
-  toggle.type = 'button';
-  toggle.className = 'corner-button';
-  toggle.ariaExpanded = 'false';
-
-  const panel = document.createElement('div');
-  panel.className = 'corner-panel';
-  panel.id = 'account-panel';
-  panel.hidden = true;
-  toggle.setAttribute('aria-controls', panel.id);
-  const who = document.createElement('p');
-  const watching = document.createElement('p');
+  const card = mountCard(group, 'Your account', home, (shown) => !shown && resetRemove());
+  const who = el('p');
+  const watching = el('p', 'hint');
   watching.hidden = true;
-  const kept = document.createElement('p');
-  const nameInput = Object.assign(document.createElement('input'), { type: 'text', maxLength: 100, autocomplete: 'off' });
-  const nameLabel = document.createElement('label');
-  nameLabel.className = 'field';
-  const nameText = document.createElement('span');
-  nameText.textContent = 'Your name, as your letters show it';
-  nameLabel.append(nameText, nameInput);
+  const kept = el('p', 'hint');
+  const nameInput = Object.assign(el('input'), { type: 'text', maxLength: 100, autocomplete: 'off' });
   nameInput.addEventListener('change', () => setName(nameInput.value.trim()));
-  const removeButton = document.createElement('button');
-  removeButton.type = 'button';
-  removeButton.className = 'corner-button';
-  panel.append(who, watching, nameLabel, kept, removeButton);
-  group.append(panel, toggle);
+  const nameLabel = el('label', 'named-field', el('span', '', 'Your name, as your letters show it'), nameInput);
+  const removeButton = button('ink', '', () => {
+    if (performance.now() < confirmUntil) {
+      card.open(false);
+      remove();
+      return;
+    }
+    confirmUntil = performance.now() + CONFIRM_MS;
+    const n = unsent();
+    const thrown = n === 0 ? '' : ` ${n === 1 ? '1 unsent letter' : `${n} unsent letters`} on this computer will be thrown away.`;
+    dress(removeButton, `Remove ${address}? Your letters stay on the server.${thrown}`, 'warn');
+    confirmTimer = window.setTimeout(resetRemove, CONFIRM_MS);
+  });
+  card.body.append(el('div', 'part', who, watching), el('div', 'part', nameLabel), el('div', 'part', kept, removeButton));
 
   let address = '';
   let confirmUntil = 0;
@@ -54,36 +50,9 @@ export function mountAccount(group: HTMLElement, { remove, home, unsent, setName
   const resetRemove = () => {
     confirmUntil = 0;
     clearTimeout(confirmTimer);
-    removeButton.textContent = 'Remove this account';
+    dress(removeButton, 'Remove this account');
   };
-  const open = (shown: boolean) => {
-    panel.hidden = !shown;
-    toggle.ariaExpanded = String(shown);
-    if (!shown) resetRemove();
-  };
-
-  toggle.addEventListener('click', () => open(toggle.ariaExpanded !== 'true'));
-  removeButton.addEventListener('click', () => {
-    if (performance.now() < confirmUntil) {
-      open(false);
-      remove();
-      return;
-    }
-    confirmUntil = performance.now() + CONFIRM_MS;
-    const n = unsent();
-    const thrown = n === 0 ? '' : ` ${n === 1 ? '1 unsent letter' : `${n} unsent letters`} on this computer will be thrown away.`;
-    removeButton.textContent = `Remove ${address}? Your letters stay on the server.${thrown}`;
-    confirmTimer = window.setTimeout(resetRemove, CONFIRM_MS);
-  });
-  group.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || panel.hidden) return;
-    e.preventDefault();
-    open(false);
-    home();
-  });
-  addEventListener('pointerdown', (e) => {
-    if (!panel.hidden && !(e.target instanceof Node && group.contains(e.target))) open(false);
-  });
+  resetRemove();
 
   return {
     watching: (line) => {
@@ -92,11 +61,11 @@ export function mountAccount(group: HTMLElement, { remove, home, unsent, setName
     },
     show: (account) => {
       group.hidden = account === null;
-      open(false);
+      card.open(false);
       if (!account) return;
       address = account.address;
-      toggle.textContent = account.address;
-      who.textContent = `Signed in as ${account.address}`;
+      card.tag(address.slice(0, address.lastIndexOf('@')) || address, 'person', address);
+      who.replaceChildren('Signed in as ', el('b', '', address));
       if (document.activeElement !== nameInput) nameInput.value = account.name;
       if (account.how === 'google') {
         kept.textContent = account.remembered

@@ -2,6 +2,8 @@
 // into sepia plates by the worker, and laid on the page. The originals stay compressed in memory and
 // are decoded only in the original-colours view above the scene.
 import type { Files } from './files';
+import { nameElement, spokenName } from './names';
+import { dress, tab } from './parts';
 import { plateSize } from './plate';
 import type { PlateReply, PlateRequest } from './plate.worker';
 import type { FoundPicture } from './sanitise';
@@ -230,7 +232,11 @@ export function mountPictures(dialog: HTMLElement, files: Files, openLink: (href
     });
     if (figure === button) return button;
     figure.append(button);
-    if (entry.caption) figure.append(el('figcaption', '', entry.caption));
+    if (entry.caption) {
+      const words = el('figcaption');
+      words.append(entry.source.kind === 'part' && entry.caption === entry.name ? nameElement(entry.caption) : entry.caption);
+      figure.append(words);
+    }
     return figure;
   };
 
@@ -303,9 +309,10 @@ export function mountPictures(dialog: HTMLElement, files: Files, openLink: (href
   };
 
   const sentence = (entry: Entry, why: MailErrorKind | 'worker') => {
-    if (why === 'not-a-picture' || why === 'worker') return `${entry.name} is not a picture Scriptorium can show.`;
-    if (why === 'picture-too-large') return `${entry.name} is too large to show here.`;
-    return `${entry.name} could not be fetched.`;
+    const name = entry.source.kind === 'part' ? spokenName(entry.name) : entry.name;
+    if (why === 'not-a-picture' || why === 'worker') return `${name} is not a picture Scriptorium can show.`;
+    if (why === 'picture-too-large') return `${name} is too large to show here.`;
+    return `${name} could not be fetched.`;
   };
 
   /** Works through `entries` in order while this letter is on the page; `progress` sees each one done. */
@@ -347,7 +354,7 @@ export function mountPictures(dialog: HTMLElement, files: Files, openLink: (href
     const rest = parts.length - current.limit;
     current.view.line.parentElement?.querySelector('.more-pictures')?.remove();
     if (rest <= 0) return;
-    const more = el('button', 'more-pictures', `Show ${plural(Math.min(rest, PARTS_AT_ONCE), 'more picture', 'more pictures')}`);
+    const more = el('button', 'ink more-pictures', `Show ${plural(Math.min(rest, PARTS_AT_ONCE), 'more picture', 'more pictures')}`);
     more.type = 'button';
     more.addEventListener('click', () => {
       if (!current) return;
@@ -409,7 +416,7 @@ export function mountPictures(dialog: HTMLElement, files: Files, openLink: (href
       `${why} This letter has ${plural(n, 'picture', 'pictures')} kept on other servers: ${hostList(hosts)}. ` +
       `Fetching ${n === 1 ? 'it tells those servers' : 'them tells those servers'} that you opened this letter, when, and from which internet address.` +
       (dropped > 0 ? ` ${plural(dropped, 'more picture is', 'more pictures are')} left out.` : '');
-    const button = el('button', 'fetch-pictures', n === 1 ? 'Fetch the picture' : 'Fetch the pictures');
+    const button = el('button', 'ink fetch-pictures', n === 1 ? 'Fetch the picture' : 'Fetch the pictures');
     button.type = 'button';
     button.addEventListener('click', () => {
       fetchAll();
@@ -423,29 +430,28 @@ export function mountPictures(dialog: HTMLElement, files: Files, openLink: (href
   const frame = el('div', 'frame');
   const caption = el('p', 'caption');
   const counter = el('span', 'counter');
-  const button = (text: string, run: () => void) => {
-    const b = el('button', 'corner-button', text);
-    b.type = 'button';
-    b.addEventListener('click', run);
-    return b;
-  };
-  const previous = button('Previous', () => step(-1));
-  const next = button('Next', () => step(1));
-  const back = button('Back to the letter', () => closeOriginal());
+  const previous = tab('left', 'Previous', () => step(-1));
+  const next = tab('right', 'Next', () => step(1));
+  const back = tab('quill', 'Back to the letter', () => closeOriginal(), 'Esc', 'Escape');
+  back.classList.add('teal');
   // a picture that is a part of the letter can be saved; a remote one is not the letter's
-  const save = button('Save', () => {
+  const save = tab('save', 'Save', () => {
     const entry = viewing && current?.shown[viewing.index];
     if (current && entry?.source.kind === 'part') void files.save(current.view.letter, entry.source.part.part, entry.source.part.name);
   });
   // a picture that was a link and nothing else: the link is followed from here
-  const follow = button('Follow the link', () => {
+  const follow = tab('link', 'Follow the link', () => {
     const entry = viewing && current?.shown[viewing.index];
     if (entry?.link) openLink(entry.link);
   });
-  const savedNote = el('p', 'caption saved-note');
+  const savedNote = el('p', 'saved-note');
+  const under = el('div', 'under');
+  under.append(caption, counter);
+  const mount = el('div', 'mount');
+  mount.append(frame, under, savedNote);
   const bar = el('div', 'bar');
-  bar.append(counter, previous, next, save, follow, back);
-  dialog.append(frame, caption, savedNote, bar);
+  bar.append(previous, next, save, follow, back);
+  dialog.append(mount, bar);
   /** The Save button and the line under the caption, for the picture in view. */
   const showSaving = () => {
     const entry = viewing && current?.shown[viewing.index];
@@ -475,14 +481,15 @@ export function mountPictures(dialog: HTMLElement, files: Files, openLink: (href
     viewing = { index, url, from: viewing?.from ?? (document.activeElement as HTMLElement | null) };
     const label = entry.caption || entry.name;
     dialog.setAttribute('aria-label', `Picture: ${label}`);
-    caption.textContent = label;
+    // a part's caption is its file name; in an HTML letter it is the sender's words for it
+    caption.replaceChildren(entry.source.kind === 'part' && label === entry.source.part.name ? nameElement(label) : label);
     counter.textContent = `${index + 1} of ${current.shown.length}`;
     previous.disabled = index === 0;
     next.disabled = index === current.shown.length - 1;
     showSaving();
     const host = entry.link ? hostOf(entry.link) : null;
     follow.hidden = !host;
-    follow.textContent = host ? `Follow the link [${host}]` : 'Follow the link';
+    dress(follow, host ? `Follow the link [${host}]` : 'Follow the link', 'link');
     // an animated picture plays here, unless motion is reduced: then its first frame, on a canvas
     if (reduced.matches && (baked.original.type === 'image/gif' || baked.original.type === 'image/webp')) {
       const bitmap = await createImageBitmap(baked.original);

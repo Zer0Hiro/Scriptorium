@@ -7,6 +7,8 @@ import '@fontsource/eb-garamond/500-italic.css';
 import '@fontsource/frank-ruhl-libre/500.css';
 import '@fontsource/frank-ruhl-libre/700.css';
 import './style.css';
+import './page.css';
+import './controls.css';
 import * as THREE from 'three';
 import { loadStage } from './scene';
 import { mountEditor } from './editor';
@@ -16,7 +18,8 @@ import { createCeremony } from './delivery';
 import { createCarry } from './carry';
 import { createMotes } from './motes';
 import { createParticles } from './particles';
-import { createStatus, mountDesk } from './desk';
+import { mountAround } from './around';
+import { mountDesk } from './desk';
 import { createSound } from './sound';
 import { mountSoundbar } from './soundbar';
 import { mountPage } from './page';
@@ -25,6 +28,7 @@ import { mountHeading } from './heading';
 import { holdCustoms } from './customs';
 import { mountSettings } from './settings';
 import { mountSuggestions } from './suggestions';
+import { mountSlips } from './slips';
 import { mountSpilling } from './spilling';
 
 const DIP_SOUND_MS = 6000;
@@ -54,8 +58,9 @@ async function boot(): Promise<void> {
     sound.play('quill-dip', 0.35 * stage.dip.clone().project(stage.camera).x);
   });
 
-  const say = createStatus(statusLine, byId('corner'));
-  const heading = mountHeading(() => void mail.papers?.escape());
+  const slips = mountSlips(statusLine, () => page.home());
+  const { say } = slips;
+  const heading = mountHeading();
   const el = heading.body;
   const contacts = mountSuggestions([byId('to'), byId('cc')], byId('suggestions'));
   const page = mountPage(draft, el, byId('introduction'), byId('letter'));
@@ -81,6 +86,7 @@ async function boot(): Promise<void> {
     accountGroup: byId('account'),
     pictureDialog: byId('picture'),
     say,
+    slips,
     play: sound.play,
     pilePan,
     setPile: stage.setPile,
@@ -94,8 +100,6 @@ async function boot(): Promise<void> {
     breakSeal: () => objects.seal.breakSeal(performance.now()),
     reducedMotion: () => reduced.matches,
     carry,
-    heldStrip: byId('held'),
-    heldButton: byId('held-back') as HTMLButtonElement,
   });
   // the body first: an empty body finds its caret by its own first line
   const fields = [el, ...heading.fields.filter((f) => f !== el), ...(mail.addressLine ? [mail.addressLine] : [])];
@@ -103,9 +107,8 @@ async function boot(): Promise<void> {
 
   const spilling = mountSpilling({
     draft: mail.spillable,
-    strip: byId('spilt'),
-    stripButton: byId('spilt-back') as HTMLButtonElement,
     say,
+    slips,
     settle: () => objects.cup.settle(performance.now()),
     home: page.home,
   });
@@ -123,7 +126,9 @@ async function boot(): Promise<void> {
     candleMinutes: () => customs.get().candleMinutes,
     quietEnded: mail.arrivals.quietEnded,
   });
-  const desk = mountDesk(stage, objects, pageEl, group, say, page.home);
+  const covers = [pageEl, ...['reading', 'picture', 'corner', 'recipients', 'slips'].map(byId)];
+  const desk = mountDesk(stage, objects, covers, group, say, page.home);
+  const around = mountAround(stage, { page: pageEl, tabs: byId('reading'), card: byId('recipients'), field: heading.addressField, slips, status: statusLine, corner: byId('corner') });
   const motes = createMotes({ stage, particles, reducedMotion: () => reduced.matches, candleLit: () => objects.candle.pressed?.() ?? false, cupFull: objects.cup.full });
   const settings = mountSettings(byId('settings'), { customs, home: page.home, courier: mail.courier });
   mail.arrivals.onChange(settings.refresh);
@@ -159,11 +164,11 @@ async function boot(): Promise<void> {
     stage.parallax.key(performance.now());
     if (e.key !== 'Escape') return;
     desk.skipAll();
-    // while the wax is warm, Escape in the draft, on the seal or on nothing takes the letter back
+    // while the wax is warm, Escape in the draft, on the seal, on its slip or on nothing takes the letter back
     const at = e.target instanceof HTMLElement ? e.target : null;
-    const onSeal = at?.classList.contains('desk-object') && at.textContent?.startsWith('Seal');
-    const onCup = at?.classList.contains('desk-object') && at.textContent?.startsWith('Cup');
-    if (at === document.body || onSeal || onCup || heading.has(at)) {
+    const object = at?.dataset['object'];
+    const wait = at?.closest<HTMLElement>('[data-wait]')?.dataset['wait'];
+    if (at === document.body || object === 'seal' || object === 'cup' || wait === 'seal' || wait === 'cup' || heading.has(at)) {
       // a warm seal first: it is the later of the two
       if (mail.papers?.escape() || spilling.takeBack()) e.preventDefault();
     }
@@ -195,6 +200,7 @@ async function boot(): Promise<void> {
     stage.parallax.update(dt, now);
     quill.update(dt, now, editor.caret);
     desk.update(dt, now);
+    around.update();
     motes.update(dt, now, desk.hot());
     particles.update(now);
     stage.render();

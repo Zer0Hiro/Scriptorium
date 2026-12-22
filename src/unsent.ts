@@ -1,5 +1,7 @@
-// The Unsent list: plain DOM in the corner, built like the account control. It holds the papers
+// The Unsent list: a tag in the corner, and a card built like the account's. It holds the papers
 // that are not on the page: drafts set aside, letters waiting, letters that came back.
+import { icon, type IconName } from './icons';
+import { button, el, mountCard } from './parts';
 import type { Paper, PaperId } from './shared/ipc';
 
 const CONFIRM_MS = 5000;
@@ -21,76 +23,49 @@ export interface Unsent {
 const TIME = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
 
 export function mountUnsent(group: HTMLElement, host: UnsentHost): Unsent {
-  const toggle = document.createElement('button');
-  toggle.type = 'button';
-  toggle.className = 'corner-button';
-  toggle.ariaExpanded = 'false';
-  const panel = document.createElement('div');
-  panel.className = 'corner-panel unsent-panel';
-  panel.id = 'unsent-panel';
-  panel.hidden = true;
-  toggle.setAttribute('aria-controls', panel.id);
-  const list = document.createElement('ul');
-  panel.append(list);
-  group.append(panel, toggle);
+  const card = mountCard(group, 'Unsent letters', host.home, (shown) => {
+    if (!shown) confirm = null;
+  });
+  const list = el('ul', 'papers');
+  card.body.append(list);
 
   let papers: Paper[] = [];
   let confirm: { id: PaperId; until: number } | null = null;
   let confirmTimer = 0;
 
-  const open = (shown: boolean) => {
-    panel.hidden = !shown;
-    toggle.ariaExpanded = String(shown);
-    if (!shown) confirm = null;
-  };
-
-  const button = (text: string, run: () => void) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'corner-button';
-    b.textContent = text;
-    b.addEventListener('click', run);
-    return b;
-  };
-  const line = (text: string, className = '') => {
-    const p = document.createElement('p');
-    p.textContent = text;
-    if (className) p.className = className;
-    return p;
-  };
+  /** What became of the letter: an icon, the sentence, and a server's own words. */
+  const news = (picture: IconName, words: string, detail?: string) =>
+    el('p', 'news', icon(picture), el('span', '', words, ...(detail ? [el('small', '', `The server said: ${detail.slice(0, 200)}`)] : [])));
 
   const render = () => {
     group.hidden = papers.length === 0;
-    toggle.textContent = `Unsent: ${papers.length}`;
-    if (papers.length === 0) open(false);
+    card.tag(`Unsent ${papers.length}`, 'unsent', `Unsent: ${papers.length}`);
+    if (papers.length === 0) card.open(false);
     list.replaceChildren(
       ...papers.map((paper) => {
-        const row = document.createElement('li');
         const subject = paper.content.subject.trim();
         const files = paper.enclosures.length;
-        const first =
-          `${host.to(paper)}. ${subject ? subject.replace(/\.?$/, '.') : 'No subject.'}` + (files === 0 ? '' : files === 1 ? ' 1 file.' : ` ${files} files.`);
-        row.append(line(first));
+        const about = el('span', 'about', el('bdi', '', subject || 'No subject'), files === 0 ? '' : files === 1 ? ', 1 file' : `, ${files} files`);
+        const row = el('li', '', el('b', '', host.to(paper)), about);
         const s = paper.status;
         const buttons: HTMLButtonElement[] = [];
-        if (s.kind === 'sending') row.append(line('On its way.'));
+        if (s.kind === 'sending') row.append(news('pile', 'On its way.'));
         else if (s.kind === 'waiting') {
-          row.append(line(s.error?.sentence ?? 'Waiting for a connection.'));
-          if (s.nextTry) row.append(line(`Next try at ${TIME.format(new Date(s.nextTry))}.`));
-          buttons.push(button('Send now', () => host.sendNow(paper.id)), button('Take back', () => host.takeBack(paper.id)));
+          const next = s.nextTry ? ` Next try at ${TIME.format(new Date(s.nextTry))}.` : '';
+          row.append(news('unsent', `${s.error?.sentence ?? 'Waiting for a connection.'}${next}`, s.error?.detail));
+          buttons.push(button('go', 'Send now', () => host.sendNow(paper.id)), button('ink', 'Take back', () => host.takeBack(paper.id)));
         } else if (s.kind === 'returned') {
-          row.append(line(s.error.sentence));
-          if (s.error.detail) row.append(line(`The server said: ${s.error.detail.slice(0, 200)}`, 'fine'));
-          buttons.push(button('Open', () => host.open(paper.id)));
+          row.append(news('warn', s.error.sentence, s.error.detail));
+          buttons.push(button('go', 'Open', () => host.open(paper.id)));
         } else {
-          row.append(line('Set aside.'));
-          buttons.push(button('Open', () => host.open(paper.id)));
+          row.append(news('file', 'Set aside.'));
+          buttons.push(button('go', 'Open', () => host.open(paper.id)));
         }
         if (s.kind !== 'sending') {
           const asking = confirm?.id === paper.id && performance.now() < confirm.until;
           const name = host.to(paper).replace(/^To /, '');
           buttons.push(
-            button(asking ? `Throw away the letter to ${name}?` : 'Throw away', () => {
+            button('ink throw', asking ? `Throw away the letter to ${name}?` : 'Throw away', () => {
               if (confirm?.id === paper.id && performance.now() < confirm.until) {
                 confirm = null;
                 host.throwAway(paper.id);
@@ -106,25 +81,13 @@ export function mountUnsent(group: HTMLElement, host: UnsentHost): Unsent {
               list.querySelector<HTMLElement>(`[data-paper="${paper.id}"] .throw`)?.focus();
             }),
           );
-          buttons.at(-1)!.classList.add('throw');
         }
         row.dataset['paper'] = paper.id;
-        row.append(...buttons);
+        if (buttons.length > 0) row.append(el('div', 'acts', ...buttons));
         return row;
       }),
     );
   };
-
-  toggle.addEventListener('click', () => open(toggle.ariaExpanded !== 'true'));
-  group.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || panel.hidden) return;
-    e.preventDefault();
-    open(false);
-    host.home();
-  });
-  addEventListener('pointerdown', (e) => {
-    if (!panel.hidden && !(e.target instanceof Node && group.contains(e.target))) open(false);
-  });
 
   return {
     show: (next) => {

@@ -7,7 +7,7 @@ import { mountKeeping } from './keeping';
 import { key, pileKind, type PileKind } from './courier';
 import { readDelivered, withImportant, writeDelivered, type CustomsHolder } from './customs';
 import type { Ceremony } from './delivery';
-import type { Say } from './desk';
+import type { Say, Slips } from './slips';
 import type { Heading } from './heading';
 import type { Contacts } from './suggestions';
 import type { BoxControl, LetterPile, Sealer } from './objects';
@@ -56,6 +56,8 @@ export interface MailEnv {
   /** The original-colours view of a picture, above the scene. */
   readonly pictureDialog: HTMLElement;
   readonly say: Say;
+  /** The slip each wait has, with the button that takes it back. */
+  readonly slips: Slips;
   readonly play: (name: SoundName, pan?: number) => void;
   readonly heading: Heading;
   readonly contacts: Contacts;
@@ -76,9 +78,6 @@ export interface MailEnv {
   readonly candle: () => boolean;
   /** The letter carried to the coffer or the brazier. */
   readonly carry: Carry;
-  /** The strip with "Take it out" while a letter waits at the coffer or the brazier. */
-  readonly heldStrip: HTMLElement;
-  readonly heldButton: HTMLButtonElement;
 }
 
 export interface Mail {
@@ -278,6 +277,7 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     expired: (error) => expire(error),
     breakSeal: env.breakSeal,
     say: env.say,
+    slips: env.slips,
     play: (name, pan) => env.play(name, pan),
     failed,
     reducedMotion: env.reducedMotion,
@@ -323,7 +323,7 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     files,
     picture: (letter, part) => (account ? mail.picture(account.id, letter, part, newRequest()) : Promise.resolve(cancelled)),
     remotePicture: (url) => mail.remotePicture(url, newRequest()),
-    list: (box) => (box === 'inbox' ? inbox && { letters: inbox.letters, total: inbox.total, older: inboxOlder } : keeping.list(box)),
+    list: (box) => (box === 'inbox' ? inbox && { letters: inbox.letters, total: inbox.total, older: inboxOlder, unseen: inbox.unseen } : keeping.list(box)),
     more: (box) => (box === 'inbox' ? void olderInbox() : keeping.more(box)),
     look: (box) => (box === 'inbox' ? void refresh(true) : keeping.look(box)),
     moveKey: (what) => keeping.moveKey(what),
@@ -378,8 +378,7 @@ function mountWithBridge(mail: MailApi, env: MailEnv): Mail {
     say: env.say,
     play: (name) => env.play(name),
     failed,
-    strip: env.heldStrip,
-    stripButton: env.heldButton,
+    slips: env.slips,
   });
 
   /** The newest unread letters that are shown, newest on top, five at most; one plain letter when all are read. */

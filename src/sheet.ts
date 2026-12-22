@@ -1,5 +1,7 @@
 // The letter of introduction: account setup on a sheet on the parchment. Its fields live for the
 // whole session, so a failure goes back to them with everything the user wrote still there.
+import { icon } from './icons';
+import { dress } from './parts';
 import type { AccountSummary, Discovery, MailApi, MailError, OutgoingServer, RequestId, ServerSettings, SignIn } from './shared/ipc';
 
 /**
@@ -85,13 +87,14 @@ export function mountSheet(root: HTMLElement, host: SheetHost): Sheet {
   const starttls = input({ type: 'radio', name: 'security', value: 'starttls' });
   const security = el('fieldset', { className: 'security' }, el('legend', {}, 'Security'), el('label', {}, tls, 'TLS'), el('label', {}, starttls, 'STARTTLS'));
   const passwordField = field('Password', password);
+  const passwordLabel = passwordField.querySelector('span')!;
   const userField = field('User name', userInput);
   const serverFields = el('div', { className: 'server-fields' }, field('Server', hostInput), field('Port', portInput), security, userField);
   const fields = el('div', { className: 'fields' }, addressLine, serverFields, passwordField);
 
   const errorSentence = el('span');
   const errorDetail = el('small');
-  const error = el('p', { className: 'error' }, errorSentence, errorDetail);
+  const error = el('p', { className: 'error' }, icon('warn'), el('span', {}, errorSentence, errorDetail));
   error.setAttribute('role', 'alert');
   const actions = el('div', { className: 'actions' });
   const form = el('form', {}, fields, error, actions);
@@ -101,7 +104,8 @@ export function mountSheet(root: HTMLElement, host: SheetHost): Sheet {
   let state: SheetState = { kind: 'closed' };
 
   const button = (text: string, run: () => void, primary = false) => {
-    const b = el('button', { type: primary ? 'submit' : 'button', textContent: text });
+    const b = el('button', { type: primary ? 'submit' : 'button', className: primary ? 'go' : 'ink' });
+    dress(b, text);
     if (!primary) b.addEventListener('click', run);
     return b;
   };
@@ -124,12 +128,12 @@ export function mountSheet(root: HTMLElement, host: SheetHost): Sheet {
     if (!signIn || signIn.how === 'password') return;
     note.append(signIn.note);
     if (signIn.how === 'app-password') {
-      const link = el('a', { href: signIn.helpUrl, textContent: `Make an app password for ${signIn.provider}` });
+      const link = el('a', { href: signIn.helpUrl, className: 'ink' }, icon('link'), `Make an app password for ${signIn.provider}`);
       link.addEventListener('click', (e) => {
         e.preventDefault();
         void host.mail.openLink(link.href);
       });
-      note.append(' ', link, '.');
+      note.append(link);
     }
   };
 
@@ -145,6 +149,7 @@ export function mountSheet(root: HTMLElement, host: SheetHost): Sheet {
     serverFields.hidden = s.kind !== 'server' && s.kind !== 'outgoing';
     userField.hidden = s.kind === 'outgoing'; // the account's own user name and password
     passwordField.hidden = !(s.kind === 'secret' && s.way === 'password') && s.kind !== 'server';
+    passwordLabel.textContent = 'Password';
     for (const f of [addressLine, password, hostInput]) delete f.dataset['autofocus'];
     actions.replaceChildren();
     submit = null;
@@ -180,6 +185,7 @@ export function mountSheet(root: HTMLElement, host: SheetHost): Sheet {
         if (how.how === 'oauth') showNote(how.otherwise);
         else if (how.how === 'app-password') showNote(how);
         else say.textContent = `Write the password for ${s.found.address}.`;
+        if (how.how !== 'password') passwordLabel.textContent = `App password for ${s.found.address}`;
         password.dataset['autofocus'] = '';
         submit = signIn;
         actions.append(button('Sign in', signIn, true));
