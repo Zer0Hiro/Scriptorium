@@ -55,7 +55,7 @@ export function mountAround(stage: Stage, parts: AroundParts): Around {
     const top = onPage(LEFT_SIDE, 0);
     const foot = onPage(LEFT_SIDE, PAGE.height);
     const edge = (y: number) => top[0] + ((foot[0] - top[0]) * (y - top[1])) / (foot[1] - top[1]);
-    const start = Math.max(6, Math.min(top[1] + (small.matches ? -14 : 6), innerHeight - parts.tabs.offsetHeight - 6));
+    const start = Math.max(6, Math.min(top[1] + 24, innerHeight - parts.tabs.offsetHeight - 6));
     px(parts.tabs, 'top', start);
     for (const tab of parts.tabs.children) {
       if (!(tab instanceof HTMLElement) || tab.offsetHeight === 0) continue;

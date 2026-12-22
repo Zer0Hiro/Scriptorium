@@ -18,7 +18,7 @@ const TIP_MS = 300;
 /** The fire's light on the coals: up at once, then steady while the sheet burns, then down. */
 const FIRE = { upMs: 120, steady: 0.55, steadyMs: 1500, downMs: 900 } as const;
 /** Between the pile and the brazier the letter bends round the lamp through here (world). */
-const ROUND_THE_LAMP = new THREE.Vector3(-0.19, 0.12, 0.02);
+const ROUND_THE_LAMP = new THREE.Vector3(-0.175, 0.12, 0.02);
 /** To or from the coffer it crosses the page this high. */
 const OVER_THE_PAGE = 0.1;
 /** Over the page the letter is drawn above the text. */
@@ -121,8 +121,9 @@ export function createCarry({ stage, particles, play, reducedMotion }: CarryEnv)
       local.rotation.set(deg(-9), deg(6), 0);
       coffer.add(local);
     } else {
-      local.position.set(0.01, 0.026, 0.083);
-      local.rotation.set(deg(42), deg(-12), 0, 'YXZ');
+      // steep, so that the seal stands above the "Back to writing" tab, which crosses the letter's blank foot
+      local.position.set(0.005, 0.038, 0.062);
+      local.rotation.set(deg(74), deg(-12), 0, 'YXZ');
       brazier.add(local);
     }
     local.updateMatrixWorld(true);
