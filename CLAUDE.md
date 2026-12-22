@@ -290,7 +290,6 @@ A final artist should close these; the builder should not try.
 - The brass has hard patches of paint that slide as the camera sways. That is the look, and it is strongest on the lamp's foot.
 - The pressed wax and the small rivets have few faces, and show them up close.
 - The contact shadows are blurred footprints, a rectangle or an ellipse for each object. They do not follow a foot's real outline, and the cup's stays where the cup stood when it is spilt.
-- The wax of one letter can show through the next for a moment while a delivery flies in, because letters pass through each other on their way to their slots.
 - The desk is sparse: seven clutter objects, none overlapping the page.
 - Tall objects near the frame edge lean outward (the candle most). That is the 57 degree lens, not the models.
 
@@ -2457,7 +2456,8 @@ export function plan(waiting: readonly Arrival[], desk: Desk, now: number): { de
 
 - Letter `k` rests at the slot of "Scene layout". With `t` from 0 to 1 over 650 ms and `e = 1 - (1 - t)^3`, its place is the slot plus `(-0.3 x (1 - e), 0.05 x (1 - t)^2, 0.03 x (1 - e))`, turned `rotY - 40 x (1 - e)` degrees and rolled `rotation.z = -14 x (1 - e)` degrees. It comes in over the left edge of the frame 5 cm up, turns and levels as it drops, and is home.
 - The preview renders this exact path (`arrive=t`). Looked at for `t` 0.1, 0.25, 0.45, 0.7 and 1: at 0.1 the letter is outside the frame, at 0.25 it crosses the edge, at 0.45 it is over the mat with its own shadow from the lamp under it, at 1 it lies on the pile.
-- The second letter starts 180 ms after the first, the third 180 ms later.
+- The second letter starts 180 ms after the first, the third 180 ms later. The lowest of them in the pile starts first, so each next one lands on the last and none passes through another.
+- A letter with something above its slot when it starts (a leaflet that lies there from the start) cannot come down from above. It comes in at the height of its slot, with no drop and no roll, and pressed to 0.8 of its thickness, so that its seal does not come up through the sheet above. The press eases off with `1 - t^4`.
 - A letter in flight casts and receives shadows like the rest. It is one of the pile's own clones, so the scene never holds more than the five letters "Performance budget" already counts.
 - **The letters object keeps its box.** Compute the button's screen box and the reach from the slots, not from a letter in the air. A click on a flying letter is a click on the letters object.
 
@@ -3265,8 +3265,10 @@ export function sortFetched(letters: readonly LetterSummary[], delivered: Delive
 
 - `Ceremonial` becomes `'knock' | 'slip' | 'slide'`, and `start` takes the carrier and the kinds of the flying letters, top first.
 - **The messenger's knock** is step 5's timeline with `knock-ring` in place of `knock`: the ring at 0 ms, `door` and the light at 900 ms, the first flight at 1150 ms, `letter-lay` at 1650 ms. Measured on the decoded file: its two strokes start at 0 and 360 ms, and it is 30 dB down by 900 ms, so the door opens in its tail as it does in the knock's.
-- **A leaflet does not fly.** It slides in along the desk: with `t` from 0 to 1 over 800 ms and `e = 1 - (1 - t)^3`, its place is its slot plus `(-0.3 x (1 - e), 0.003 x (1 - t), 0.05 x (1 - e))`, turned `rotY - 25 x (1 - e)` degrees, with no roll. `leaflet` plays when the first one starts, panned -0.6. Measured on the decoded file: its last sound, the leaf stopping, starts 800 ms in, when the leaflet is home.
-- In a delivery with letters and leaflets the letters fly first and the leaflets slide after them, 180 ms apart. Three move at most, letters before leaflets. The rest are in the pile from the start.
+- **A leaflet does not fly.** It slides in along the desk: with `t` from 0 to 1 over 800 ms and `e = 1 - (1 - t)^3`, its place is its slot plus `(-0.5 x (1 - e), 0.003 x (1 - t^4), 0.05 x (1 - e))`, turned `rotY - 25 x (1 - e)` degrees, with no roll. `leaflet` plays when the first one starts, panned -0.6. Measured on the decoded file: its last sound, the leaf stopping, starts 800 ms in, when the leaflet is home.
+  - It starts 0.5 m out, further than a letter, so that it stays behind the letter it follows until that one is down. The 3 mm carry it over the seals below. A leaflet that goes in under a letter has room for 1 mm.
+- In a delivery with letters and leaflets the letters fly first and the leaflets slide after them, 180 ms apart, and of each kind the lowest in the pile goes first. Three move at most, letters before leaflets. The rest are in the pile from the start.
+- **Nothing passes through anything** (2026-12-22). Measured on the app's own ceremony code and models, every 8 ms, in 855 deliveries: all orders of three kinds, and piles of two to five with every number of new letters, at most one of them ribboned. How far a lower letter stands above the one over it: 19.9 mm at worst before, and now 0.23 mm for 56 ms (three letters going in between a ribboned one and a leaflet), under half a pixel at 1080p. A ribboned letter under a leaflet has 0.16 mm at rest too, in the slots themselves.
 - A `slide` has no door light and no draught.
 - Skipping, reduced motion and mute are step 5's rules. With reduced motion a `slide` is `leaflet` and the leaflets in their slots at once.
 

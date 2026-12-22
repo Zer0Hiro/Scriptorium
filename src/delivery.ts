@@ -20,6 +20,13 @@ const LAY_AFTER_FLIGHT = 500;
 const FLIGHT_MS = 650;
 /** A leaflet slides in along the desk, under the door, and does not fly. */
 const SLIDE_MS = 800;
+/** How far to the left a slide starts. Further than a flight, so a leaflet stays behind the letter it comes after until that is down. */
+const SLIDE_FROM = 0.5;
+/** A slide clears the seals it passes over, and under another letter there is less room. */
+const SLIDE_LIFT = 0.003;
+const SLIDE_LIFT_UNDER = 0.001;
+/** A letter that goes in under another is this much flatter on the way, or its seal comes up through the sheet above. */
+const PRESS = 0.2;
 const FLIGHT_GAP_MS = 180;
 const LIGHT_HOLD_AFTER_MS = 300;
 const LIGHT_FALL_MS = 900;
@@ -29,8 +36,11 @@ const LATE_MS = 250;
 const FLY_MAX = 3;
 const deg = THREE.MathUtils.degToRad;
 
-/** One letter of the pile on its way in: it flies, or a leaflet slides. `from`: ms after the start. */
-type Mover = { readonly letter: THREE.Object3D; readonly slides: boolean; readonly from: number };
+/**
+ * One letter of the pile on its way in: it flies, or a leaflet slides. `from`: ms after the start.
+ * `under`: something above its slot is there before it, so it comes in flat, at the height of its slot.
+ */
+type Mover = { readonly letter: THREE.Object3D; readonly slides: boolean; readonly under: boolean; readonly from: number };
 type Run = {
   readonly kind: 'running';
   readonly manner: Ceremonial;
@@ -83,13 +93,20 @@ export function createCeremony({ stage, play, pilePan, reducedMotion }: Ceremony
   let state: State = { kind: 'idle' };
 
   const slides = (letter: THREE.Object3D) => letter.userData['kind'] === 'leaflet';
-  /** When each comes in: letters fly first, the leaflets slide after them, 180 ms apart. */
-  const schedule = (manner: Ceremonial, flying: readonly THREE.Object3D[]): Mover[] =>
-    [...flying.filter((l) => !slides(l)), ...flying.filter(slides)].map((letter, i) => ({
+  /**
+   * When each comes in: letters fly first, the leaflets slide after them, 180 ms apart. Of each kind the
+   * lowest in the pile comes first, so the next one lands on it and not through it.
+   */
+  const schedule = (manner: Ceremonial, flying: readonly THREE.Object3D[]): Mover[] => {
+    const inPile = letters.children.filter((l) => flying.includes(l));
+    const order = [...inPile.filter((l) => !slides(l)), ...inPile.filter(slides)];
+    return order.map((letter, i) => ({
       letter,
       slides: slides(letter),
+      under: letters.children.slice(letters.children.indexOf(letter) + 1).some((above) => !order.includes(above, i)),
       from: FIRST_FLIGHT_AT[manner] + i * FLIGHT_GAP_MS,
     }));
+  };
   const startOf = (run: Run, m: Mover) => (run.still ? FIRST_FLIGHT_AT[run.manner] : m.from);
   /** When the last letter is home. With reduced motion every letter is home at the first one's start. */
   const homeAt = (run: Run) =>
@@ -105,25 +122,27 @@ export function createCeremony({ stage, play, pilePan, reducedMotion }: Ceremony
   const flies = (run: Run) => run.movers.some((m) => !m.slides);
   const firstSlide = (run: Run) => run.movers.find((m) => m.slides);
 
-  /** Puts letter k of the pile in its slot, or on its way there at `t` (0 to 1) of its flight or slide. */
-  const place = (letter: THREE.Object3D, t: number) => {
+  /** Puts a letter of the pile in its slot, or on its way there at `t` (0 to 1) of its flight or slide. */
+  const place = ({ letter, slides, under }: Mover, t: number) => {
     const k = letters.children.indexOf(letter);
     if (k < 0) return; // the pile was rebuilt under the flight
     const slot = stage.pileSlot(k);
     const e = 1 - (1 - t) ** 3;
-    if (slides(letter)) {
-      letter.position.set(slot.position.x - 0.3 * (1 - e), slot.position.y + 0.003 * (1 - t), slot.position.z + 0.05 * (1 - e));
+    const held = 1 - t ** 4; // kept until the last moment, when nothing passes over a seal any more
+    if (slides) {
+      letter.position.set(slot.position.x - SLIDE_FROM * (1 - e), slot.position.y + (under ? SLIDE_LIFT_UNDER : SLIDE_LIFT) * held, slot.position.z + 0.05 * (1 - e));
       letter.rotation.set(0, slot.rotY - deg(25) * (1 - e), 0);
       return;
     }
-    letter.position.set(slot.position.x - 0.3 * (1 - e), slot.position.y + 0.05 * (1 - t) ** 2, slot.position.z + 0.03 * (1 - e));
-    letter.rotation.set(0, slot.rotY - deg(40) * (1 - e), -deg(14) * (1 - e));
+    letter.scale.y = under ? 1 - PRESS * held : 1;
+    letter.position.set(slot.position.x - 0.3 * (1 - e), slot.position.y + (under ? 0 : 0.05 * (1 - t) ** 2), slot.position.z + 0.03 * (1 - e));
+    letter.rotation.set(0, slot.rotY - deg(40) * (1 - e), under ? 0 : -deg(14) * (1 - e));
   };
 
   const land = (run: Run) => {
-    for (const { letter } of run.movers) {
-      letter.visible = true;
-      place(letter, 1);
+    for (const m of run.movers) {
+      m.letter.visible = true;
+      place(m, 1);
     }
     letters.updateMatrixWorld(true);
   };
@@ -196,7 +215,7 @@ export function createCeremony({ stage, play, pilePan, reducedMotion }: Ceremony
         const from = startOf(run, m);
         if (t < from) continue;
         m.letter.visible = true;
-        place(m.letter, run.still ? 1 : clamp01((t - from) / (m.slides ? SLIDE_MS : FLIGHT_MS)));
+        place(m, run.still ? 1 : clamp01((t - from) / (m.slides ? SLIDE_MS : FLIGHT_MS)));
       }
       doorLight.intensity = lightAt(run, t);
       if (t >= endsAt(run)) {
@@ -207,13 +226,14 @@ export function createCeremony({ stage, play, pilePan, reducedMotion }: Ceremony
     },
     measure: (box) => {
       if (state.kind !== 'running') return box.setFromObject(letters);
-      const poses = state.movers.map(({ letter: l }) => [l.position.clone(), l.rotation.clone()] as const);
-      for (const { letter } of state.movers) place(letter, 1);
+      const poses = state.movers.map(({ letter: l }) => [l.position.clone(), l.rotation.clone(), l.scale.y] as const);
+      for (const m of state.movers) place(m, 1);
       letters.updateMatrixWorld(true);
       box.setFromObject(letters);
       state.movers.forEach(({ letter: l }, i) => {
         l.position.copy(poses[i]![0]);
         l.rotation.copy(poses[i]![1]);
+        l.scale.y = poses[i]![2];
       });
       letters.updateMatrixWorld(true);
       return box;
