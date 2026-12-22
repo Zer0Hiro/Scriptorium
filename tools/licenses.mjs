@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const BUNDLED = ['three', 'dompurify', '@fontsource/caveat', '@fontsource/gveret-levin', '@fontsource/eb-garamond', '@fontsource/frank-ruhl-libre'];
+const BUNDLED = ['three', 'dompurify', '@fontsource/caveat', '@fontsource/gveret-levin', '@fontsource/eb-garamond', '@fontsource/frank-ruhl-libre', '@fontsource/m-plus-rounded-1c'];
 const LICENCE_FILE = /^(licen[cs]e|copying|ofl)([.-].*)?$/i;
 const MIT = (holder) => `MIT License
 
