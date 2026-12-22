@@ -1,7 +1,7 @@
 // Regenerates the placeholder art: npm run art
 // 1. build.html (headless Chromium) builds the models and posts back public/models/*.glb and
 //    public/textures/*.png.
-// 2. preview.html loads those files back and is screenshotted: preview.png (the desk at rest) and
+// 2. preview.html loads those files into the app's own scene and is screenshotted: preview.png (the desk at rest) and
 //    preview-active.png (every interactive object in its active state), and preview-knock.png (a letter
 //    on its way in under the door light), preview-sorts.png (letters, leaflets and a ribboned letter in the
 //    pile), preview-keep.png (a letter in the open coffer and one leaning on the brazier) and preview-spill.png (the
@@ -14,6 +14,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { appSource } from './app-source.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '../..');
@@ -26,7 +27,7 @@ const opt = (name) => args.find((a) => a.startsWith(`--${name}=`))?.split('=').s
 const only = opt('only');
 // --gpu renders on the machine's real GPU (for ?bench timings); the default is software GL, which runs anywhere
 const gpuFlags = args.includes('--gpu') ? (process.env.GPU_FLAGS || '--use-angle=vulkan --enable-features=Vulkan --ignore-gpu-blocklist').split(' ') : ['--enable-unsafe-swiftshader'];
-let shots = [['', '', '1920x1080'], ['active', 'state=active', '1920x1080'], ['knock', 'bare&door=1.6&arrive=0.45', '1920x1080'],
+let shots = [['', '', '1920x1080'], ['active', 'state=active', '1920x1080'], ['knock', 'bare&door=2.4&arrive=0.45', '1920x1080'],
   ['sorts', 'bare&pile=lflfr', '1920x1080'], ['keep', 'bare&keep&burn&pile=ll', '1920x1080'], ['spill', 'bare&spill', '1920x1080']];
 const custom = args.filter((a) => a.startsWith('--shot=')).map((a) => a.slice(7).split(':'));
 if (custom.length) shots = custom.map(([name, query = '', size = '1920x1080']) => [name, query, size]);
@@ -56,6 +57,8 @@ const server = createServer((req, res) => {
     return;
   }
   if (url.pathname === '/hold') return void (held = res);
+  const module = appSource(root, url);
+  if (module !== null) return res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }).end(module);
   const file = inRoot(decodeURIComponent(url.pathname));
   if (!file || !existsSync(file)) return res.writeHead(404).end();
   res.writeHead(200, { 'content-type': types[extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });

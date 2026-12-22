@@ -2,13 +2,15 @@
 <meta charset="utf-8">
 <title>Scriptorium placeholder art: preview</title>
 <!--
-  Not the app. Loads the exported files the way the app will (GLTFLoader, layout from layout.js,
-  light and rules from CLAUDE.md) so the art can be judged, with sample text laid on the parchment
-  by CSS3DRenderer and the quill posed at the caret. generate.mjs screenshots this page.
-  Query: w, h (frame size) · state=active (candle lit, coffer open, seal pressed, brazier flaring,
-  seal hovered) · state=hover (seal hovered only) · bench=N (time N frames; run with --gpu)
-  · exp, li, lc, fill, sky, gnd, env, sr, si, glow=size,opacity (try other light numbers) · grade=0 (plain ACES) · vig=0 (no vignette) · spill[=s] (step 9: the cup on its side and the tea run s of the way over the page) · door, arrive (step 5: the door light and letters on their way in) · pile, keep, burn (step 6: kinds in the pile, a letter in the coffer, a letter on the coals) · ltr (caret after the English line) · bare (no text, quill at rest)
-  · cam=x,y (parallax offset, each -1..1).
+  Not the app, but the app's own scene: src/scene.ts loads the exported files, lights them and draws them, so what is
+  judged here is what the app shows. This page only poses things, with sample text on the parchment and the quill at the
+  caret. generate.mjs screenshots it.
+  Query: w, h (frame size) · state=active (candle lit, coffer open, seal pressed, brazier flaring, seal hovered)
+  · state=hover (seal hovered only) · bench=N (time N frames; run with --gpu) · li, candle, door (try other light
+  strengths) · t (seconds the rain has run) · vig=0 (no vignette) · spill[=s] (the cup on its side and the tea run s of
+  the way over the page) · arrive=t[,n] (n letters t of the way in from the left) · pile=lrf (the kinds in the pile, bottom
+  to top: l letter, r ribboned letter, f leaflet) · keep, burn (a letter in the coffer, a letter leaning on the brazier)
+  · ltr (caret after the English line) · bare (no text, quill at rest) · cam=x,y (parallax offset, each -1..1).
 -->
 <link rel="stylesheet" href="/node_modules/@fontsource/caveat/500.css">
 <link rel="stylesheet" href="/node_modules/@fontsource/gveret-levin/400.css">
@@ -16,11 +18,11 @@
   @font-face { font-family: 'Gveret Levin'; font-weight: 400; size-adjust: 85%;
     src: url('/node_modules/@fontsource/gveret-levin/files/gveret-levin-hebrew-400-normal.woff2') format('woff2');
     unicode-range: U+0307-0308, U+0590-05FF, U+200C-2010, U+20AA, U+25CC, U+FB1D-FB4F; }
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #050302; }
-  canvas, #css { position: absolute; left: 0; top: 0; }
-  #over { pointer-events: none; }
-  /* the corners fall away into the dark room; clear over the whole page, as in the app (src/style.css) */
-  #vignette { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse farthest-corner, transparent 64%, rgba(5, 3, 2, 0.55) 100%); }
+  /* the canvases, the text layer, the vignette and the background, as src/style.css has them */
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d0a1e; }
+  canvas, .text-layer { position: fixed; left: 0; top: 0; }
+  .quill-layer { pointer-events: none; }
+  .vignette { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse farthest-corner, transparent 60%, rgba(14, 6, 34, 0.6) 100%); }
   #text { width: 1080px; height: 1440px; font: 500 80px/1.4 "Caveat", "Gveret Levin", cursive; color: #3a2210;
           caret-color: transparent; outline: none; }
   #text div { unicode-bidi: plaintext; text-align: start; }
@@ -29,340 +31,152 @@
 { "imports": { "three": "/node_modules/three/build/three.module.js", "three/addons/": "/node_modules/three/examples/jsm/" } }
 </script>
 <div id="text" contenteditable spellcheck="false"><div>Dear friend, the lamp burns low</div><div>Дорогой друг, лампа догорает</div><div>חבר יקר, המנורה הולכת וכבה</div></div>
-<canvas id="over"></canvas>
-<div id="vignette"></div>
 <img src="/hold" hidden>
 <script type="module">
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { CSS3DRenderer, CSS3DObject } from 'three/addons/renderers/CSS3DRenderer.js';
-import { LAYOUT, LETTERS, INTERACTIVE } from './layout.js';
+import { CSS3DObject } from 'three/addons/renderers/CSS3DRenderer.js';
+import { INTERACTIVE } from './layout.js';
+import { passTime } from '/src/look';
+import { createQuill } from '/src/quill';
+import { loadStage } from '/src/scene';
+import { createStain } from '/src/stain';
 
 addEventListener('unhandledrejection', (e) => fetch('/ready', { method: 'POST', body: 'preview failed: ' + (e.reason?.stack || e.reason) }));
 addEventListener('error', (e) => fetch('/ready', { method: 'POST', body: 'preview failed: ' + (e.error?.stack || e.message) }));
 
 const q = new URLSearchParams(location.search);
-const W = +(q.get('w') || 1920), H = +(q.get('h') || 1080), PX = 0.00025; // fixed frame: headless Chromium misreports innerHeight
+const W = +(q.get('w') || 1920), H = +(q.get('h') || 1080), PX = 0.00025;
+Object.assign(window, { innerWidth: W, innerHeight: H }); // a fixed frame: headless Chromium misreports innerHeight
 const ACTIVE = q.get('state') === 'active', HOVER = ACTIVE || q.get('state') === 'hover', BARE = q.has('bare');
 const EM = 80; // CSS px, so 0.02 m on the page
 const deg = THREE.MathUtils.degToRad;
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
-renderer.setSize(W, H);
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFShadowMap;
-// the grade lives in the tone mapping, as in the app (src/grade.glsl); grade=0 is plain ACES
-const GRADE = q.get('grade') !== '0';
-if (q.get('vig') === '0') document.getElementById('vignette').remove();
-if (GRADE) THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment
-  .replace('vec3 CustomToneMapping( vec3 color ) { return color; }', await (await fetch('/src/grade.glsl')).text());
-renderer.toneMapping = GRADE ? THREE.CustomToneMapping : THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = +(q.get('exp') || 1.1);
-document.body.prepend(renderer.domElement);
 
-const scene = new THREE.Scene();
-const background = new THREE.Color(0x050302);
-const textures = new THREE.TextureLoader();
-const room = await textures.loadAsync('/public/textures/room-env.png');
-room.mapping = THREE.EquirectangularReflectionMapping;
-room.colorSpace = THREE.SRGBColorSpace;
-scene.environment = new THREE.PMREMGenerator(renderer).fromEquirectangular(room).texture;
-scene.environmentIntensity = +(q.get('env') || 2.2);
-
-const verticalFov = (aspect) => Math.max(34, THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(deg(28.5)) / aspect)));
-const camera = new THREE.PerspectiveCamera(verticalFov(W / H), W / H, 0.05, 5);
+const stage = await loadStage();
+const { scene, camera, renderer, model } = stage;
+passTime(+(q.get('t') || 7.3));
+if (q.get('vig') === '0') document.querySelector('.vignette').remove();
 const [cx, cy] = (q.get('cam') || '0,0').split(',').map(Number);
-camera.position.set(0 + cx * 0.025, 0.745 + cy * 0.015, 0.43);
+camera.position.set(cx * 0.025, 0.745 + cy * 0.015, 0.43);
 camera.lookAt(0, 0, 0);
-camera.updateMatrixWorld();
-
-const loader = new GLTFLoader();
-const model = {}, tris = {};
-const load = async (file) => (await loader.loadAsync(`/public/models/${file}.glb`)).scene;
-const shadows = (root) => root.traverse((o) => {
-  if (!o.isMesh) return;
-  const quiet = o.material.transparent || o.material.isMeshBasicMaterial; // glass and flames throw no shadow
-  o.castShadow = !quiet;
-  o.receiveShadow = !quiet;
-  if (o.material.isMeshBasicMaterial) o.material.toneMapped = false;
-});
-const count = (root) => { let n = 0; root.traverse((o) => { if (o.isMesh) n += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; }); return n; };
-for (const { name, pos, rotY = 0 } of LAYOUT) {
-  const root = model[name] = await load(name);
-  root.position.set(...pos);
-  root.rotation.y = deg(rotY);
-  shadows(root);
-  tris[name] = count(root);
-  scene.add(root);
-}
-const letterModel = await load('letter');
-// step 6: pile=lrf builds the pile from these kinds, bottom to top (l letter, r ribboned letter, f leaflet)
-const KINDS = { l: letterModel, r: await load('letter-ribboned'), f: await load('leaflet') };
-const pileKinds = [...(q.get('pile') || 'lll')].slice(0, LETTERS.pile.length);
-const letters = model.letters = new THREE.Group();
-letters.name = 'letters';
-letters.position.set(...LETTERS.pos);
-LETTERS.pile.slice(0, pileKinds.length).forEach(([dx, dz, rotY], k) => {
-  const one = (KINDS[pileKinds[k]] || letterModel).clone();
-  one.position.set(dx, k * LETTERS.rise, dz);
-  one.rotation.y = deg(rotY);
-  letters.add(one);
-});
-shadows(letters);
-tris.letters = count(letters);
-scene.add(letters);
-scene.updateMatrixWorld(true);
-
-// the lamp: one warm point light at the flame, with shadows, and a soft fill so shadows keep detail
-const glowMap = await textures.loadAsync('/public/textures/lamp-glow.png');
-glowMap.colorSpace = THREE.SRGBColorSpace;
-// the glows (lamp, embers, candle) are one mesh and one draw call, as in the app (src/glows.ts): a quad
-// each, turned to the camera in the vertex shader
-const glows = [];
-const glowAt = (point, size, opacity, color = 0xffffff) => {
-  const glow = { position: point.clone(), size, opacity, color: new THREE.Color(color) };
-  glows.push(glow);
-  return glow;
-};
-function glowMesh() {
-  const corners = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(glows.flatMap((g) => corners.flatMap(() => g.position.toArray())), 3));
-  geo.setAttribute('aCorner', new THREE.Float32BufferAttribute(glows.flatMap(() => corners.flat()), 2));
-  geo.setAttribute('aLook', new THREE.Float32BufferAttribute(glows.flatMap((g) => corners.flatMap(() => [...g.color.toArray(), g.opacity])), 4));
-  geo.setAttribute('aSize', new THREE.Float32BufferAttribute(glows.flatMap((g) => corners.map(() => g.size)), 1));
-  geo.setIndex(glows.flatMap((_, k) => [0, 1, 2, 0, 2, 3].map((i) => k * 4 + i)));
-  const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({
-    uniforms: { map: { value: glowMap } },
-    vertexShader: `attribute vec2 aCorner; attribute vec4 aLook; attribute float aSize; varying vec2 vUv; varying vec4 vLook;
-      void main() { vUv = aCorner + 0.5; vLook = aLook; vec4 mv = modelViewMatrix * vec4(position, 1.0); mv.xy += aCorner * aSize; mv.z += 0.02; gl_Position = projectionMatrix * mv; }`,
-    fragmentShader: `uniform sampler2D map; varying vec2 vUv; varying vec4 vLook;
-      void main() { vec4 t = texture2D(map, vUv); gl_FragColor = vec4(t.rgb * vLook.rgb, t.a * vLook.a);
-      #include <colorspace_fragment>
-      }`,
-    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
-  }));
-  mesh.frustumCulled = false;
-  mesh.renderOrder = 1; // after the chimney glass, or the glass dulls the flame's own glow
-  scene.add(mesh);
-}
 const world = (root, name) => root.getObjectByName(name).getWorldPosition(new THREE.Vector3());
-const LI = +(q.get('li') || 1.9);
-const light = new THREE.PointLight(parseInt(q.get('lc') || 'ffc387', 16), LI, 0, 1);
-light.position.copy(world(model.lamp, 'light'));
-light.castShadow = true;
-light.shadow.mapSize.set(1024, 1024);
-light.shadow.camera.near = 0.01;
-light.shadow.camera.far = 3;
-light.shadow.bias = -0.0015;
-light.shadow.normalBias = 0.0015;
-light.shadow.radius = +(q.get('sr') || 8);
-light.shadow.intensity = +(q.get('si') || 0.85);
-light.layers.enableAll();
-scene.add(light);
-const fill = new THREE.HemisphereLight(parseInt(q.get('sky') || 'ffc890', 16), parseInt(q.get('gnd') || '5a3418', 16), +(q.get('fill') || 0.5));
-fill.layers.enableAll();
-scene.add(fill);
-{ const [gs, go] = (q.get('glow') || '0.55,0.65').split(',').map(Number); glowAt(light.position, gs, go); }
+const KINDS = { l: 'letter', r: 'ribboned', f: 'leaflet' };
+stage.setPile([...(q.get('pile') || 'lll')].map((k) => KINDS[k] ?? 'letter'));
+const lamp = scene.children.find((o) => o.isPointLight && o.castShadow);
+if (q.has('li')) lamp.intensity = +q.get('li');
 
-// the brazier always glows a little; the candle's flame and light exist only while it burns
-const embers = model.brazier.getObjectByName('brazier_embers');
-const emberGlow = glowAt(world(model.brazier, 'embers'), 0.2, 0.3, 0xff6a2a);
-const candleTop = model.candle.getObjectByName('candle_top');
-const candleFlame = model.candle.getObjectByName('candle_flame');
-const candleLight = new THREE.PointLight(0xffb870, 0, 0.9, 1.4); // no shadows: one shadow light only
-candleLight.layers.enableAll();
-scene.add(candleLight);
-const candleGlow = glowAt(candleLight.position, 0.2, 0); // always in the mesh, dark while the candle is out
-candleFlame.visible = false;
-model['seal-impression'].visible = false;
-model['seal-impression'].position.copy(world(model.parchment, 'seal_spot'));
-
+const embers = model.brazier.getObjectByName('brazier_embers').material;
 if (ACTIVE) {
   const wax = model.candle.getObjectByName('candle_wax'), burnt = 0.6; // 40% of the candle is gone
   wax.scale.y = burnt;
-  candleTop.position.y = wax.position.y + (wax.userData.height - 0.003) * burnt;
-  candleFlame.visible = true;
+  model.candle.getObjectByName('candle_top').position.y = wax.position.y + (wax.userData.height - 0.003) * burnt;
+  model.candle.getObjectByName('candle_flame').visible = true;
   scene.updateMatrixWorld(true);
-  candleLight.position.copy(world(model.candle, 'light'));
-  candleLight.intensity = 0.3;
-  candleGlow.position.copy(candleLight.position);
-  candleGlow.opacity = 0.5;
+  stage.candleLight.position.copy(world(model.candle, 'light'));
+  stage.candleLight.intensity = +(q.get('candle') || 0.42);
+  stage.candleGlow.position.copy(stage.candleLight.position);
+  stage.candleGlow.opacity = 0.5;
   model.coffer.getObjectByName('coffer_lid').rotation.x = -deg(35);
-  embers.material.emissiveIntensity = 2.5;
-  emberGlow.opacity = 0.6;
-  emberGlow.size = 0.3;
+  embers.emissiveIntensity = 2.5;
+  Object.assign(stage.emberGlow, { opacity: 0.67, size: 0.32 });
   model['seal-impression'].visible = true;
 }
 if (HOVER) {
   // hover: the object lifts 4 mm and a small light of its own comes up over it
   model.seal.position.y = 0.004;
-  const hoverLight = new THREE.PointLight(0xffd9a0, 0.35, 0.32, 1.5); // no shadows
-  hoverLight.position.set(model.seal.position.x - 0.03, 0.14, model.seal.position.z + 0.05);
-  hoverLight.layers.enableAll();
-  scene.add(hoverLight);
-  scene.updateMatrixWorld(true);
+  stage.hoverLight.intensity = 0.35;
+  stage.hoverLight.position.set(model.seal.position.x - 0.03, 0.14, model.seal.position.z + 0.05);
 }
-
-// step 5, the knock (see "Step 5 spec"): door=I[,hex[,x,y,z[,distance,decay]]] adds the door light, which casts no
-// shadow and stops short of the parchment; arrive=t[,n] shows n more letters t of the way in from the left edge
-// (1 = landed, each next letter 0.3 behind). The defaults are the spec's numbers.
-if (q.has('door')) {
-  const d = q.get('door').split(',');
-  const doorLight = new THREE.PointLight(parseInt(d[1] || 'a9c0e8', 16), +d[0], +(d[5] || 0.6), +(d[6] || 2));
-  doorLight.position.set(+(d[2] || -0.7), +(d[3] || 0.18), +(d[4] || 0.3));
-  doorLight.layers.enableAll();
-  scene.add(doorLight);
-}
+// the knock (see "Step 5 spec"): the door light at a strength, and letters on their way in
+if (q.has('door')) stage.doorLight.intensity = +q.get('door');
 if (q.has('arrive')) {
   const [t, n = 1] = q.get('arrive').split(',').map(Number);
   const ease = (x) => 1 - (1 - x) ** 3;
-  for (let i = 0; i < n; i++) {
-    const k = letters.children.length;
-    if (k >= LETTERS.pile.length) break; // the pile shows five at most
-    const [dx, dz, rotY] = LETTERS.pile[k];
+  for (let i = 0; i < n && stage.letters.children.length < 5; i++) {
+    const k = stage.letters.children.length, { position, rotY } = stage.pileSlot(k);
     const ti = Math.max(0, Math.min(1, t - i * 0.3)), e = ease(ti);
-    const one = letterModel.clone();
+    const one = stage.newLetter();
     // from beyond the left frame edge, 5 cm up, turning and levelling as it comes down onto its place
-    one.position.set(dx - 0.3 * (1 - e), k * LETTERS.rise + 0.05 * (1 - ti) ** 2, dz + 0.03 * (1 - e));
-    one.rotation.y = deg(rotY - 40 * (1 - e));
-    one.rotation.z = deg(-14 * (1 - e));
-    shadows(one);
-    letters.add(one);
+    one.position.set(position.x - 0.3 * (1 - e), position.y + 0.05 * (1 - ti) ** 2, position.z + 0.03 * (1 - e));
+    one.rotation.set(0, rotY - deg(40) * (1 - e), -deg(14) * (1 - e));
+    stage.letters.add(one);
   }
-  scene.updateMatrixWorld(true);
 }
-
-// step 6, the coffer and the brazier (see "Step 6a spec"): keep shows a letter lying in the open coffer,
-// burn shows one on the coals with the embers raised, both as they are while the letter can still be taken back
+// the coffer and the brazier (see "Step 6a spec"), both as they are while the letter can still be taken back
 if (q.has('keep')) {
-  const lid = model.coffer.getObjectByName('coffer_lid');
-  lid.rotation.x = -deg(35);
-  const one = letterModel.clone();
+  model.coffer.getObjectByName('coffer_lid').rotation.x = -deg(35);
+  const one = stage.newLetter();
   one.position.set(0, 0.034, 0.004);
   one.rotation.set(deg(-9), deg(6), 0);
-  shadows(one);
   model.coffer.add(one);
 }
 if (q.has('burn')) {
-  const one = letterModel.clone();
+  const one = stage.newLetter();
   // it leans on the near rim, one long edge on the desk: on the coals it would hide them and leave the frame
   one.position.set(0.01, 0.026, 0.083);
   one.rotation.set(deg(42), deg(-12), 0, 'YXZ');
-  shadows(one);
   model.brazier.add(one);
-  embers.material.emissiveIntensity = 1.6;
-  emberGlow.opacity = 0.45;
-  emberGlow.size = 0.26;
+  embers.emissiveIntensity = 1.6;
+  Object.assign(stage.emberGlow, { opacity: 0.54, size: 0.28 });
 }
-
-// step 9, the cup (see "Step 9 spec"): the tea is painted into the parchment's own material by src/stain.glsl,
-// as the app does it. spill[=s] lays the cup on its side with the tea run s of the way (default 1), still wet.
-{
-  const vessel = model.cup.getObjectByName('cup_vessel');
-  const from = world(model.cup, 'spill'), run = new THREE.Vector2(-from.x, -from.z).normalize(); // toward the middle of the page
-  const spilt = q.has('spill');
-  const stain = { uStain: { value: new THREE.Vector4(from.x, from.z, run.x, run.y) }, uStainNow: { value: new THREE.Vector2(spilt ? +(q.get('spill') || 1) : 0, 1) } };
-  const glsl = await (await fetch('/src/stain.glsl')).text();
-  const page = model.parchment.getObjectByName('parchment_sheet').material;
-  page.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, stain);
-    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vStainAt;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvStainAt = (modelMatrix * vec4(transformed, 1.0)).xz;');
-    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\n${glsl}`)
-      .replace('#include <map_fragment>', '#include <map_fragment>\nvec2 tea = teaStain();\nfloat teaWet = tea.x * uStainNow.y;\ndiffuseColor.rgb *= mix(vec3(1.0), vec3(0.66, 0.46, 0.24), teaWet * (0.72 + 0.28 * tea.y));')
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.22, teaWet);');
-  };
-  if (spilt) {
-    vessel.rotation.x = deg(90);
-    model.cup.getObjectByName('cup_tea').visible = false;
-  }
+// the cup (see "Step 9 spec")
+if (q.has('spill')) {
+  createStain(model.parchment.getObjectByName('parchment_sheet'), world(model.cup, 'spill'), new THREE.Vector3()).set(+(q.get('spill') || 1), 1);
+  model.cup.getObjectByName('cup_vessel').rotation.x = deg(90);
+  model.cup.getObjectByName('cup_tea').visible = false;
 }
-glowMesh();
 scene.updateMatrixWorld(true);
 
-// the text layer, laid on the parchment's text_area plane
-const css = new CSS3DRenderer({ element: Object.assign(document.createElement('div'), { id: 'css' }) });
-css.setSize(W, H);
-renderer.domElement.after(css.domElement);
-const area = model.parchment.getObjectByName('text_area');
+// the sample text, laid on the parchment's text_area plane
 const textEl = document.getElementById('text');
 const text = new CSS3DObject(textEl);
-area.getWorldPosition(text.position);
-area.getWorldQuaternion(text.quaternion);
+stage.textArea.getWorldPosition(text.position);
+stage.textArea.getWorldQuaternion(text.quaternion);
 text.scale.setScalar(PX);
 scene.add(text);
 await document.fonts.ready;
 await Promise.all([document.fonts.load('500 80px Caveat', 'aд'), document.fonts.load('400 80px "Gveret Levin"', 'א')]);
 if (BARE) textEl.textContent = '';
 // ?letter=name: a printed HTML letter in place of the text (step 8), laid by tools/html-samples/desk.js
-const letter = q.has('letter') ? await (await import('/tools/html-samples/desk.js')).lay(textEl, css.domElement, q) : null;
-css.render(scene, camera);
+const letter = q.has('letter') ? await (await import('/tools/html-samples/desk.js')).lay(textEl, document.querySelector('.text-layer'), q) : null;
+stage.render();
 
-let nib, rtl = false, rect = { left: 0, top: 0, width: 0, height: 0 };
-if (BARE) {
-  // at rest: nib in the ink, leaning 20 degrees
-  nib = world(model.inkwell, 'dip');
-} else {
+const caret = { point: null, rtl: false, movedAt: 0 };
+if (!BARE) {
   // caret -> point on the parchment: ray through the middle of the caret rect, hit the text plane,
   // then step down the page to the baseline
   const line = textEl.children[q.has('ltr') ? 0 : 2].firstChild;
   const range = document.createRange();
   range.setStart(line, line.length);
   range.collapse(true);
-  rect = range.getClientRects()[0];
-  const ndc = new THREE.Vector2(((rect.left + rect.width / 2) / W) * 2 - 1, -((rect.top + rect.height / 2) / H) * 2 + 1);
+  const rect = range.getClientRects()[0];
   const ray = new THREE.Raycaster();
-  ray.setFromCamera(ndc, camera);
+  ray.setFromCamera(new THREE.Vector2(((rect.left + rect.width / 2) / W) * 2 - 1, -((rect.top + rect.height / 2) / H) * 2 + 1), camera);
   const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(new THREE.Vector3(0, 1, 0), text.position);
-  nib = ray.ray.intersectPlane(plane, new THREE.Vector3());
-  nib.z += EM * 1.4 * PX * 0.28; // caret middle -> baseline
-  rtl = /[֐-ࣿ]/.test(line.data.slice(-1));
+  caret.point = ray.ray.intersectPlane(plane, new THREE.Vector3());
+  caret.point.z += EM * 1.4 * PX * 0.28; // caret middle -> baseline
+  caret.rtl = /[\u0590-\u08FF]/.test(line.data.slice(-1));
 }
-// quill pose: 45 degrees off vertical (20 at the inkwell), leaning away from what was just written
-// and a little away from the viewer; spun about its shaft so the vane faces the camera
-const tilt = deg(BARE ? 20 : 45), heading = Math.atan2(-0.29, rtl ? -0.64 : 0.64);
-const up = new THREE.Vector3(Math.cos(heading) * Math.sin(tilt), Math.cos(tilt), Math.sin(heading) * Math.sin(tilt));
-const toCam = camera.position.clone().sub(nib);
-const zAxis = toCam.addScaledVector(up, -toCam.dot(up)).normalize();
-const xAxis = new THREE.Vector3().crossVectors(up, zAxis);
-model.quill.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, up, zAxis));
-model.quill.position.copy(nib);
-model.quill.traverse((o) => o.layers.enable(1));
-const potMask = model.inkwell.clone(); // depth-only, so the pot hides the dipped nib in the quill pass
-const depthOnly = new THREE.MeshBasicMaterial({ colorWrite: false });
-potMask.traverse((o) => { o.layers.set(1); o.castShadow = o.receiveShadow = false; if (o.isMesh) o.material = depthOnly; });
-scene.add(potMask);
-
-// text sits above the WebGL canvas, the quill must sit above the text: render the quill alone,
-// copy it to a 2D canvas on top, then render the whole scene underneath
-scene.background = background;
-renderer.render(scene, camera); // fills the shadow map
+const quill = createQuill(stage.quill, stage.dip, camera, () => {});
+for (let i = 0; i < 400; i++) quill.update(1 / 60, 0, caret); // until it has arrived
+stage.render();
 const withShadows = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
-renderer.shadowMap.autoUpdate = false;
-scene.background = null;
-renderer.setClearColor(0, 0);
-camera.layers.set(1);
-renderer.render(scene, camera);
-const over = document.getElementById('over');
-over.width = W;
-over.height = H;
-over.getContext('2d').drawImage(renderer.domElement, 0, 0, W, H);
-camera.layers.set(0);
-scene.background = background;
-renderer.render(scene, camera);
+renderer.render(scene, camera); // the main pass alone: no shadow map is asked for
+const mainPass = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
 
 // ---- report: the numbers the budget and the layout are checked against
 const round = (v) => Math.round(v * 1e3) / 1e3;
-const seen = new Set();
-let texBytes = 0;
+const seen = new Map();
 scene.traverse((o) => {
-  for (const key of ['map', 'normalMap', 'roughnessMap', 'emissiveMap']) {
-    const t = o.material?.[key];
-    if (!t?.image || seen.has(t.source)) continue;
-    seen.add(t.source);
-    texBytes += t.image.width * t.image.height * 4 * 4 / 3; // RGBA8 with mipmaps
-  }
+  const uniforms = Object.values(o.material?.uniforms ?? {}).map((u) => u.value);
+  for (const t of [...Object.values(o.material ?? {}), ...uniforms]) if (t?.isTexture && t.image?.width) seen.set(t.source, t.image.width * t.image.height * 4 * 4 / 3); // RGBA8 with mipmaps
 });
+const texBytes = [...seen.values()].reduce((a, b) => a + b, 512 * 512 * 4 * 4 / 3); // and the brush, which hangs on no material
+const tris = {};
+for (const [name, root] of [...Object.entries(model), ['letters', stage.letters]]) {
+  tris[name] = 0;
+  root.traverse((o) => { if (o.isMesh) tris[name] += o.geometry.index.count / 3; });
+}
+const verticalFov = (aspect) => Math.max(34, THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(deg(28.5)) / aspect)));
 // how far each interactive object reaches toward the frame edge (1 = touching it), worst case over
 // the parallax range, at 16:9 and at 4:3
 const reach = {};
@@ -377,7 +191,7 @@ for (const aspect of [16 / 9, 4 / 3]) for (const sx of [-1, 1]) for (const sy of
 const v = new THREE.Vector3(), p = new THREE.Vector3();
 for (const name of INTERACTIVE) {
   let worst = 0;
-  model[name].traverse((o) => {
+  (model[name] ?? stage[name]).traverse((o) => {
     if (!o.isMesh || !o.visible) return;
     const pos = o.geometry.attributes.position;
     for (let i = 0; i < pos.count; i++) {
@@ -390,23 +204,16 @@ for (const name of INTERACTIVE) {
 // the part of the desk plane the 16:9 frame shows: [x, z] at top-left, top-right, bottom-right, bottom-left
 const corner = (nx, ny) => { const r = new THREE.Raycaster(); r.setFromCamera(new THREE.Vector2(nx, ny), camera); const p = r.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3()); return [round(p.x), round(p.z)]; };
 const deskInFrame = [corner(-1, 1), corner(1, 1), corner(1, -1), corner(-1, -1)];
-const info = { deskInFrame, state: ACTIVE ? 'active' : 'rest', frame: `${W}x${H}`, nibWorld: nib.toArray().map(round), rtl,
-  mainPass: { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles }, withShadowPass: withShadows,
-  textureMB: round(texBytes / 2 ** 20), textures: seen.size, reach, trianglesPerModel: tris };
-/** One frame as the app draws it: quill pass, copy to the 2D canvas, shadow pass, main pass. */
+const info = { deskInFrame, state: ACTIVE ? 'active' : 'rest', frame: `${W}x${H}`, nibWorld: stage.quill.position.toArray().map(round), rtl: caret.rtl,
+  mainPass, withShadowPass: withShadows, textureMB: round(texBytes / 2 ** 20), textures: seen.size + 1, reach, trianglesPerModel: tris };
+/** One frame as the app draws it: quill pass, copy to the 2D canvas, shadow pass, main pass, text layer. */
 function drawFrame(i) {
-  const ctx = over.getContext('2d');
-  light.position.y += Math.sin(i) * 1e-4; // the flicker moves the light, so the shadow map is redrawn
-  light.intensity = LI * (0.9 + 0.1 * Math.sin(i / 3));
-  scene.background = null; renderer.setClearColor(0, 0); camera.layers.set(1); renderer.shadowMap.needsUpdate = false;
-  renderer.render(scene, camera);
-  ctx.clearRect(0, 0, W, H); ctx.drawImage(renderer.domElement, 0, 0, W, H);
-  scene.background = background; camera.layers.set(0); renderer.shadowMap.needsUpdate = true;
-  renderer.render(scene, camera);
+  stage.flicker(1 / 60, i * 16.7);
+  stage.render();
 }
-// ?bench=N: time N whole frames as the app draws them (quill pass, copy, shadow pass, main pass)
+// ?bench=N: time N whole frames as the app draws them
 if (q.has('bench')) {
-  const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info'), ctx = over.getContext('2d'), times = [];
+  const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info'), times = [];
   for (let i = 0; i < +q.get('bench'); i++) {
     const t0 = performance.now();
     drawFrame(i);
@@ -427,7 +234,6 @@ if (letter) {
     if (q.has('still')) return;
     camera.position.x = cx * 0.025 + 0.025 * Math.sin(i / 20); camera.lookAt(0, 0, 0); camera.updateMatrixWorld();
     drawFrame(i);
-    css.render(scene, camera);
   });
 }
 requestAnimationFrame(() => fetch('/ready', { method: 'POST', body: JSON.stringify(info) }));

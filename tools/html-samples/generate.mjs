@@ -9,6 +9,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { appSource } from '../placeholder-art/app-source.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../..');
@@ -41,6 +42,8 @@ const server = createServer((req, res) => {
     req.on('end', () => { reported?.(Buffer.concat(chunks).toString()); res.writeHead(204).end(); if (url.pathname === '/ready') { held?.writeHead(204).end(); held = null; } });
     return;
   }
+  const module = appSource(ROOT, url);
+  if (module !== null) return res.writeHead(200, { 'content-type': TYPES['.js'], 'cache-control': 'no-store' }).end(module);
   const file = path.resolve(ROOT, '.' + decodeURIComponent(url.pathname));
   if (!file.startsWith(ROOT + path.sep) || !existsSync(file) || !statSync(file).isFile()) return res.writeHead(404).end();
   const headers = { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' };
