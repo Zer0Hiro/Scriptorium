@@ -3,6 +3,7 @@
 // paper browns and lifts, on it the edge glows, behind it lies char that greys to ash and crumbles away.
 // One number drives all of it, the seconds since the letter caught, so nothing is compiled when it burns.
 import * as THREE from 'three';
+import { dress } from './look';
 import type { Particles, Speck } from './particles';
 
 /** The front crosses the whole sheet in this long. */
@@ -214,7 +215,7 @@ export function createBurnLetter(letter: THREE.Object3D, renderer: THREE.WebGLRe
   const made = fieldOf(fine.boundingBox!);
   const parts = shaderParts(made);
   const material = (mesh.material as THREE.MeshStandardMaterial).clone();
-  material.onBeforeCompile = (shader) => {
+  dress(material, 'thing', (shader) => {
     shader.uniforms['uBurn'] = uBurn;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${parts.field}`)
@@ -223,7 +224,7 @@ export function createBurnLetter(letter: THREE.Object3D, renderer: THREE.WebGLRe
       .replace('#include <common>', `#include <common>\n${parts.field}${parts.noise}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${parts.paint}`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${parts.glow}`);
-  };
+  });
   material.customProgramCacheKey = () => 'burn-letter';
   mesh.geometry = fine;
   mesh.material = material;

@@ -4,18 +4,14 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS3DRenderer } from 'three/addons/renderers/CSS3DRenderer.js';
 import { ease } from './ease';
 import { createGlows, type Glow } from './glows';
-import grade from './grade.glsl?raw';
+import { createFlameMaterial } from './flame';
+import { createGlassMaterial } from './glass';
+import { dress, MOON_FROM, passTime, setBrush, type Surface } from './look';
 
-const BACKGROUND = 0x050302;
+const BACKGROUND = 0x0d0a1e;
 const QUILL_LAYER = 1;
-const LAMP_INTENSITY = 1.9;
-const LAMP_GLOW = 0.65;
-
-// The colour grade is the tone mapping itself, in every lit material: no pass. See src/grade.glsl.
-THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace(
-  'vec3 CustomToneMapping( vec3 color ) { return color; }',
-  grade,
-);
+const LAMP_INTENSITY = 1.95;
+const LAMP_GLOW = 0.5;
 
 /** World position of each file's origin and its turn about Y in degrees. See CLAUDE.md, "Scene layout". */
 const LAYOUT = {
@@ -107,21 +103,37 @@ function verticalFov(aspect: number): number {
   return Math.max(34, THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(halfH) / aspect)));
 }
 
+/**
+ * Gives a loaded file its paint. Glass (blended) and flames (unlit) get materials of their own and neither cast nor
+ * receive shadows. Everything else is dressed in the look and does both.
+ */
+function paint(root: THREE.Object3D, surface: Surface): void {
+  root.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    const material = o.material as THREE.Material;
+    if (material instanceof THREE.MeshBasicMaterial) o.material = createFlameMaterial(o.geometry);
+    else if (material.transparent) o.material = createGlassMaterial(o.geometry);
+    else {
+      dress(material, surface);
+      o.castShadow = o.receiveShadow = true;
+    }
+  });
+}
+
 export async function loadStage(): Promise<Stage> {
   const base = import.meta.env.BASE_URL;
   const loader = new GLTFLoader();
   const textures = new THREE.TextureLoader();
   const names = Object.keys(LAYOUT) as ModelName[];
   const kinds = Object.keys(PILE_MODELS) as PileKind[];
-  const [gltfs, pileGltfs, glowMap, roomMap] = await Promise.all([
+  const [gltfs, pileGltfs, glowMap, brush] = await Promise.all([
     Promise.all(names.map((n) => loader.loadAsync(`${base}models/${n}.glb`))),
     Promise.all(kinds.map((k) => loader.loadAsync(`${base}models/${PILE_MODELS[k]}.glb`))),
     textures.loadAsync(`${base}textures/lamp-glow.png`),
-    textures.loadAsync(`${base}textures/room-env.png`),
+    textures.loadAsync(`${base}textures/brush.png`),
   ]);
   glowMap.colorSpace = THREE.SRGBColorSpace;
-  roomMap.colorSpace = THREE.SRGBColorSpace;
-  roomMap.mapping = THREE.EquirectangularReflectionMapping;
+  setBrush(brush);
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
@@ -129,19 +141,12 @@ export async function loadStage(): Promise<Stage> {
   renderer.shadowMap.type = THREE.PCFShadowMap; // PCFSoftShadowMap was removed in r18x; PCF with shadow.radius is soft
   renderer.shadowMap.autoUpdate = false;
   renderer.toneMapping = THREE.CustomToneMapping;
-  renderer.toneMappingExposure = 1.1;
   const background = new THREE.Color(BACKGROUND);
   renderer.setClearColor(background, 1);
   document.body.prepend(renderer.domElement);
 
   const scene = new THREE.Scene();
   scene.background = background;
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  // a painting of the room: the off-screen hearth and window, for the brass to reflect
-  scene.environment = pmrem.fromEquirectangular(roomMap).texture;
-  scene.environmentIntensity = 2.2;
-  pmrem.dispose();
-  roomMap.dispose();
 
   const camera = new THREE.PerspectiveCamera(34, innerWidth / innerHeight, 0.05, 5);
   const restPosition = new THREE.Vector3(0, 0.745, 0.43);
@@ -163,12 +168,7 @@ export async function loadStage(): Promise<Stage> {
   letters.position.fromArray(LETTERS_AT);
   const [letterModel, ribbonedModel, leafletModel] = pileGltfs.map((g) => g.scene);
   const pileModel: Record<PileKind, THREE.Object3D> = { letter: letterModel!, ribboned: ribbonedModel!, leaflet: leafletModel! };
-  // the letters are opaque and lit: they cast and receive, as the rule below would set
-  for (const model of Object.values(pileModel)) {
-    model.traverse((o) => {
-      o.castShadow = o.receiveShadow = o instanceof THREE.Mesh;
-    });
-  }
+  for (const letter of Object.values(pileModel)) paint(letter, 'thing');
   const pileSlot = (k: number) => {
     const [dx, dz, rotY] = LETTER_PILE[Math.min(k, LETTER_PILE.length - 1)]!;
     return { position: new THREE.Vector3(dx, k * LETTER_RISE, dz), rotY: THREE.MathUtils.degToRad(rotY) };
@@ -191,14 +191,8 @@ export async function loadStage(): Promise<Stage> {
   setPile(DEMO_PILE);
   scene.add(letters);
 
-  // Blended glass and unlit flames neither cast nor receive; everything else does both.
-  scene.traverse((o) => {
-    if (!(o instanceof THREE.Mesh)) return;
-    const material = o.material as THREE.Material;
-    const unlit = material instanceof THREE.MeshBasicMaterial;
-    o.castShadow = o.receiveShadow = !(material.transparent || unlit);
-    if (unlit) material.toneMapped = false;
-  });
+  const surfaceOf = (name: string): Surface => (name === 'desk' ? 'wood' : name === 'parchment' ? 'page' : 'thing');
+  for (const name of names) paint(model[name], surfaceOf(name));
 
   // the parchment's cut edge is an alpha test; with MSAA this smooths its staircase at pixel ratio 1.5
   ((need(model.parchment, 'parchment_sheet') as THREE.Mesh).material as THREE.Material).alphaToCoverage = true;
@@ -224,10 +218,10 @@ export async function loadStage(): Promise<Stage> {
     return l;
   };
 
-  // the lamp: one warm point light at the flame, with shadows, and a soft fill so shadows keep detail
+  // the lamp: one warm point light at the flame, with shadows. What it does not reach is violet, not black: see look.glsl
   const flame = need(model.lamp, 'flame');
   const lightAnchor = need(model.lamp, 'light').getWorldPosition(new THREE.Vector3());
-  const light = new THREE.PointLight(0xffc387, LAMP_INTENSITY, 0, 1);
+  const light = new THREE.PointLight(0xffc07c, LAMP_INTENSITY, 0, 1);
   light.position.copy(lightAnchor);
   light.castShadow = true;
   light.shadow.mapSize.set(1024, 1024);
@@ -235,24 +229,35 @@ export async function loadStage(): Promise<Stage> {
   light.shadow.camera.far = 3;
   light.shadow.bias = -0.0015;
   light.shadow.normalBias = 0.0015;
-  light.shadow.radius = 8; // wide and soft: a flame behind glass is not a point
-  light.shadow.intensity = 0.85; // and some of its light always gets round
+  light.shadow.radius = 6; // soft: a flame behind glass is not a point
+  light.shadow.intensity = 0.92;
   light.layers.enableAll();
   scene.add(light);
-  const fill = new THREE.HemisphereLight(0xffc890, 0x5a3418, 0.5); // from below, the lit desk and page throw warm light back
-  fill.layers.enableAll();
-  scene.add(fill);
-  const lampGlow = glow(lightAnchor, 0.55, LAMP_GLOW, 0xffffff);
+  const lampGlow = glow(lightAnchor, 0.62, LAMP_GLOW, 0xffc070);
+
+  // the moon, through a leaded window behind the writer's right shoulder. The window's shape is in look.glsl
+  const moon = new THREE.DirectionalLight(0x8fc4ff, 1);
+  moon.position.copy(MOON_FROM).multiplyScalar(1.2);
+  moon.castShadow = true;
+  moon.shadow.mapSize.set(1024, 1024);
+  Object.assign(moon.shadow.camera, { left: -0.7, right: 0.7, top: 0.6, bottom: -0.6, near: 0.2, far: 2.4 });
+  moon.shadow.bias = -0.001;
+  moon.shadow.normalBias = 0.002;
+  moon.shadow.radius = 2.5;
+  moon.shadow.autoUpdate = false; // it does not flicker: its shadows are drawn again only when something moves
+  moon.layers.enableAll();
+  scene.add(moon, moon.target);
+  const moved = createMovementWatch(scene);
 
   const candleLight = softLight(0xffb870, 0.9, 1.4);
-  const candleGlow = glow(candleLight.position, 0.2, 0, 0xffffff);
-  const emberGlow = glow(need(model.brazier, 'embers').getWorldPosition(new THREE.Vector3()), 0.2, 0.3, 0xff6a2a);
+  const candleGlow = glow(candleLight.position, 0.24, 0, 0xffc070);
+  const emberGlow = glow(need(model.brazier, 'embers').getWorldPosition(new THREE.Vector3()), 0.22, 0.42, 0xff6a24);
   // one mesh for the three: a sprite each was a draw call each
   const glows = createGlows(glowMap, [lampGlow, candleGlow, emberGlow]);
   scene.add(glows.mesh);
   const hoverLight = softLight(0xffd9a0, 0.32, 1.5);
   // cold on purpose: a warm light is lost in the lamp's own flicker. Its 0.6 m reach keeps it off the page
-  const doorLight = softLight(0xa9c0e8, 0.6, 2);
+  const doorLight = softLight(0xc9dcf4, 0.6, 2);
   doorLight.position.set(-0.7, 0.18, 0.3);
 
   // the quill pass sees the quill and a depth-only copy of the inkwell, so the pot hides the dipped nib
@@ -303,6 +308,8 @@ export async function loadStage(): Promise<Stage> {
   // on a transparent background, copy it to the 2D canvas on top, then render the whole scene.
   const render = () => {
     glows.update();
+    scene.updateMatrixWorld();
+    moon.shadow.needsUpdate = moved();
     scene.background = null;
     renderer.setClearColor(0x000000, 0);
     camera.layers.set(QUILL_LAYER);
@@ -318,8 +325,9 @@ export async function loadStage(): Promise<Stage> {
     css.render(scene, camera);
   };
 
-  // fill the shadow map once, so the first quill pass has one to read
+  // fill the shadow maps once, so the first quill pass has them to read
   renderer.shadowMap.needsUpdate = true;
+  moon.shadow.needsUpdate = moved();
   renderer.render(scene, camera);
 
   return {
@@ -344,6 +352,24 @@ export async function loadStage(): Promise<Stage> {
     parallax: createParallax(camera, restPosition),
     resize,
     render,
+  };
+}
+
+/**
+ * Says whether anything that casts a shadow has moved, come or gone since it was last asked. The first answer is
+ * yes. World matrices must be up to date.
+ */
+function createMovementWatch(scene: THREE.Scene): () => boolean {
+  const LEAST = 2e-5; // metres: an easing's last crawl is not a movement
+  let before: number[] = [];
+  return () => {
+    const now: number[] = [];
+    scene.traverseVisible((o) => {
+      if (o instanceof THREE.Mesh && o.castShadow) now.push(o.id, ...o.matrixWorld.elements);
+    });
+    const same = now.length === before.length && now.every((v, i) => Math.abs(v - before[i]!) < LEAST);
+    if (!same) before = now;
+    return !same;
   };
 }
 
@@ -394,9 +420,11 @@ function createFlicker(
   flameMesh: THREE.Object3D,
 ): Pick<Stage, 'flicker' | 'draught' | 'calm'> {
   const flame = createFlame(0.0015);
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   let draughtAt = -Infinity;
   return {
     flicker: (dt, now) => {
+      if (!reduced.matches) passTime(dt);
       flame.update(dt, now);
       const t = (now - draughtAt) / DRAUGHT_MS;
       const gust = t >= 0 && t < 1 ? Math.sin(Math.PI * t) ** 2 : 0;

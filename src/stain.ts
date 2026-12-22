@@ -1,6 +1,7 @@
 // Tea on the parchment: painted into the page's own material, so it costs no draw call and the lamp
 // lights it as it lights the page. The text layer lies above it, so ink stays ink.
 import * as THREE from 'three';
+import { dress } from './look';
 import glsl from './stain.glsl?raw';
 
 export interface Stain {
@@ -20,7 +21,7 @@ export function createStain(sheet: THREE.Mesh, from: THREE.Vector3, toward: THRE
     uStainNow: { value: new THREE.Vector2(0, 0) },
   };
   const material = sheet.material as THREE.Material;
-  material.onBeforeCompile = (shader) => {
+  dress(material, 'page', (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vStainAt;')
@@ -35,7 +36,7 @@ float teaWet = tea.x * uStainNow.y;
 diffuseColor.rgb *= mix(vec3(1.0), ${TEA}, teaWet * (0.72 + 0.28 * tea.y));`,
       )
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, ${WET_ROUGHNESS}, teaWet);`);
-  };
+  });
   material.customProgramCacheKey = () => 'tea-stain';
   material.needsUpdate = true;
   return { set: (ran, wet) => uniforms.uStainNow.value.set(ran, wet) };

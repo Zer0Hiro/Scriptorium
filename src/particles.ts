@@ -114,7 +114,7 @@ void main() {
   float cover = 0.0;
   float a;
   if (vStyle < 0.5) {
-    a = exp(-r * r * 3.5) - 0.03;
+    a = pow(1.0 - r * r, 4.0); // steep, because the screen's own curve lifts what is faint
   } else if (vStyle < 1.5) {
     a = smoothstep(1.0, 0.15, r);
     cover = 1.0;

@@ -10,7 +10,7 @@ import type { SoundName } from './sound';
 export type Ceremonial = 'knock' | 'slip' | 'slide';
 
 const DOOR_PAN = -0.6;
-const DOOR_PEAK = 1.6;
+const DOOR_PEAK = 2.4;
 /** From the first rap: the door opens in the tail of the knock. */
 const DOOR_AT = 900;
 const LIGHT_RISE_MS = 350;

@@ -37,7 +37,7 @@ body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: #050302;
+  background: #0d0a1e;
 }
 
 /* back to front: WebGL scene, CSS3D text layer, quill copy */
@@ -57,7 +57,7 @@ canvas,
   position: fixed;
   inset: 0;
   pointer-events: none;
-  background: radial-gradient(ellipse farthest-corner, transparent 64%, rgba(5, 3, 2, 0.55) 100%);
+  background: radial-gradient(ellipse farthest-corner, transparent 60%, rgba(14, 6, 34, 0.6) 100%);
 }
 
 /* The text layer on the parchment: the draft, the letter of introduction or a letter, one box. */

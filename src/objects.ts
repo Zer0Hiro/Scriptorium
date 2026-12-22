@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { approach, easeInOut } from './ease';
+import { dress } from './look';
 import { createStain } from './stain';
 import { createFlame, need, type Stage } from './scene';
 import type { Carry } from './carry';
@@ -219,6 +220,7 @@ function createSeal(env: Env): Seal {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh || !(mesh.material instanceof THREE.MeshStandardMaterial)) return;
     const wax = mesh.material.clone(); // its own, so the glow touches nothing else
+    dress(wax, 'thing');
     wax.emissive.copy(GLOW);
     wax.emissiveIntensity = 0;
     mesh.material = wax;
@@ -460,8 +462,8 @@ function createBrazier(env: Env): DeskObject {
       const f = Math.max(flareAmount(now), carried.flare);
       const c = carried.level;
       embers.emissiveIntensity = breath + (COALS_RAISED - breath) * c + 1.5 * f;
-      glow.size = 0.2 + 0.06 * c + 0.1 * f;
-      glow.opacity = 0.3 + 0.15 * c + 0.3 * f;
+      glow.size = 0.22 + 0.06 * c + 0.1 * f;
+      glow.opacity = 0.42 + 0.12 * c + 0.25 * f;
     },
     skip: () => {
       flare = REST;
@@ -473,7 +475,7 @@ function createBrazier(env: Env): DeskObject {
 /** The bell after `candle-out` when the candle burns down. */
 const CANDLE_END_BELL_MS = 500;
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
-const CANDLE_INTENSITY = 0.3;
+const CANDLE_INTENSITY = 0.42;
 const CANDLE_GLOW = 0.5;
 const CANDLE_FADE_PER_S = 1 / 0.25;
 const STUB = 0.15; // what is left of a candle that has burned down

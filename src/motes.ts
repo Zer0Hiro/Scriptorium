@@ -37,7 +37,7 @@ const SMOKE = [color(0.34, 0.3, 0.27), color(0.2, 0.18, 0.17)] as const;
 const WAX_RED = [color(1, 0.22, 0.1), color(0.8, 0.08, 0.03)] as const;
 const GOLD = [color(1, 0.78, 0.4), color(1, 0.5, 0.15)] as const;
 const PAPER = [color(1, 0.92, 0.74), color(1, 0.8, 0.55)] as const;
-const STEAM = [color(0.95, 0.88, 0.76), color(0.6, 0.54, 0.48)] as const;
+const STEAM = [color(0.82, 0.88, 0.95), color(0.5, 0.56, 0.66)] as const;
 
 /** A random point in the box, from `low` to `high` of its height (0 the base, 1 the top). */
 const inBox = (box: THREE.Box3, low: number, high: number): Triple => [
@@ -102,7 +102,7 @@ const steam = (at: Triple, now: number): Speck => ({
   size: [rand(0.008, 0.012), rand(0.024, 0.034)],
   color: STEAM[0],
   colorEnd: STEAM[1],
-  alpha: 0.07,
+  alpha: 0.08,
   lift: 0.015,
   drag: 0.7,
   wobble: 0.007,
