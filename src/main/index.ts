@@ -173,7 +173,7 @@ function createWindow(): BrowserWindow {
     height: 900,
     minWidth: 960,
     minHeight: 600,
-    backgroundColor: '#050302',
+    backgroundColor: '#0d0a1e',
     show: false,
     title: 'Scriptorium',
     webPreferences: {
