@@ -40,6 +40,13 @@ export function mountPage(draft: HTMLElement, body: HTMLElement, introduction: H
     }
   };
 
+  // the strip under the body's last whole line is still the page: a press there writes on
+  draft.addEventListener('pointerdown', (e) => {
+    if (e.target !== draft) return;
+    e.preventDefault();
+    body.focus();
+  });
+
   return {
     view: () => current,
     home,

@@ -19,6 +19,7 @@ import { createCarry } from './carry';
 import { createMotes } from './motes';
 import { createParticles } from './particles';
 import { mountAround } from './around';
+import { mountFoot } from './foot';
 import { mountDesk } from './desk';
 import { createSound } from './sound';
 import { mountSoundbar } from './soundbar';
@@ -129,6 +130,7 @@ async function boot(): Promise<void> {
   const covers = [pageEl, ...['reading', 'picture', 'corner', 'recipients', 'slips'].map(byId)];
   const desk = mountDesk(stage, objects, covers, group, say, page.home);
   const around = mountAround(stage, { page: pageEl, tabs: byId('reading'), card: byId('recipients'), field: heading.addressField, slips, status: statusLine, corner: byId('corner') });
+  const trimFoot = mountFoot(byId('letter'));
   const motes = createMotes({ stage, particles, reducedMotion: () => reduced.matches, candleLit: () => objects.candle.pressed?.() ?? false, cupFull: objects.cup.full });
   const settings = mountSettings(byId('settings'), { customs, home: page.home, courier: mail.courier });
   mail.arrivals.onChange(settings.refresh);
@@ -201,6 +203,7 @@ async function boot(): Promise<void> {
     quill.update(dt, now, editor.caret);
     desk.update(dt, now);
     around.update();
+    trimFoot();
     motes.update(dt, now, desk.hot());
     particles.update(now);
     stage.render();

@@ -196,17 +196,17 @@ canvas,
   display: none;
 }
 
-/* The draft: the heading takes its own height, the body the rest, and the body scrolls. */
+/* The draft: the heading takes its own height, the body as many whole lines as fit under it, and the body
+   scrolls. A line cut in half at the foot would run into the weights and the vine. */
 #draft {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
   overflow: hidden;
 }
 
 #editor {
   position: relative;
-  flex: 1;
-  min-height: 0;
+  height: round(down, 100%, 1.4em);
   padding: 0;
   font: 500 80px/1.4 'Caveat', 'Gveret Levin', cursive;
   color: #3a2210;
